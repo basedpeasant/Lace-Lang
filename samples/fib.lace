@@ -11,10 +11,7 @@ fib: proc(n: i32) -> i32 {
 }
 
 main: proc() {
-    printf("fib(0) = %d\n".ptr, fib(0));
-    printf("fib(1) = %d\n".ptr, fib(1));
-    printf("fib(2) = %d\n".ptr, fib(2));
-    printf("fib(3) = %d\n".ptr, fib(3));
-    printf("fib(4) = %d\n".ptr, fib(4));
-    printf("fib(5) = %d\n".ptr, fib(5));
+    for i: i32 = 0; i < 6; i = i + 1 {
+        println("fib(", i, ") = ", fib(i));
+    }
 }

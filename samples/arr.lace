@@ -8,6 +8,6 @@ main: proc() {
     array_append(a, b);
     b = 3;
     array_append(a, b);
-    printf("size = %d, last = %d\n".ptr, array_size(a), a[array_size(a) - 1]);
+    println("size = ", array_size(a), ", last = ", a[array_size(a) - 1]);
     array_free(a);
 }

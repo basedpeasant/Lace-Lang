@@ -12,5 +12,5 @@ main: proc() {
     x: i32 = identity(42);
     y: i32 = add_with_default(10);
     z: i32 = add_with_default(10, 20);
-    printf("%d %d %d\n".ptr, x, y, z);
+    println(x, " ", y, " ", z);
 }

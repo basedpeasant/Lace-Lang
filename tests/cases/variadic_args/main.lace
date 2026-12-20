@@ -6,20 +6,20 @@ Point: type struct {
 }
 
 show: proc(tag: string, args: ...) {
-    printf("[%s]\n".ptr, tag.ptr);
+    println("[", tag, "]");
     for i: i32 = 0; i < array_size(args); i = i + 1 {
         match v := args[i] {
             i32 => {
-                printf("i32:%d\n".ptr, v);
+                println("i32:", v);
             },
             i64 => {
-                printf("i64:%d\n".ptr, v);
+                println("i64:", v);
             },
             string => {
-                printf("str:%s\n".ptr, v.ptr);
+                println("str:", v);
             },
             Point => {
-                printf("point:%d,%d\n".ptr, v.x, v.y);
+                println("point:", v.x, ",", v.y);
             }
         }
     }

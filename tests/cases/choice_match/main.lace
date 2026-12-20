@@ -17,10 +17,10 @@ Either: type choice {
 print_either: proc(e: *Either) {
     match v := e {
         Left => {
-            printf("left %d\n".ptr, v.value);
+            println("left ", v.value);
         },
         Right => {
-            printf("right %d %d\n".ptr, v.value, v.extra);
+            println("right ", v.value, " ", v.extra);
         }
     }
 }

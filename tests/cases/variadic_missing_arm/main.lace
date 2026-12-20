@@ -4,7 +4,7 @@ show: proc(args: ...) {
     for i: i32 = 0; i < array_size(args); i = i + 1 {
         match v := args[i] {
             i32 => {
-                printf("i32:%d\n".ptr, v);
+                println("i32:", v);
             }
         }
     }

@@ -34,7 +34,7 @@ fib: proc(n: i32) -> i32 {
 }
 
 main: proc() {
-    printf("fib(5) = %d\n".ptr, fib(5));
+    println("fib(5) = ", fib(5));
 }
 ```
 
@@ -56,7 +56,7 @@ main: proc() {
     e: i32 = d.*;      // pointer dereference
 
     msg := "hello\n";
-    printf(msg.ptr);   // strings are {length, ptr}
+    println(msg);      // strings are {length, ptr}
 }
 ```
 
@@ -79,10 +79,10 @@ Type: type choice {
 print_type: proc(t: *Type) {
     match t_ := t {
         Type_Builtin => {
-            printf("builtin\n".ptr);
+            println("builtin");
         },
         Type_Pointer => {
-            printf("pointer\n".ptr);
+            println("pointer");
         }
     }
 }

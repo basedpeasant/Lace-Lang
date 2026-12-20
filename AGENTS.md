@@ -50,8 +50,9 @@ decisions. This file describes the overall design and current state.
   fail the generated-choice exhaustiveness check. Printing buffers each call
   in a `String_Builder` and writes once. Compiler diagnostics/panic messages
   use `print`/`println`; the C-varargs `printf`/`sprintf` builtins remain only
-  for user programs/tests and legacy unused `core2.lace` until the typed
-  formatting safety phase.
+  for FFI/user programs and legacy unused `core2.lace` until the typed
+  formatting safety phase. Tests, samples, and README examples use
+  `print`/`println` as the standard output API.
 - **Control flow:** `if`/`else`, classic `for`, while-style `for`,
   `continue`/`break`, `return`, and `match` over choice types (exhaustiveness
   is checked). `defer` is not implemented in the self-hosted parser.

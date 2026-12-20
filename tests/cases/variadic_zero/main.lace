@@ -5,6 +5,6 @@ count_args: proc(args: ...) -> i32 {
 }
 
 main: proc() {
-    printf("%d\n".ptr, count_args());
-    printf("%d\n".ptr, count_args(1, 2, 3));
+    println(count_args());
+    println(count_args(1, 2, 3));
 }

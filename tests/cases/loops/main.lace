@@ -11,12 +11,12 @@ main: proc() {
         }
         sum = sum + i;
     }
-    printf("sum %d\n".ptr, sum);
+    println("sum ", sum);
 
     n: i32 = 3;
     for n > 0 {
-        printf("%d".ptr, n);
+        print(n);
         n = n - 1;
     }
-    printf("\n".ptr);
+    println();
 }

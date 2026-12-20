@@ -15,5 +15,5 @@ main: proc() {
     c: Vec2 = add(a, b);
     p: *Vec2 = &a;
     p.x = 7;
-    printf("%d %d %d %d %s\n".ptr, a.x, a.y, c.x, c.y, "done".ptr);
+    println(a.x, " ", a.y, " ", c.x, " ", c.y, " ", "done");
 }

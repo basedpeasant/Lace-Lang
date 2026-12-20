@@ -1,5 +1,5 @@
 include "core.lace";
 
 main: proc() {
-    printf("hello, lace\n".ptr);
+    println("hello, lace");
 }
