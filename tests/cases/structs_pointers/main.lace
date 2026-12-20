@@ -12,8 +12,6 @@ main: proc() {
     b: Vec2 = Vec2{ 3, 4 };
     c: Vec2 = add(a, b);
     p: *Vec2 = &a;
-    unchecked {
-        p.x = 7;
-    }
+    p.x = 7;
     println(a.x, " ", a.y, " ", c.x, " ", c.y, " ", "done");
 }

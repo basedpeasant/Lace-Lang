@@ -1,0 +1,6 @@
+Node: type struct { value: i32, next: *Node }
+main: proc() {
+    a: Node = Node{ 1, 0 };
+    p: *Node = &a;
+    println(p.next.value);
+}

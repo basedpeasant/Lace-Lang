@@ -1,0 +1,10 @@
+A: type struct { x: i32 }
+B: type struct { y: i32 }
+C: type choice { A, B }
+main: proc() {
+    p: *C = 0;
+    match v := p {
+        A => { println(v.x); },
+        B => { println(v.y); }
+    }
+}

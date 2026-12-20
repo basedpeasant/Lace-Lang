@@ -15,7 +15,7 @@ The long-term goal is a safe systems language with Ada-like checking (ranges, st
 - **Full pipeline.** Hand-written lexer, recursive-descent parser with precedence climbing, static analysis / type inference, exhaustive `match` checking, module/import loader, and C code generation.
 - **Type system:** primitives, pointers, fixed/dynamic arrays, structs, choice types (tagged unions), generic procedures and generic structs, default arguments, and short variable declarations with type inference.
 - **Codegen to C.** Compiles to readable C99 with FFI support via `@extern`.
-- **Phase A safety baseline.** Inline checked integer arithmetic/division/shifts and integer casts, bounds checks for fixed/dynamic arrays, recursive zero/default initialization, invalid choice-tag traps on `match`, typed `print`/`println`/`eprintln`, a shared stderr panic runtime (exit code 101), and an explicit `unchecked { ... }` / `@unchecked proc` boundary for raw pointers, FFI, manual allocation, and choice union access.
+- **Phase A safety baseline.** Inline checked integer arithmetic/division/shifts and integer casts, bounds checks for fixed/dynamic arrays, recursive zero/default initialization, invalid choice-tag traps on `match`, typed `print`/`println`/`eprintln`, a shared stderr panic runtime (exit code 101), safe null-checked typed pointer dereference/field access/match, safe zero-initialized `new T` allocation, and an explicit `unchecked { ... }` / `@unchecked proc` boundary for raw pointer operations, FFI, manual allocation/deallocation, and choice union access.
 
 ## Examples
 
@@ -50,10 +50,7 @@ main: proc() {
 
     a: i32 = 69;
     d := &a;           // *i32, inferred
-    e: i32;
-    unchecked {
-        e = d.*;       // raw pointer dereference requires unchecked
-    }
+    e: i32 = d.*;      // safe pointer dereference with inline null check
 
     msg := "hello\n";
     println(msg);      // strings are {length, ptr}
@@ -74,7 +71,7 @@ Type: type choice {
     Type_Pointer,
 }
 
-print_type: @unchecked proc(t: *Type) {
+print_type: proc(t: *Type) {
     match t_ := t {
         Type_Builtin => {
             println("builtin");
@@ -136,14 +133,14 @@ cc -std=c99 -fno-builtin bootstrap/lace.c -o /tmp/lace-compiler
 
 The compiler is **self-hosting**: `scripts/bootstrap.sh` verifies that stage 2 and stage 3 generated C are byte-identical. The original Rust compiler is archived under `archive/rust/` for historical reference; it is not used and should not be built or extended.
 
-Phase A of the Ada-inspired safety model is implemented in the self-hosted compiler: checked integer arithmetic, division/modulo/shift and integer casts lowered inline with a cold panic path; fixed/dynamic array bounds checks and compile-time constant checks/folding; recursive zero/default initialization with invalid choice-tag traps; typed formatting; a shared stderr panic runtime with exit code 101; and the `unchecked` boundary (`unchecked { ... }` blocks and `@unchecked proc` trusted bodies) for raw pointers, pointer arithmetic/indexing/casts, direct choice union access, manual allocation, and `@extern` FFI. Compiler/core implementation code currently uses `@unchecked` bodies for its raw-pointer internals. Ranges, strong/distinct/modular types, slices, non-null pointers, pools/finalization, contracts, and definite-init analysis for non-zeroable types remain planned in `PLAN.md`.
+Phase A of the Ada-inspired safety model is implemented in the self-hosted compiler: checked integer arithmetic, division/modulo/shift and integer casts lowered inline with a cold panic path; fixed/dynamic array bounds checks and compile-time constant checks/folding; recursive zero/default initialization with invalid choice-tag traps; typed formatting; a shared stderr panic runtime with exit code 101; safe typed pointer dereference/field access/pointer-subject `match` with inline null checks; safe zero/default-initialized `new T` allocation; and the `unchecked` boundary (`unchecked { ... }` blocks and `@unchecked proc` trusted bodies) for raw pointer operations, pointer arithmetic/indexing/casts, direct choice union access, manual allocation/deallocation, and `@extern` FFI. Compiler/core implementation code currently uses `@unchecked` bodies for its raw-pointer internals. Ranges, strong/distinct/modular types, slices, non-null/nullable pointer split, pools/finalization, contracts, and definite-init analysis for non-zeroable types remain planned in `PLAN.md`.
 
 ### Language features
 
 | feature | status |
 |---------|--------|
 | primitives (`u8`–`u64`, `i8`–`i64`, `bool`, `void_ptr`, `string`) | done |
-| pointers (`*T`, `&`, `.*`) | done |
+| pointers (`*T`, `&`, `.*` with null-checked deref, `new T`) | done (Phase A) |
 | fixed arrays (`[N]T`), dynamic arrays (`[+]T`) | done (dynamic arrays via C runtime macros) |
 | structs | done |
 | choice types (tagged unions) | done |
@@ -153,7 +150,7 @@ Phase A of the Ada-inspired safety model is implemented in the self-hosted compi
 | `if`/`else`, classic and while-style `for`, `continue`/`break` | done |
 | `defer` (LIFO cleanup on block exit/return/break/continue) | done |
 | type inference (`x := expr`) | done |
-| `@extern` FFI, `@unchecked proc`, `unchecked { ... }` boundary, `@static`, `@const` | done (Phase A) |
+| `@extern` FFI, `@unchecked proc`, `unchecked { ... }` boundary, safe `new T`, `@static`, `@const` | done (Phase A) |
 | checked arithmetic, division/modulo/shifts, integer casts, bounds checks, panic exit 101 | done (Phase A) |
 | recursive zero/default init, choice `_tag = -1` sentinel traps, typed `eprintln` | done (Phase A) |
 | `import` modules (namespace, relative path, selective, aliases, `-I`/`LACE_PATH`, implicit `core`) | done |

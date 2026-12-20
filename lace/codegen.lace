@@ -1,4 +1,11 @@
 
+Access_Step: type struct {
+    selector: *Expression,
+    deref: bool,
+    checked: bool,
+    token: *Token
+}
+
 Defer_Frame: type struct {
     block_id: i32,
     block: *Block_Node,
@@ -373,6 +380,7 @@ write_runtime: @unchecked proc(g: *Generator) {
     sb_push_str(g.output, "    __builtin_unreachable();\n");
     sb_push_str(g.output, "}\n");
     sb_push_str(g.output, "#define __lace_check_index(idx, len, file, line) ({ __typeof__(idx) __lace_i = (idx); __typeof__(len) __lace_n = (len); if ((unsigned long long)__lace_i >= (unsigned long long)__lace_n) __lace_panic(\"index out of bounds\", file, line); __lace_i; })\n");
+    sb_push_str(g.output, "#define __lace_check_deref(p, file, line) ({ __typeof__(p) __lace_p = (p); if (__lace_p == 0) __lace_panic(\"null pointer dereference\", file, line); __lace_p; })\n");
     sb_push_str(g.output, "#define __lace_dyn_addr(base, idx, file, line) ({ __typeof__(base) __lace_b = (base); __typeof__(idx) __lace_i = (idx); unsigned long __lace_n = (__lace_b != 0) ? get_meta(__lace_b)->size : 0; if ((unsigned long long)__lace_i >= (unsigned long long)__lace_n) __lace_panic(\"index out of bounds\", file, line); &__lace_b[__lace_i]; })\n");
     sb_push_str(g.output, "#define __lace_add(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_add_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer overflow\", file, line); __lace_r; })\n");
     sb_push_str(g.output, "#define __lace_sub(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_sub_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer overflow\", file, line); __lace_r; })\n");
@@ -889,32 +897,54 @@ is_choice_type_name: @unchecked proc(g: *Generator, name_tok: *Token) -> bool {
     return false;
 }
 
-// Walks the right side of a member access chain without adding parentheses,
-// so right-associated access chains like a.b.c emit valid C (a.b.c or a->b.c).
-walk_member_rhs: @unchecked proc(g: *Generator, expr_: *Expression) {
-    expr: *Expression = expr_;
-    match e := expr {
+collect_access_steps: @unchecked proc(rhs: *Expression, deref: bool, checked: bool, tok: *Token, steps: [+]Access_Step) {
+    if rhs == 0 {
+        return;
+    }
+    match r := rhs[0] {
         Binary_Node => {
-            if e.op == OP_ACCESS {
-                walk_expression(g, e.lhs);
-                if e.needs_ptr_deref {
-                    sb_push_str(g.output, "->");
-                } else {
-                    sb_push_str(g.output, ".");
-                }
-                walk_member_rhs(g, e.rhs);
-            } else {
-                walk_expression(g, expr);
+            if r.op == OP_ACCESS {
+                step: Access_Step = Access_Step{ r.lhs, deref, checked, tok };
+                array_append(steps, step);
+                collect_access_steps(r.rhs, r.needs_ptr_deref, r.deref_checked, r.token, steps);
+                return;
             }
         },
-        Number_Node => { walk_expression(g, expr); },
-        Variable_Node => { walk_expression(g, expr); },
-        Call_Node => { walk_expression(g, expr); },
-        String_Literal => { walk_expression(g, expr); },
-        Unary_Node => { walk_expression(g, expr); },
-        Struct_Init_Node => { walk_expression(g, expr); },
-        Array_Literal => { walk_expression(g, expr); }
+        Number_Node => {},
+        Variable_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Unary_Node => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
     }
+    step: Access_Step = Access_Step{ rhs, deref, checked, tok };
+    array_append(steps, step);
+}
+
+emit_access_prefix: @unchecked proc(g: *Generator, base: *Expression, steps: [+]Access_Step, count: i32) {
+    if count <= 0 {
+        walk_expression(g, base);
+        return;
+    }
+    step: Access_Step = steps[count - 1];
+    if step.deref {
+        if step.checked {
+            sb_push_str(g.output, "(__lace_check_deref(");
+            emit_access_prefix(g, base, steps, count - 1);
+            emit_check_loc(g, step.token);
+            sb_push_str(g.output, "))->");
+        } else {
+            sb_push_str(g.output, "(");
+            emit_access_prefix(g, base, steps, count - 1);
+            sb_push_str(g.output, ")->");
+        }
+    } else {
+        sb_push_str(g.output, "(");
+        emit_access_prefix(g, base, steps, count - 1);
+        sb_push_str(g.output, ").");
+    }
+    walk_expression(g, step.selector);
 }
 
 walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
@@ -922,13 +952,9 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
     match e := expr {
         Binary_Node => {
             if e.op == OP_ACCESS {
-                walk_expression(g, e.lhs);
-                if e.needs_ptr_deref {
-                    sb_push_str(g.output, "->");
-                } else {
-                    sb_push_str(g.output, ".");
-                }
-                walk_member_rhs(g, e.rhs);
+                steps: [+]Access_Step = array_new(Access_Step);
+                collect_access_steps(e.rhs, e.needs_ptr_deref, e.deref_checked, e.token, steps);
+                emit_access_prefix(g, e.lhs, steps, array_size(steps));
                 return;
             }
             if e.arith_kind != 0 {
@@ -1223,8 +1249,35 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
                 walk_expression(g, e.expr);
                 sb_push_str(g.output, "]");
                 return;
+            } else if e.op == OP_NEW {
+                target: Type = e.cast_to[0];
+                ctype: string = get_c_type(target, false);
+                sb_push_str(g.output, "({ ");
+                sb_push_str(g.output, ctype);
+                sb_push_str(g.output, "* __lace_newp = (");
+                sb_push_str(g.output, ctype);
+                sb_push_str(g.output, "*)calloc(1, sizeof(");
+                sb_push_str(g.output, ctype);
+                sb_push_str(g.output, ")); if (__lace_newp == 0) __lace_panic(\"allocation failed\"");
+                emit_check_loc(g, e.token);
+                sb_push_str(g.output, "); *__lace_newp = (");
+                sb_push_str(g.output, ctype);
+                sb_push_str(g.output, ")");
+                append_zero_init_expr(g, target);
+                sb_push_str(g.output, "; __lace_newp; })");
+                return;
             } else if e.op == OP_DEREF {
-                sb_push_str(g.output, "*");
+                if e.deref_checked {
+                    sb_push_str(g.output, "(*__lace_check_deref(");
+                    walk_expression(g, e.base);
+                    emit_check_loc(g, e.token);
+                    sb_push_str(g.output, "))");
+                } else {
+                    sb_push_str(g.output, "(*");
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, ")");
+                }
+                return;
             } else if e.op == OP_CAST {
                 cast_to: string = get_c_type(e.cast_to[0], false);
                 if e.arith_kind != 0 {
@@ -1733,13 +1786,13 @@ walk_match_node: @unchecked proc(g: *Generator, m: *Match_Node) {
     subject_symbol: *Token = subject.symbol;
 
     sb_push_str(g.output, "switch(");
-    walk_expression(g, subject.rhs);
-    // sb_push_str(g.output, subject_symbol.tok);
-    // TODO: consider the case where you need to use a reference because the type is
-    //       not a pointer since we DO NOT WANT to create a copy but use a reference 
     if m.needs_deref {
-        sb_push_str(g.output, "->_tag) {\n");
+        sb_push_str(g.output, "__lace_check_deref(");
+        walk_expression(g, subject.rhs);
+        emit_check_loc(g, m.token);
+        sb_push_str(g.output, ")->_tag) {\n");
     } else {
+        walk_expression(g, subject.rhs);
         sb_push_str(g.output, "._tag) {\n");
     }
     for i: i32 = 0; i < array_size(m.blocks); i = i + 1 {

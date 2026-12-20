@@ -845,7 +845,7 @@ substitute_generic_expr_copy: @unchecked proc(
         Binary_Node => {
             new_lhs: *Expression = substitute_generic_expr_copy(s, e.lhs, symbols, args);
             new_rhs: *Expression = substitute_generic_expr_copy(s, e.rhs, symbols, args);
-            nb: Binary_Node = Binary_Node{ e.op, new_lhs, new_rhs, e.needs_ptr_deref, e.token, e.arith_kind, e.arith_bits };
+            nb: Binary_Node = Binary_Node{ e.op, new_lhs, new_rhs, e.needs_ptr_deref, e.token, e.arith_kind, e.arith_bits, e.deref_checked };
             ne: Expression = Expression{ nb };
             return allocate_expression(&ne);
         },
@@ -875,7 +875,10 @@ substitute_generic_expr_copy: @unchecked proc(
             return allocate_expression(&ne);
         },
         Unary_Node => {
-            new_base: *Expression = substitute_generic_expr_copy(s, e.base, symbols, args);
+            new_base: *Expression = 0;
+            if e.base != 0 {
+                new_base = substitute_generic_expr_copy(s, e.base, symbols, args);
+            }
             new_expr: *Expression = 0;
             if e.expr != 0 {
                 new_expr = substitute_generic_expr_copy(s, e.expr, symbols, args);
@@ -884,7 +887,7 @@ substitute_generic_expr_copy: @unchecked proc(
             if e.cast_to != 0 {
                 new_cast = substitute_generic_field_type(s.ast, e.cast_to, symbols, args);
             }
-            nu: Unary_Node = Unary_Node{ e.op, new_base, new_expr, new_cast, e.token, e.arith_kind, e.index_check_kind, e.index_bound_expr, e.arith_bits };
+            nu: Unary_Node = Unary_Node{ e.op, new_base, new_expr, new_cast, e.token, e.arith_kind, e.index_check_kind, e.index_bound_expr, e.arith_bits, e.deref_checked };
             ne: Expression = Expression{ nu };
             return allocate_expression(&ne);
         },
@@ -1597,7 +1600,7 @@ analyze_access_rhs: @unchecked proc(s: *State, rhs: *Expression, cur_type: *Type
                 match nt := next_type {
                     Type_Pointer => {
                         r.needs_ptr_deref = true;
-                        require_unchecked(s, r.token, "pointer dereference");
+                        r.deref_checked = s.unchecked_depth == 0;
                         return analyze_access_rhs(s, r.rhs, nt.inner);
                     },
                     Type_Builtin => { return analyze_access_rhs(s, r.rhs, next_type); },
@@ -1980,9 +1983,7 @@ match_expression: @unchecked proc(s: *State, _expr: *Expression) -> *Type {
                         Type_Pointer => {
                             e.needs_ptr_deref = true;
                             base_type = bt.inner;
-                            if !generated_access && !binding_deref {
-                                require_unchecked(s, e.token, "pointer dereference");
-                            }
+                            e.deref_checked = s.unchecked_depth == 0 && !generated_access && !binding_deref;
                         },
                         Type_Builtin => {},
                         Type_Proc => {},
@@ -2150,6 +2151,51 @@ match_expression: @unchecked proc(s: *State, _expr: *Expression) -> *Type {
                 e.arith_kind = arith_kind_for_type(base_t);
                 e.arith_bits = arith_bits_for_type(base_t);
                 return base_t;
+            } else if e.op == OP_NEW {
+                target_t: *Type = e.cast_to;
+                if target_t == 0 {
+                    compile_error(e.token, "new requires a type", #FILE, #LINE);
+                }
+                match tt := target_t[0] {
+                    Type_Builtin => {},
+                    Type_Pointer => {},
+                    Type_Proc => {
+                        compile_error(e.token, "cannot allocate procedure type with new", #FILE, #LINE);
+                    },
+                    Type_Array => {
+                        compile_error(e.token, "new of array type is not supported yet", #FILE, #LINE);
+                    },
+                    Type_Dynamic_Array => {
+                        compile_error(e.token, "new of dynamic array type is not supported", #FILE, #LINE);
+                    },
+                    Type_Choice => {},
+                    Type_Custom_Decl => {},
+                    Type_Custom => {
+                        def: *Type = lookup_type(s, tt.name);
+                        if def == 0 {
+                            unknown_type_name_error(tt.name);
+                        }
+                        match d := def[0] {
+                            Type_Custom_Decl => {
+                                if d.is_generic {
+                                    compile_error(tt.name, "Generic type requires type arguments", #FILE, #LINE);
+                                }
+                            },
+                            Type_Choice => {},
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Proc => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    },
+                    Type_Unknown => {
+                        compile_error(e.token, "new requires a concrete type", #FILE, #LINE);
+                    }
+                }
+                return create_type_pointer(target_t);
             } else if e.op == OP_CAST {
                 src_t: *Type = match_expression(s, e.base);
                 target_t: *Type = e.cast_to;
@@ -2209,7 +2255,7 @@ match_expression: @unchecked proc(s: *State, _expr: *Expression) -> *Type {
                 return target_t;
             } else if e.op == OP_DEREF {
                 base_t: *Type = match_expression(s, e.base);
-                require_unchecked(s, e.token, "pointer dereference");
+                e.deref_checked = s.unchecked_depth == 0;
                 if base_t != 0 {
                     match bt := base_t {
                         Type_Pointer => { return bt.inner; },
@@ -2866,7 +2912,6 @@ sa_walk_expression_statement_with_block: @unchecked proc(s: *State, es: *Express
                     subject_type_def = lookup_type(s, t.name);
                     choice_type = get_type_choice_inner(subject_type_def);
                     eswb.needs_deref = true;
-                    require_unchecked(s, eswb.token, "pointer dereference");
                 },
                 Type_Proc => { panic("Cannot put Type_Proc in a match statement", #FILE, #LINE); },
                 Type_Array => { panic("Cannot put Type_Array in a match statement", #FILE, #LINE); },

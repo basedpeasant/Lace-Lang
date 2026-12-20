@@ -123,12 +123,16 @@ before committing to syntax or semantics.
       including overhead and failure mode on stale handles.
 - [ ] Opt-in `Rc`/`Weak` support or rejection; decide whether cycles are
       statically rejected or documented as a limitation.
-- [x] What must remain accessible through `unchecked`: raw pointer
-      dereference (`*p`/`p.*`), pointer arithmetic, integer/pointer and
-      `void_ptr` casts, unchecked array indexing/slicing, direct choice union
-      tag/payload access, manual allocation/deallocation (`malloc`/`calloc`/
-      `free`/`realloc`), and `@extern`/C-varargs FFI. Syntax: `unchecked { ... }`
-      blocks and `@unchecked proc` declarations (safe signature, trusted body).
+- [x] What must remain accessible through `unchecked`: raw pointer access
+      that skips safety checks (e.g. inside trusted low-level bodies), pointer
+      arithmetic, pointer indexing, integer/pointer and `void_ptr` casts,
+      unchecked array indexing/slicing, direct choice union tag/payload access,
+      manual allocation/deallocation (`malloc`/`calloc`/`free`/`realloc`), and
+      `@extern`/C-varargs FFI. Syntax: `unchecked { ... }` blocks and
+      `@unchecked proc` declarations (safe signature, trusted body). Ordinary
+      typed pointer dereference/field access/pointer-subject `match` is safe
+      code and lowers with an inline null check; safe `new T` allocation is
+      zero/default initialized and panics on allocation failure.
 - [x] `core.lace` FFI split for Phase A: libc functions remain `@extern`
       declarations whose calls require `unchecked`; `core` helper procedures
       (`print`/`println`/`eprintln`, string/dynamic-array/diagnostic helpers)
@@ -150,11 +154,12 @@ before committing to syntax or semantics.
       diagnostic to stderr with `#FILE`/`#LINE`, then exits with fixed code 101
       (no exceptions/handlers initially; freestanding/trap lowering can reuse
       the hook later). User `panic`/`assert` share the diagnostic format.
-- [x] Check lowering decision: bounds/range/overflow/shift/division checks lower
-      to inline C expressions/macros (no call on the happy path; cold panic
-      branch only), with compile-time elimination for constants and trivial
-      cases. Checks are enabled by default in every build; build-profile
-      configuration (debug/release/fast switches) is deferred to Phase E.
+- [x] Check lowering decision: bounds/range/overflow/shift/division/cast and
+      typed pointer null-dereference checks lower to inline C
+      expressions/macros (no call on the happy path; cold panic branch only),
+      with compile-time elimination for constants and trivial cases. Checks are
+      enabled by default in every build; build-profile configuration
+      (debug/release/fast switches) is deferred to Phase E.
 - [ ] Safety-profile switches (`safe`/`unchecked` lint modes) and migration
       warnings.
 - [ ] Debug sanitizer flags (ASan/UBSan/stack protector), profiles, and
@@ -167,10 +172,13 @@ Order chosen to keep the bootstrap working at each step.
 
 ### Phase A — Hardening and unchecked boundary
 - [x] Add `unchecked { ... }` blocks and `@unchecked proc` declarations;
-      classify raw pointer deref/arithmetic, pointer/integer casts, unchecked
+      classify pointer arithmetic/indexing, pointer/integer casts, unchecked
       indexing, direct choice union access, manual alloc/free, and
       `@extern`/C-varargs calls as requiring `unchecked`; wrap `core.lace` FFI
       helpers in `@unchecked` procs so safe code cannot reach them directly.
+      Typed pointer dereference/field access/pointer-subject `match` are safe
+      with inline null checks, and `new T` safely allocates zero/default
+      initialized storage (panicking on allocation failure).
 - [x] Bounds checks for fixed arrays and dynamic arrays (inline comparison +
       cold panic branch; fixed-array constant indices checked/folded at compile
       time; dynamic indexing binds the base once and is null-safe). Slices are
@@ -200,7 +208,9 @@ Order chosen to keep the bootstrap working at each step.
 ### Phase B — Type-level data safety
 - [ ] Constrained range subtypes, distinct types, modular types.
 - [ ] Non-null `*T` + explicit nullable form; typed failure via
-      `Option`/`Result`/choice types.
+      `Option`/`Result`/choice types. (Transitional Phase A: `*T` is nullable
+      and dereference/field access/pointer-subject `match` perform inline null
+      checks; `new T` returns zero/default initialized `*T`.)
 - [ ] Fat slices `[]T` with checked indexing/slicing and index types.
 - [ ] Immutable-by-default bindings.
 - [ ] Enforced exhaustive `match` and safe choice access.

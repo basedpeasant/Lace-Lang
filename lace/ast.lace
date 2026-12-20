@@ -199,17 +199,19 @@ OP_DEREF: i32 = 35;
 OP_MOD: i32 = 36;
 OP_CAST: i32 = 37;
 OP_NEG: i32 = 38;
+OP_NEW: i32 = 39;
 
 Unary_Node: type struct {
     op: i32,
     base: *Expression,
     expr: *Expression,
-    cast_to: *Type, // this is only for type casting
+    cast_to: *Type, // casting target or allocation type for OP_NEW
     token: *Token,
     arith_kind: i32,
     index_check_kind: i32,
     index_bound_expr: *Expression,
-    arith_bits: i32
+    arith_bits: i32,
+    deref_checked: bool
 }
 
 Binary_Node: type struct {
@@ -220,7 +222,8 @@ Binary_Node: type struct {
     needs_ptr_deref: bool,
     token: *Token,
     arith_kind: i32,
-    arith_bits: i32
+    arith_bits: i32,
+    deref_checked: bool
 }
 
 Call_Node: type struct {
@@ -1228,6 +1231,16 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
         return ret;
     } else if current_token.tt == TK_WORD {
         peek: *Token = get_peek(ast);
+        if strcmp(current_token.tok, "new") && peek != 0 && peek.tt == TK_WORD {
+            new_tok: *Token = current_token;
+            advance(ast);
+            target: Type = extract_type(ast);
+            target_ptr: *Type = calloc(1, sizeof(Type));
+            memcpy(target_ptr, &target, sizeof(Type));
+            unary: Unary_Node = Unary_Node{ OP_NEW, 0, 0, target_ptr, new_tok, 0, 0, 0, 0, false };
+            ret: Expression = Expression{ unary };
+            return ret;
+        }
         if peek.tt == TK_OPEN_PAREN {
             name: *Token = current_token;
             advance(ast);
@@ -1318,7 +1331,7 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
             memcpy(expr_alloc, &expr, sizeof(Expression));
             expr_alloc._tag = get_expr_tag(&expr);
             tmp_str: string = current_token.tok;
-            unary: Unary_Node = Unary_Node{ op, base_alloc, expr_alloc, 0, current_token, 0, 0, 0, 0 };
+            unary: Unary_Node = Unary_Node{ op, base_alloc, expr_alloc, 0, current_token, 0, 0, 0, 0, false };
             ret: Expression = Expression{ unary };
             return ret;
         } else {
@@ -1358,10 +1371,10 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
             op = get_op(current_token);
         }
         advance(ast);
-        expr: Expression = parse_primary(ast, scope, in_if);
+        expr: Expression = ast_create_expr_with_prec(ast, 14, scope, in_if);
         memcpy(base_alloc, &expr, sizeof(Expression));
         base_alloc._tag = get_expr_tag(&expr);
-        unary: Unary_Node = Unary_Node{ op, base_alloc, 0, 0, op_tok, 0, 0, 0, 0 }; 
+        unary: Unary_Node = Unary_Node{ op, base_alloc, 0, 0, op_tok, 0, 0, 0, 0, false }; 
         ret: Expression = Expression{ unary };
         return ret;
     } else if current_token.tt == TK_CAST {
@@ -1375,9 +1388,9 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
         type_: Type = extract_type(ast);
         ast_match(ast, TK_CLOSE_PAREN, #FILE, #LINE);
         advance(ast);
-        expr: Expression = parse_primary(ast, scope, in_if);
+        expr: Expression = ast_create_expr_with_prec(ast, 14, scope, in_if);
         memcpy(base_alloc, &expr, sizeof(Expression));
-        unary: Unary_Node = Unary_Node{ op, base_alloc, 0, calloc(1, sizeof(Type)), cast_tok, 0, 0, 0, 0 }; 
+        unary: Unary_Node = Unary_Node{ op, base_alloc, 0, calloc(1, sizeof(Type)), cast_tok, 0, 0, 0, 0, false }; 
         memcpy(unary.cast_to, &type_, sizeof(Type));
         ret: Expression = Expression{ unary };
         return ret;
@@ -1619,7 +1632,7 @@ ast_create_binary: @unchecked proc(op: i32, lhs: Expression, rhs: Expression) ->
     memcpy(rhs_alloc, &rhs, sizeof(Expression));
     lhs_alloc._tag = get_expr_tag(&lhs);
     rhs_alloc._tag = get_expr_tag(&rhs);
-    ret: Binary_Node = Binary_Node{op, lhs_alloc, rhs_alloc, false, 0, 0, 0}; // the needs_ptr_deref will be set in static analysis 
+    ret: Binary_Node = Binary_Node{op, lhs_alloc, rhs_alloc, false, 0, 0, 0, false}; // the needs_ptr_deref will be set in static analysis 
     return ret;
 }
 
@@ -1638,7 +1651,7 @@ ast_create_expr_with_prec: @unchecked proc(ast: *Ast, min_prec: i32, scope: u32,
             op: i32 = get_op(op_token);
             memcpy(base_alloc, &lhs, sizeof(Expression));
             base_alloc._tag = get_expr_tag(&lhs);
-            unary: Unary_Node = Unary_Node{ op, base_alloc, 0, 0, op_token, 0, 0, 0, 0 };
+            unary: Unary_Node = Unary_Node{ op, base_alloc, 0, 0, op_token, 0, 0, 0, 0, false };
             lhs_new: Expression = Expression{ unary };
             lhs = lhs_new;
             advance(ast);

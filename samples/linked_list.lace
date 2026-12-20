@@ -1,27 +1,26 @@
-// Singly linked list using raw pointers and manual allocation.
-// Pointer operations live in @unchecked procedures; main only uses their safe
-// signatures.
+// Singly linked list using typed pointers and safe allocation.
+// Pointer field access is safe and null-checked; manual deallocation remains
+// an explicit unchecked operation until pools/finalization exist.
 
 Node: type struct {
     value: i32,
     next: *Node
 }
 
-new_node: @unchecked proc(value: i32) -> *Node {
-    node: *Node = 0;
-    node = cast(*Node)calloc(1, sizeof(node.*));
+new_node: proc(value: i32) -> *Node {
+    node: *Node = new Node;
     node.value = value;
     node.next = 0;
     return node;
 }
 
-push_front: @unchecked proc(head: *Node, value: i32) -> *Node {
+push_front: proc(head: *Node, value: i32) -> *Node {
     node: *Node = new_node(value);
     node.next = head;
     return node;
 }
 
-append: @unchecked proc(head: *Node, value: i32) -> *Node {
+append: proc(head: *Node, value: i32) -> *Node {
     node: *Node = new_node(value);
     if head == 0 {
         return node;
@@ -34,7 +33,7 @@ append: @unchecked proc(head: *Node, value: i32) -> *Node {
     return head;
 }
 
-list_length: @unchecked proc(head: *Node) -> i32 {
+list_length: proc(head: *Node) -> i32 {
     count: i32 = 0;
     current: *Node = head;
     for current != 0 {
@@ -44,7 +43,7 @@ list_length: @unchecked proc(head: *Node) -> i32 {
     return count;
 }
 
-print_list: @unchecked proc(head: *Node) {
+print_list: proc(head: *Node) {
     current: *Node = head;
     print("head -> ");
     for current != 0 {
@@ -54,11 +53,13 @@ print_list: @unchecked proc(head: *Node) {
     println("null");
 }
 
-free_list: @unchecked proc(head: *Node) {
+free_list: proc(head: *Node) {
     current: *Node = head;
     for current != 0 {
         next: *Node = current.next;
-        free(current);
+        unchecked {
+            free(current);
+        }
         current = next;
     }
 }

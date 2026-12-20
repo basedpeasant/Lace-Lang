@@ -1,0 +1,10 @@
+Node: type struct { value: i32, next: *Node }
+main: proc() {
+    p: *Node = new Node;
+    p.value = 42;
+    p.next = 0;
+    println(p.value, " ", p.next == 0);
+    unchecked {
+        free(p);
+    }
+}

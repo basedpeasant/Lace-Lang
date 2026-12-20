@@ -738,7 +738,9 @@ rw_expr: @unchecked proc(ctx: *Rewrite_Context, expr: *Expression, scope: u32) {
         },
         String_Literal => {},
         Unary_Node => {
-            rw_expr(ctx, e.base, scope);
+            if e.base != 0 {
+                rw_expr(ctx, e.base, scope);
+            }
             if e.expr != 0 {
                 rw_expr(ctx, e.expr, scope);
             }

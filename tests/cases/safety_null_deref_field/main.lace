@@ -1,6 +1,5 @@
 V: type struct { x: i32 }
 main: proc() {
-    v: V = V{ 7 };
-    p: *V = &v;
+    p: *V = 0;
     println(p.x);
 }
