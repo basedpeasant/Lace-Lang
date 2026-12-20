@@ -319,6 +319,8 @@ get_attribute_string: proc(attribute: *Attribute) -> string {
         return "static";
     } else if attribute.kind == ATTRIBUTE_CONST {
         return "const";
+    } else if attribute.kind == ATTRIBUTE_UNCHECKED {
+        return "";
     } else {
         unreachable("Unknown attribute supplied here (this should have failed earlier)", #FILE, #LINE);
     }
@@ -332,8 +334,10 @@ attributes_to_string: proc(attributes: [+]Attribute) -> string {
         for i: i32 = 0; i < array_size(attributes); i = i + 1 {
             attribute: Attribute = attributes[i];
             attribute_string: string = get_attribute_string(&attribute);
-            sb_push_str(&sb, attribute_string);
-            sb_push(&sb, ' ');
+            if attribute_string.length > 0 {
+                sb_push_str(&sb, attribute_string);
+                sb_push(&sb, ' ');
+            }
         }
     }
     ret: string = sb_to_string(&sb);
@@ -1388,7 +1392,10 @@ walk_statement: proc(g: *Generator, s: *Statement) {
             }
             sb_push_str(g.output, "break;\n");
         },
-        Reserve_Statement => {}
+        Reserve_Statement => {},
+        Unchecked_Block_Node => {
+            walk_block(g, &n.block, false);
+        }
     }
 }
 

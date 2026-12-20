@@ -20,6 +20,7 @@ ATTRIBUTE_EXTERN: u8 = 1;
 ATTRIBUTE_STATIC: u8 = 2;
 ATTRIBUTE_CONST: u8 = 3;
 ATTRIBUTE_UNKNOWN: u8 = 4;
+ATTRIBUTE_UNCHECKED: u8 = 5;
 Attribute: type struct {
     kind: u8,
     //expr: Expression*
@@ -336,13 +337,18 @@ Break_Node: type struct {
     _dummy: u8,
 }
 
+Unchecked_Block_Node: type struct {
+    block: Block_Node
+}
+
 Statement: type choice {
 	Expression_Statement,
 	Decl_Node,
     Return_Node,
     Continue_Node,
     Break_Node,
-    Reserve_Statement
+    Reserve_Statement,
+    Unchecked_Block_Node
 }
 
 Ast: type struct {
@@ -584,6 +590,9 @@ extract_attributes: proc(ast: *Ast) -> [+]Attribute {
                 array_append(ret, tmp);
             } else if strcmp(current_token.tok, "const") {
                 tmp.kind = ATTRIBUTE_CONST;
+                array_append(ret, tmp);
+            } else if strcmp(current_token.tok, "unchecked") {
+                tmp.kind = ATTRIBUTE_UNCHECKED;
                 array_append(ret, tmp);
             } else {
                 compile_error(current_token, "Attribute is not recognized", #FILE, #LINE);
@@ -1877,7 +1886,20 @@ create_statement: proc(ast: *Ast, scope: u32) -> *Statement {
     if scope == 0 {
         root = true;
     }
-    if current_token.tt == TK_WORD {
+    peek_tok: *Token = get_peek(ast);
+    if current_token.tt == TK_WORD && strcmp(current_token.tok, "unchecked") && peek_tok != 0 && peek_tok.tt == TK_OPEN_CURLY {
+        if root {
+            compile_error(current_token, "unchecked blocks are not allowed at top level", #FILE, #LINE);
+        }
+        advance(ast);
+        ast_match(ast, TK_OPEN_CURLY, #FILE, #LINE);
+        advance(ast);
+        block: Block_Node = create_block(ast, false, scope, 0);
+        ast_match(ast, TK_CLOSE_CURLY, #FILE, #LINE);
+        ub: Unchecked_Block_Node = Unchecked_Block_Node{ block };
+        stmt: Statement = Statement{ ub };
+        stmt_ret = copy_statement(stmt);
+    } else if current_token.tt == TK_WORD {
         rhs: *Expression = 0;
         // expression or Decl
         name: *Token = current_token;

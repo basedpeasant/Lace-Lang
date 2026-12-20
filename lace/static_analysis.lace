@@ -1063,6 +1063,11 @@ substitute_generic_statement_copy: proc(
         Reserve_Statement => {
             r: Reserve_Statement = Reserve_Statement{ 0 };
             return Statement{ r };
+        },
+        Unchecked_Block_Node => {
+            new_block: *Block_Node = substitute_generic_block_copy(s, &st.block, symbols, args);
+            ub: Unchecked_Block_Node = Unchecked_Block_Node{ new_block[0] };
+            return Statement{ ub };
         }
     }
     return stmt[0];
@@ -1617,7 +1622,8 @@ find_proc_decl_by_name: proc(ast: *Ast, proc_name: string) -> *Variable_Decl_Nod
             Return_Node => {},
             Continue_Node => {},
             Break_Node => {},
-            Reserve_Statement => {}
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {}
         }
     }
     return 0;
@@ -2369,7 +2375,12 @@ sa_walk_statement: proc(s: *State, statement_: *Statement) {
         Break_Node => {},
         Reserve_Statement => { 
             panic("Reserve_Statement should not be present in a for init", #FILE, #LINE);
-        } 
+        },
+        Unchecked_Block_Node => {
+            save_scope_u: u32 = s.ast.current_scope;
+            sa_walk_block(s, &st.block);
+            s.ast.current_scope = save_scope_u;
+        }
     } 
 }   
 
@@ -2615,6 +2626,11 @@ sa_walk_block: proc(s: *State, block: *Block_Node) {
             Break_Node => {},
             Reserve_Statement => {
                 panic("Reserve_Statement should not be present in the blocknode during static analysis", #FILE, #LINE);
+            },
+            Unchecked_Block_Node => {
+                save_scope_u: u32 = ast.current_scope;
+                sa_walk_block(s, &st.block);
+                ast.current_scope = save_scope_u;
             }
         }
     }
@@ -2857,7 +2873,8 @@ register_variadic_proc_types: proc(s: *State) {
             Return_Node => {},
             Continue_Node => {},
             Break_Node => {},
-            Reserve_Statement => {}
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {}
         }
     }
 }
@@ -2895,7 +2912,8 @@ walk_variadic_bodies: proc(s: *State) {
             Return_Node => {},
             Continue_Node => {},
             Break_Node => {},
-            Reserve_Statement => {}
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {}
         }
     }
 }

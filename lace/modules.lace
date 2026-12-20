@@ -500,7 +500,8 @@ collect_exports: proc(state: *Module_State, idx: i32, ast: *Ast) {
             Return_Node => {},
             Continue_Node => {},
             Break_Node => {},
-            Reserve_Statement => {}
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {}
         }
     }
     type_exports: [+]string = array_new(string);
@@ -919,7 +920,10 @@ rw_statement: proc(ctx: *Rewrite_Context, stmt: *Statement, scope: u32) {
         },
         Continue_Node => {},
         Break_Node => {},
-        Reserve_Statement => {}
+        Reserve_Statement => {},
+        Unchecked_Block_Node => {
+            rw_block(ctx, &st.block);
+        }
     }
 }
 
@@ -948,7 +952,8 @@ rw_finish_names: proc(ctx: *Rewrite_Context, ast: *Ast) {
             Return_Node => {},
             Continue_Node => {},
             Break_Node => {},
-            Reserve_Statement => {}
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {}
         }
     }
     for i: i32 = 0; i < array_size(ast.types); i = i + 1 {
