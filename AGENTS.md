@@ -60,22 +60,26 @@ decisions. This file describes the overall design and current state.
   for FFI/user programs until the typed formatting safety phase. Tests, samples,
   and README examples use `print`/`println` as the standard output API.
 - **Control flow:** `if`/`else`, classic `for`, while-style `for`,
-  `continue`/`break`, `return`, and `match` over choice types (exhaustiveness
-  is checked). `defer` is not implemented in the self-hosted parser.
+  `continue`/`break`, `return`, `match` over choice types (exhaustiveness is
+  checked), and `defer <expr>;` (block-scoped LIFO cleanup, runs on normal
+  block exit as well as `return`/`break`/`continue`; deferred expressions are
+  evaluated at cleanup time).
 - **Data:** fixed arrays `[N]T`, dynamic arrays `[+]T` (currently represented
   as pointer + library macros), structs, choice/tagged-union types, raw
   pointers `*T`, `&` and `.*`.
 - **FFI and attributes:** `@extern proc(...)`, `@static`, `@const`.
 - **Modules / imports:** user programs use `import foo;` (namespace
-  `foo.symbol`, root search `.`, `lace`, `std`, `stdlib`, `lib`),
-  `import "relative/path.lace";` (relative to importing file, namespace = file
-  stem), and selective `import foo: bar, baz;` (unqualified symbols; does not
-  bind `foo`). `core` is an implicit prelude (unqualified `print`, `println`,
-  `String_Builder`, panic helpers, etc.). Imports are acyclic, load-once by
-  normalized path, non-transitive, and symbols are mangled per module in C;
-  core's exported `@extern` symbols keep their C names. No aliases (`as`) or
-  visibility modifiers yet. Legacy textual `include "file.lace";` remains for
-  the compiler's own internal source modules and old-style files.
+  `foo.symbol`), `import "relative/path.lace";` (relative to importing file,
+  namespace = file stem), `import foo as f;` / path aliases, and selective
+  `import foo: bar, baz;` (unqualified symbols; does not bind `foo`). Bare
+  module lookup searches `-I DIR` options, then `LACE_PATH` entries, then
+  default roots `.`, `lace`, `std`, `stdlib`, `lib`; `std/` at the repo root
+  is the standard library directory. `core` is an implicit prelude (unqualified
+  `print`, `println`, `String_Builder`, panic helpers, etc.). Imports are
+  acyclic, load-once by normalized path, non-transitive, and symbols are
+  mangled per module in C; core's exported `@extern` symbols keep their C
+  names. No visibility modifiers yet. Legacy textual `include "file.lace";`
+  remains for the compiler's own internal source modules and old-style files.
 - **Source directives:** `#FILE`, `#LINE`.
 - **Strings:** `string` is a struct `{ length: u32, ptr: *u8 }`. String
   literals support `.ptr`, `.length`, indexing, and `strcmp`.
@@ -127,6 +131,8 @@ archive/rust/ Historical frozen Rust reference compiler (unused; never built)
   tokenizing (`tokenize.rs`), parsing/type analysis (`ast.rs`), and C code
   generation (`codegen.rs`). Uses only the Rust standard library and invokes
   the system C compiler.
+- **`std/` (standard library):** user modules discovered by bare imports
+  (e.g. `import math;` → `std/math.lace`).
 - **`lace/` (self-hosted compiler):** `main.lace` includes `core.lace`,
   `tokenize.lace`, `ast.lace`, `modules.lace`, `static_analysis.lace`,
   `codegen.lace`, and `error.lace`. `modules.lace` loads/rewrites/concatenates
@@ -150,6 +156,10 @@ archive/rust/ Historical frozen Rust reference compiler (unused; never built)
   support used by the compiler source).
 
 ## Build, compile, and test
+
+The compiler CLI is `lace [-o OUTPUT] [-I DIR]... FILE.lace` (`LACE_PATH` can
+also add colon-separated module search directories). Default output names are
+`out.c` and `out`; `-o name` writes `name.c` and compiles `name`.
 
 ```sh
 # Verify the self-hosting fixed point using only cc:
@@ -180,8 +190,10 @@ Notes:
   copies `lace/core.lace` into each test's temp directory so cases can
   `core.lace` with the test case; test cases can have subdirectories for
   module files (`std/`, `lib/`) and omit any include because `core` is an
-  implicit prelude. Use `python3 tests/run.py --show-output` (or `-o`) to print
-  expected vs actual program stdout for each executed case.
+  implicit prelude. Optional `compiler_args.txt` passes CLI flags/arguments to
+  the compiler and `binary_name.txt` names the expected output binary (for
+  testing `-o`/`-I`). Use `python3 tests/run.py --show-output` (or `-o`) to
+  print expected vs actual program stdout for each executed case.
 - `samples/` contains standalone example programs (they rely on implicit
   `core` and resolve modules from the repo root).
 
@@ -207,9 +219,9 @@ Notes:
 ## Current limitations and known gaps
 
 - The compiler self-hosts and reaches a byte-identical fixed point, but the
-  language surface is still small (no `defer`, no slices `[]T`, generic choices
-  unsupported, generic type arguments must be explicit, no struct field
-  initializer syntax with missing fields beyond C zero-fill).
+  language surface is still small (no slices `[]T`, no visibility modifiers,
+  generic choices unsupported, generic type arguments must be explicit, no
+  struct field initializer syntax with missing fields beyond C zero-fill).
 - Generated C still exposes C's unsafe behavior directly: unchecked array
   indexing, implicit numeric conversions, raw pointer dereference, unchecked
   arithmetic, and untyped `@extern` calls. The Ada-like safety model in

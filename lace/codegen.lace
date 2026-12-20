@@ -1,4 +1,10 @@
 
+Defer_Frame: type struct {
+    block_id: i32,
+    block: *Block_Node,
+    is_loop: bool
+}
+
 Generator: type struct {
     output: *String_Builder,
     current_scope: u32,
@@ -9,7 +15,12 @@ Generator: type struct {
     indentation_level: i32,
     main_declaration: string, // NOTE: this is for when different args are provided for argc/argv
     in_variadic_proc: bool,
-    variadic_param_name: string
+    variadic_param_name: string,
+    defer_stack: [+]Defer_Frame,
+    next_defer_block_id: i32,
+    pending_loop_block: bool,
+    out_c_name: string,
+    out_bin_name: string
 }
 
 generate_types: proc(g: *Generator) {
@@ -281,16 +292,16 @@ write_start: proc(g: *Generator) {
     write_runtime(g);
 }
 
-compile: proc(_x: i32) {
+compile: proc(out_c: string, out_bin: string) {
     args_len: i32 = 7;
     args: [8]*u8 = [ 
         "cc".ptr, 
         "-std=c99".ptr,
         "-fno-builtin".ptr,
         "-ggdb".ptr,
-        "out.c".ptr, 
+        out_c.ptr, 
         "-o".ptr,
-        "out".ptr,
+        out_bin.ptr,
         0
     ];
     res: i32 = run_process("cc", args);
@@ -908,6 +919,7 @@ walk_for_node: proc(g: *Generator, for_node: *For_Node) {
         walk_expression(g, for_node.post);
 
         sb_push_str(g.output, ")\n");
+        g.pending_loop_block = true;
         walk_block(g, &for_node.block, false);
     } else {
         sb_push_str(g.output, "while(");
@@ -917,6 +929,7 @@ walk_for_node: proc(g: *Generator, for_node: *For_Node) {
             walk_expression(g, for_node.condition);
         }
         sb_push_str(g.output, ")\n");
+        g.pending_loop_block = true;
         walk_block(g, &for_node.block, false);
     }
 }
@@ -972,6 +985,74 @@ walk_expression_with_block: proc(g: *Generator, expr_block_: *Expression_Stateme
     }
 }
 
+has_active_defer_frame: proc(g: *Generator) -> bool {
+    for i: i32 = 0; i < array_size(g.defer_stack); i = i + 1 {
+        frame: Defer_Frame = g.defer_stack[i];
+        if frame.block_id > 0 {
+            return true;
+        }
+    }
+    return false;
+}
+
+emit_defer_flag_sets_at: proc(g: *Generator, block: *Block_Node, pos: i32, block_id: i32) {
+    positions: [+]i32 = block.defer_positions;
+    for i: i32 = 0; i < array_size(positions); i = i + 1 {
+        p_i: i32 = positions[i];
+        if p_i == pos {
+            output_indentations(g);
+            sb_push_str(g.output, "__lace_d_");
+            sb_push_int(g.output, block_id);
+            sb_push_str(g.output, "_");
+            sb_push_int(g.output, i);
+            sb_push_str(g.output, " = true;\n");
+        }
+    }
+}
+
+emit_defer_cleanup_block: proc(g: *Generator, block: *Block_Node, block_id: i32, inline_style: bool) {
+    defers: [+]Expression = block.defers;
+    for i: i32 = array_size(defers) - 1; i >= 0; i = i - 1 {
+        if !inline_style {
+            output_indentations(g);
+        }
+        sb_push_str(g.output, "if (__lace_d_");
+        sb_push_int(g.output, block_id);
+        sb_push_str(g.output, "_");
+        sb_push_int(g.output, i);
+        sb_push_str(g.output, ") { ");
+        defer_expr: *Expression = &defers[i];
+        walk_expression(g, defer_expr);
+        sb_push_str(g.output, "; }");
+        if inline_style {
+            sb_push_str(g.output, " ");
+        } else {
+            sb_push_str(g.output, "\n");
+        }
+    }
+}
+
+emit_defer_cleanup_all: proc(g: *Generator, inline_style: bool) {
+    for fi: i32 = array_size(g.defer_stack) - 1; fi >= 0; fi = fi - 1 {
+        frame: Defer_Frame = g.defer_stack[fi];
+        if frame.block_id > 0 {
+            emit_defer_cleanup_block(g, frame.block, frame.block_id, inline_style);
+        }
+    }
+}
+
+emit_defer_cleanup_loop_exit: proc(g: *Generator) {
+    for fi: i32 = array_size(g.defer_stack) - 1; fi >= 0; fi = fi - 1 {
+        frame: Defer_Frame = g.defer_stack[fi];
+        if frame.block_id > 0 {
+            emit_defer_cleanup_block(g, frame.block, frame.block_id, true);
+        }
+        if frame.is_loop {
+            break;
+        }
+    }
+}
+
 walk_statement: proc(g: *Generator, s: *Statement) {
     statement: *Statement = s;
     match n := statement {
@@ -993,18 +1074,40 @@ walk_statement: proc(g: *Generator, s: *Statement) {
             //       its too troublesome to check if the decl_node is a proc or not
         },
         Return_Node => {
-            if n.expr == 0 {
-                sb_push_str(g.output, "return;");
+            if has_active_defer_frame(g) {
+                if n.expr == 0 {
+                    sb_push_str(g.output, "{ ");
+                    emit_defer_cleanup_all(g, true);
+                    sb_push_str(g.output, "return; }\n");
+                } else {
+                    sb_push_str(g.output, "{ __typeof__(");
+                    walk_expression(g, n.expr);
+                    sb_push_str(g.output, ") __lace_ret = ");
+                    walk_expression(g, n.expr);
+                    sb_push_str(g.output, "; ");
+                    emit_defer_cleanup_all(g, true);
+                    sb_push_str(g.output, "return __lace_ret; }\n");
+                }
             } else {
-                sb_push_str(g.output, "return ");
-                walk_expression(g, n.expr);
-                sb_push_str(g.output, ";\n");
+                if n.expr == 0 {
+                    sb_push_str(g.output, "return;");
+                } else {
+                    sb_push_str(g.output, "return ");
+                    walk_expression(g, n.expr);
+                    sb_push_str(g.output, ";\n");
+                }
             }
         },
         Continue_Node => {
+            if has_active_defer_frame(g) {
+                emit_defer_cleanup_loop_exit(g);
+            }
             sb_push_str(g.output, "continue;\n");
         },
         Break_Node => {
+            if has_active_defer_frame(g) {
+                emit_defer_cleanup_loop_exit(g);
+            }
             sb_push_str(g.output, "break;\n");
         },
         Reserve_Statement => {}
@@ -1012,6 +1115,20 @@ walk_statement: proc(g: *Generator, s: *Statement) {
 }
 
 walk_block: proc(g: *Generator, block: *Block_Node, skip_braces: bool) {
+    is_loop_block: bool = g.pending_loop_block;
+    g.pending_loop_block = false;
+    has_defers: bool = array_size(block.defers) > 0;
+    block_id: i32 = 0;
+    pushed_frame: bool = false;
+    if has_defers || is_loop_block {
+        if has_defers {
+            g.next_defer_block_id = g.next_defer_block_id + 1;
+            block_id = g.next_defer_block_id;
+        }
+        frame: Defer_Frame = Defer_Frame{ block_id, block, is_loop_block };
+        array_append(g.defer_stack, frame);
+        pushed_frame = true;
+    }
     if block.scope != 0 && !skip_braces {
         output_indentations(g);
         sb_push_str(g.output, "{\n");
@@ -1019,8 +1136,22 @@ walk_block: proc(g: *Generator, block: *Block_Node, skip_braces: bool) {
     save: u32 = g.current_scope;
     g.indentation_level = g.indentation_level + 1;
 
+    if has_defers {
+        for i: i32 = 0; i < array_size(block.defers); i = i + 1 {
+            output_indentations(g);
+            sb_push_str(g.output, "bool __lace_d_");
+            sb_push_int(g.output, block_id);
+            sb_push_str(g.output, "_");
+            sb_push_int(g.output, i);
+            sb_push_str(g.output, " = false;\n");
+        }
+    }
+
     for i: i32 = 0; i < array_size(block.statements); i = i + 1 {
         statement: Statement = block.statements[i];
+        if has_defers {
+            emit_defer_flag_sets_at(g, block, i, block_id);
+        }
         if block.scope != 0 {
             output_indentations(g);
         }
@@ -1031,14 +1162,22 @@ walk_block: proc(g: *Generator, block: *Block_Node, skip_braces: bool) {
         // sb_push_str(g.output, ";\n");
     }
 
+    if has_defers {
+        emit_defer_flag_sets_at(g, block, array_size(block.statements), block_id);
+        emit_defer_cleanup_block(g, block, block_id, false);
+    }
+
     g.indentation_level = g.indentation_level - 1;
     if block.scope != 0 && !skip_braces {
         output_indentations(g);
         sb_push_str(g.output, "}\n");
     }
+    if pushed_frame {
+        array_resize(g.defer_stack, array_size(g.defer_stack) - 1);
+    }
 }
 
-codegen_start: proc(ast: *Ast) {
+codegen_start: proc(ast: *Ast, out_name: string) {
     g: *Generator = calloc(1, sizeof(Generator));
     sb: *String_Builder = calloc(1, sizeof(String_Builder));
     g.procs = ast.procs;
@@ -1047,14 +1186,24 @@ codegen_start: proc(ast: *Ast) {
     g.strings = ast.strings;
     g.types = ast.types;
     g.scopes = ast.scopes;
+    g.defer_stack = array_new(Defer_Frame);
+    g.next_defer_block_id = 0;
+    g.pending_loop_block = false;
+    c_sb: String_Builder;
+    sb_push_str(&c_sb, out_name);
+    sb_push_str(&c_sb, ".c");
+    c_name: string = sb_to_string(&c_sb);
+    sb_free(&c_sb);
+    g.out_c_name = c_name;
+    g.out_bin_name = out_name;
     
     write_start(g);
 
     //TODO: walk root block
     walk_block(g, &ast.root_block, false);
 
-    write_string_builder_to_file(sb, "out.c");
-    compile(0);
+    write_string_builder_to_file(sb, g.out_c_name);
+    compile(g.out_c_name, g.out_bin_name);
     
     free(sb);
     free(g);

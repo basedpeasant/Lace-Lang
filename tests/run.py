@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -49,17 +50,40 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
     compiled program (compile-error or failure before execution)."""
     with tempfile.TemporaryDirectory(dir=scratch_root, prefix=f"{name}-") as tmp:
         workdir = Path(tmp)
+        skip_files = (
+            "expected.stdout",
+            "expected.exit",
+            "expect_compile_error.txt",
+            "compiler_args.txt",
+            "binary_name.txt",
+        )
         for item in case_dir.iterdir():
-            if item.is_file() and item.name not in ("expected.stdout", "expected.exit", "expect_compile_error.txt"):
+            if item.is_file() and item.name not in skip_files:
                 shutil.copy2(item, workdir / item.name)
             elif item.is_dir():
                 shutil.copytree(item, workdir / item.name)
         if CORE.exists() and not (workdir / "core.lace").exists():
             shutil.copy2(CORE, workdir / "core.lace")
+        # Make the repository standard library available to tests without
+        # overwriting any std/ fixtures supplied by the case itself.
+        repo_std = ROOT / "std"
+        if repo_std.exists():
+            for src_file in repo_std.rglob("*"):
+                if src_file.is_file():
+                    rel = src_file.relative_to(repo_std)
+                    dst = workdir / "std" / rel
+                    if not dst.exists():
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src_file, dst)
+
+        args_path = case_dir / "compiler_args.txt"
+        compiler_args = shlex.split(args_path.read_text()) if args_path.exists() else ["main.lace"]
+        bin_name_path = case_dir / "binary_name.txt"
+        binary_name = bin_name_path.read_text().strip() if bin_name_path.exists() else "out"
 
         try:
             comp = subprocess.run(
-                [str(compiler), "main.lace"],
+                [str(compiler)] + compiler_args,
                 cwd=workdir,
                 capture_output=True,
                 text=True,
@@ -83,7 +107,7 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
             tail = "\n".join((comp.stdout + comp.stderr).splitlines()[-25:])
             return False, f"compiler failed (exit {comp.returncode}):\n{tail}", None, None
 
-        binary = workdir / "out"
+        binary = workdir / binary_name
         if not binary.exists():
             return False, "compiler succeeded but produced no ./out binary", None, None
 

@@ -1,0 +1,6 @@
+VALUE: i32 = 5;
+
+say: proc(who: string) {
+    defer println("done");
+    println("hi ", who);
+}

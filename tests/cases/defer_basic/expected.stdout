@@ -1,0 +1,16 @@
+start
+body
+d2
+d1
+after
+cleanup return
+ret=42
+loop body 0
+loop defer 0
+loop defer 1
+loop defer 2
+buf=7
+g
+generic done
+before end
+ending

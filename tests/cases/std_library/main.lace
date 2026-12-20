@@ -1,0 +1,5 @@
+import math;
+
+main: proc() {
+    println(math.max_i32(3, 9), " ", math.min_i32(3, 9), " ", math.abs_i32(0 - 4));
+}

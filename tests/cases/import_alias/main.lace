@@ -1,0 +1,7 @@
+import names as n;
+import "lib/extra.lace" as e;
+
+main: proc() {
+    n.say("bob");
+    println(n.VALUE, " ", e.TWICE);
+}

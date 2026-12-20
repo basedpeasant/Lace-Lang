@@ -64,7 +64,9 @@ Return_Node: type struct {
 
 Block_Node: type struct {
 	statements: [+]Statement,
-	scope: u32
+	scope: u32,
+    defers: [+]Expression,
+    defer_positions: [+]i32
 }
 
 Type_Proc: type struct {
@@ -2154,9 +2156,9 @@ create_block: proc(ast: *Ast, root: bool, parent_scope: u32, reserve: u32) -> Bl
 	block: Block_Node;
 	block.statements = array_new(Statement);
 	block.scope = create_new_scope(ast, parent_scope);
+	block.defers = array_new(Expression);
+	block.defer_positions = array_new(int);
 	ast.current_scope = block.scope;
-
-	defers: [+]Statement; // TODO: work on
 
     for i: i32 = 0; i < reserve; i = i + 1 {
         reserve: Reserve_Statement = Reserve_Statement{0};
@@ -2174,9 +2176,20 @@ create_block: proc(ast: *Ast, root: bool, parent_scope: u32, reserve: u32) -> Bl
 			}
 		}
         
-        stmt: *Statement = create_statement(ast, block.scope);
-        if stmt != 0 {
-            array_append(block.statements, stmt[0]);
+        if current_token.tt == TK_DEFER {
+            if root {
+                compile_error(current_token, "defer statements are not allowed at top level", #FILE, #LINE);
+            }
+            advance(ast);
+            defer_expr: Expression = ast_create_expr(ast, block.scope, false);
+            ast_match(ast, TK_SEMICOLON, #FILE, #LINE);
+            array_append(block.defers, defer_expr);
+            array_append(block.defer_positions, array_size(block.statements));
+        } else {
+            stmt: *Statement = create_statement(ast, block.scope);
+            if stmt != 0 {
+                array_append(block.statements, stmt[0]);
+            }
         }
 		advance(ast);
 		if ast.index >= array_size(ast.tokens) {

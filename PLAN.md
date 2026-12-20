@@ -42,6 +42,9 @@ before this unless they are strictly required by the compiler source.
 Goal: make everyday programs pleasant enough and freeze the syntax/type surface
 before adding safety checks. Keep the bootstrap fixed point green throughout.
 
+Status: all items below are done. The language surface is ready to freeze;
+visibility modifiers and generic choices are deliberately deferred.
+
 - [x] Variadic parameters (`args: ...`) lowered to a generated choice type from
       call-site types + match-arm types, exhaustive match, by-value bindings,
       and compiler-synthesized array/count parameters.
@@ -50,13 +53,15 @@ before adding safety checks. Keep the bootstrap fixed point green throughout.
       buffer output in `String_Builder` and migrate compiler diagnostics/panics
       off `printf` to typed printing.
 - [x] Proper `import` / module system: `import foo;`, relative path imports,
-      selective `import foo: bar, baz;`, implicit core prelude, load-once
-      canonical paths, acyclic graph errors, per-module C name mangling.
-      (Aliases, visibility modifiers and std search-path configuration later.)
+      selective `import foo: bar, baz;`, aliases (`as`), implicit core prelude,
+      load-once canonical paths, acyclic graph errors, per-module C name
+      mangling, `-I`/`LACE_PATH` module search paths, `std/` layout. (Visibility
+      modifiers and generic choices deferred for now.)
 - [x] Generic structs (instantiation syntax, monomorphization, nested/pointer
       uses, tests) and generic procedures using/accepting generic structs.
       (Explicit type arguments required; generic choices not supported yet.)
-- [ ] `defer` in the self-hosted parser/codegen.
+- [x] `defer` in the self-hosted parser/codegen (block-scoped LIFO cleanup on
+      block exit, return, break, continue; evaluated at cleanup time).
 - [x] Paper cuts: escaped-string literal length/indexing, `array_append` with
       rvalue expressions, negative literals.
 

@@ -1,0 +1,5 @@
+import extra;
+
+main: proc() {
+    extra.show();
+}

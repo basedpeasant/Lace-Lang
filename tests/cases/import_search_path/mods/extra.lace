@@ -1,0 +1,5 @@
+VALUE: i32 = 77;
+
+show: proc() {
+    println("extra value=", VALUE);
+}

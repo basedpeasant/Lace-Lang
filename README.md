@@ -97,6 +97,7 @@ lace/       Lace compiler written in Lace (primary target)
 bootstrap/  Committed C seed (lace.c) for bootstrapping with only a C compiler
 scripts/    bootstrap.sh — verifies the compiler self-hosting fixed point
 tests/      run.py program-level regression tests and cases/
+std/        Standard library modules discovered by bare imports
 samples/    Example Lace programs
 archive/    Historical frozen Rust reference compiler (not used; never built)
 ```
@@ -117,7 +118,8 @@ python3 tests/run.py --show-output   # also show expected vs actual program stdo
 
 # Compile and run a sample by hand:
 cc -std=c99 -fno-builtin bootstrap/lace.c -o /tmp/lace-compiler
-/tmp/lace-compiler samples/fib.lace   # writes out.c and ./out in the current directory
+/tmp/lace-compiler samples/fib.lace          # writes out.c and ./out
+/tmp/lace-compiler -o build/app samples/fib.lace  # writes build/app.c and build/app
 ./out
 ```
 
@@ -140,10 +142,10 @@ The Ada-inspired safety model (checked ranges, strong types, bounds checks, `uns
 | generic procedures, default arguments | done for the bootstrap subset |
 | variadic procedures (`args: ...` → generated choice, by-value `match`) and Pascal-style `print`/`println` | done |
 | `if`/`else`, classic and while-style `for`, `continue`/`break` | done |
-| `defer` | not implemented in the self-hosted parser |
+| `defer` (LIFO cleanup on block exit/return/break/continue) | done |
 | type inference (`x := expr`) | done |
 | `@extern` FFI, `@static`, `@const` | done |
-| `import` modules (namespace, relative path, selective, implicit `core`) | done |
+| `import` modules (namespace, relative path, selective, aliases, `-I`/`LACE_PATH`, implicit `core`) | done |
 | `#FILE`, `#LINE` (legacy internal `include`) | done |
 | slices (`[]T`) | planned |
 | generic structs (monomorphized, nested, pointers/arrays/dynamic arrays) | done |

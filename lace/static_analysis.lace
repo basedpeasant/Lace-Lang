@@ -3,7 +3,9 @@
 State: type struct {
     call_stack: [+]*Token, // needs to be changed
     ast: *Ast,
-    generic_in_progress: [+]Token
+    generic_in_progress: [+]Token,
+    scope_remap_old: [+]i32,
+    scope_remap_new: [+]i32
 }
 
 push_call_stack: proc(call_stack: [+]*Token, call: *Token) {
@@ -486,6 +488,14 @@ deep_copy_block: proc(b: *Block_Node) -> *Block_Node {
     ret.statements = array_new(Statement);
     for i: i32 = 0; i < array_size(b.statements); i = i + 1 {
         array_append(ret.statements, b.statements[i]);
+    }
+    ret.defers = array_new(Expression);
+    for i: i32 = 0; i < array_size(b.defers); i = i + 1 {
+        array_append(ret.defers, b.defers[i]);
+    }
+    ret.defer_positions = array_new(int);
+    for i: i32 = 0; i < array_size(b.defer_positions); i = i + 1 {
+        array_append(ret.defer_positions, b.defer_positions[i]);
     }
     return ret;
 }
@@ -1062,6 +1072,59 @@ substitute_generic_statement_copy: proc(
     return stmt[0];
 }
 
+scope_remap_find: proc(s: *State, old_id: i32) -> i32 {
+    for i: i32 = 0; i < array_size(s.scope_remap_old); i = i + 1 {
+        if s.scope_remap_old[i] == old_id {
+            return s.scope_remap_new[i];
+        }
+    }
+    return 0 - 1;
+}
+
+scope_remap_add: proc(s: *State, old_id: i32, new_id: i32) {
+    array_append(s.scope_remap_old, old_id);
+    array_append(s.scope_remap_new, new_id);
+}
+
+clone_generic_scope: proc(
+    s: *State,
+    old_scope_id: u32,
+    symbols: [+]*Token,
+    args: [+]Type
+) -> u32 {
+    old_i: i32 = old_scope_id;
+    existing: i32 = scope_remap_find(s, old_i);
+    if existing >= 0 {
+        return existing;
+    }
+    ast: *Ast = s.ast;
+    old_scope: Scope = ast.scopes[old_scope_id];
+    parent_new: u32 = old_scope.parent_scope;
+    if parent_new != 0 {
+        mapped_parent: i32 = scope_remap_find(s, parent_new);
+        if mapped_parent >= 0 {
+            parent_new = mapped_parent;
+        }
+    }
+    new_map: [+]Variable_Decl_Node = array_new(Variable_Decl_Node);
+    old_map: [+]Variable_Decl_Node = old_scope.map;
+    for i: i32 = 0; i < array_size(old_map); i = i + 1 {
+        vd: Variable_Decl_Node = old_map[i];
+        new_rhs: *Expression = 0;
+        if vd.rhs != 0 {
+            new_rhs = substitute_generic_expr_copy(s, vd.rhs, symbols, args);
+        }
+        new_type: *Type = substitute_generic_field_type(ast, &(vd.var_type), symbols, args);
+        nvd: Variable_Decl_Node = Variable_Decl_Node{ vd.symbol, new_rhs, new_type[0], vd.is_arg };
+        array_append(new_map, nvd);
+    }
+    new_id: u32 = array_size(ast.scopes);
+    new_scope: Scope = Scope{ parent_new, new_id, new_map };
+    array_append(ast.scopes, new_scope);
+    scope_remap_add(s, old_i, new_id);
+    return new_id;
+}
+
 substitute_generic_block_copy: proc(
     s: *State,
     block: *Block_Node,
@@ -1069,11 +1132,21 @@ substitute_generic_block_copy: proc(
     args: [+]Type
 ) -> *Block_Node {
     ret: *Block_Node = calloc(1, sizeof(Block_Node));
-    ret.scope = block.scope;
+    ret.scope = clone_generic_scope(s, block.scope, symbols, args);
     ret.statements = array_new(Statement);
     for i: i32 = 0; i < array_size(block.statements); i = i + 1 {
         new_st: Statement = substitute_generic_statement_copy(s, &block.statements[i], symbols, args);
         array_append(ret.statements, new_st);
+    }
+    ret.defers = array_new(Expression);
+    ret.defer_positions = array_new(int);
+    for i: i32 = 0; i < array_size(block.defers); i = i + 1 {
+        defer_expr: Expression = block.defers[i];
+        new_defer: *Expression = substitute_generic_expr_copy(s, &defer_expr, symbols, args);
+        array_append(ret.defers, new_defer[0]);
+    }
+    for i: i32 = 0; i < array_size(block.defer_positions); i = i + 1 {
+        array_append(ret.defer_positions, block.defer_positions[i]);
     }
     return ret;
 }
@@ -1213,6 +1286,8 @@ create_new_typed_proc: proc(
         new_proc_type.return_type = ret_sub;
     }
     if new_proc_type.block != 0 {
+        s.scope_remap_old = array_new(int);
+        s.scope_remap_new = array_new(int);
         new_proc_type.block = substitute_generic_block_copy(s, new_proc_type.block, generic_type_symbols, concrete_args);
     }
     process_generic_type_requests(s);
@@ -2452,7 +2527,10 @@ sa_walk_block: proc(s: *State, block: *Block_Node) {
             }
         }
     }
-
+    for i: i32 = 0; i < array_size(block.defers); i = i + 1 {
+        defer_expr: *Expression = &block.defers[i];
+        match_expression(s, defer_expr);
+    }
 }
 
 // --- Variadic argument support ---
@@ -2938,7 +3016,7 @@ process_generic_type_requests: proc(s: *State) {
 }
 
 start_analysis: proc(ast: *Ast) {
-    s: State = State { 0, ast, array_new(Token) };
+    s: State = State { 0, ast, array_new(Token), array_new(int), array_new(int) };
     process_generic_type_requests(&s);
     register_variadic_proc_types(&s);
     sa_walk_block(&s, &ast.root_block);

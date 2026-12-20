@@ -1,0 +1,40 @@
+show_generic: proc[T](v: T) {
+    defer println("generic done");
+    println(v);
+}
+
+defer_return: proc() -> i32 {
+    defer println("cleanup return");
+    return 42;
+}
+
+main: proc() {
+    defer println("ending");
+    println("start");
+    if true {
+        defer println("d1");
+        defer println("d2");
+        println("body");
+    }
+    println("after");
+    println("ret=", defer_return());
+    for i: i32 = 0; i < 3; i = i + 1 {
+        defer println("loop defer ", i);
+        if i == 1 {
+            continue;
+        }
+        if i == 2 {
+            break;
+        }
+        println("loop body ", i);
+    }
+    if false {
+        defer println("not reached");
+    }
+    buf: [+]i32;
+    defer array_free(buf);
+    array_append(buf, 7);
+    println("buf=", buf[0]);
+    show_generic("g");
+    println("before end");
+}

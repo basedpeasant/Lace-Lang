@@ -1,0 +1,6 @@
+import util;
+
+main: proc() {
+    util.hello();
+    util.missing();
+}
