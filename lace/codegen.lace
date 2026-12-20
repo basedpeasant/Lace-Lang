@@ -50,6 +50,9 @@ generate_types: proc(g: *Generator) {
                 sb_push_str(g.output, ";\n");
             },
             Type_Custom_Decl => {
+                if t.is_generic {
+                    continue;
+                }
                 // TODO: attributes
                 if array_size(t.attributes) > 0 {
                     todo("Need to think more about how attributes work for structs", #FILE, #LINE);
@@ -121,6 +124,9 @@ generate_types: proc(g: *Generator) {
                 sb_push_str(g.output, "};\n");
             },
             Type_Custom_Decl => {
+                if t.is_generic {
+                    continue;
+                }
                 // TODO: attributes
                 if array_size(t.attributes) > 0 {
                     todo("Need to think more about how attributes work for structs", #FILE, #LINE);

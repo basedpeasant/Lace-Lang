@@ -1,0 +1,10 @@
+include "core.lace";
+
+Box: type struct[T] {
+    value: T
+}
+
+main: proc() {
+    b: Box = Box{ 1 };
+    println(b.value);
+}

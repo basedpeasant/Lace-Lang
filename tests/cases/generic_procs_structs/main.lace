@@ -1,0 +1,46 @@
+include "core.lace";
+
+Box: type struct[T] {
+    value: T
+}
+
+Pair: type struct[A, B] {
+    first: A,
+    second: B
+}
+
+make_box: proc[T](v: T) -> Box[T] {
+    return Box[T]{ v };
+}
+
+make_box_local: proc[T](v: T) -> Box[T] {
+    b: Box[T] = Box[T]{ v };
+    return b;
+}
+
+unwrap: proc[T](b: Box[T]) -> T {
+    return b.value;
+}
+
+make_pair: proc[A, B](a: A, b: B) -> Pair[A, B] {
+    return Pair[A, B]{ a, b };
+}
+
+first_of: proc[A, B](p: Pair[A, B]) -> A {
+    return p.first;
+}
+
+main: proc() {
+    n: i32 = 42;
+    a: Box[i32] = make_box(n);
+    b: Box[string] = make_box("hi");
+    println(a.value, " ", b.value);
+    println(unwrap(a), " ", unwrap(b));
+
+    m: Box[i32] = make_box_local(n);
+    println(m.value);
+
+    p: Pair[i32, string] = make_pair(n, "seven");
+    println(p.first, ":", p.second);
+    println(first_of(p));
+}

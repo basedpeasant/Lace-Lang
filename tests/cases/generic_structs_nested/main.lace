@@ -1,0 +1,23 @@
+include "core.lace";
+
+Box: type struct[T] {
+    value: T
+}
+
+Wrap: type struct[T] {
+    inner: Box[T]
+}
+
+Node: type struct[T] {
+    value: T,
+    next: *Node[T]
+}
+
+main: proc() {
+    w: Wrap[i32] = Wrap[i32]{ Box[i32]{ 123 } };
+    println(w.inner.value);
+
+    tail: Node[string] = Node[string]{ "tail", 0 };
+    head: Node[string] = Node[string]{ "head", &tail };
+    println(head.value, " -> ", head.next.value);
+}

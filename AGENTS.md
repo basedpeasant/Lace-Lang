@@ -36,8 +36,15 @@ decisions. This file describes the overall design and current state.
 - **Declarations:** `Name: type struct { ... }`, choice types
   (`Name: type choice { A, B }`), and procedure declarations.
 - **Procedures:** `name: proc(arg: T) -> R { ... }`; procedures without a
-  return type return `void`. Simple generic procedures (monomorphized) and
-  trailing default arguments are implemented; generic structs are parse-only.
+  return type return `void`. Generic procedures (unified/monomorphized) and
+  trailing default arguments are implemented. Generic structs are
+  monomorphized on demand: declare `Box: type struct[T] { value: T }`, use
+  `b: Box[i32] = Box[i32]{ 42 }`, and instantiate with multiple parameters,
+  nested generic arguments (`Pair[Box[i32], string]`), pointers/arrays/dynamic
+  arrays of generic structs, recursive pointer fields (`next: *Node[T]`), and
+  generic procedures returning/accepting generic structs. Explicit type
+  arguments are required in type positions and literals (no `Box{...}`
+  inference yet); generic choices are not supported.
   A final variadic parameter is written `args: ...`: the compiler synthesizes a
   choice type whose variants are the types passed at call sites plus the type
   names matched in the procedure body. `args[i]` / `array_size(args)` work in
@@ -185,9 +192,9 @@ Notes:
 ## Current limitations and known gaps
 
 - The compiler self-hosts and reaches a byte-identical fixed point, but the
-  language surface is still small (no `defer`, no slices `[]T`, generic
-  structs parse-only, no struct field initializer syntax with missing fields
-  beyond C zero-fill).
+  language surface is still small (no `defer`, no slices `[]T`, generic choices
+  unsupported, generic type arguments must be explicit, no struct field
+  initializer syntax with missing fields beyond C zero-fill).
 - Generated C still exposes C's unsafe behavior directly: unchecked array
   indexing, implicit numeric conversions, raw pointer dereference, unchecked
   arithmetic, and untyped `@extern` calls. The Ada-like safety model in

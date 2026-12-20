@@ -1,0 +1,35 @@
+include "core.lace";
+
+Box: type struct[T] {
+    value: T
+}
+
+Pair: type struct[A, B] {
+    first: A,
+    second: B
+}
+
+main: proc() {
+    b: Box[i32] = Box[i32]{ 42 };
+    println(b.value);
+
+    s: Box[string] = Box[string]{ "hello" };
+    println(s.value);
+
+    p: Pair[i32, string] = Pair[i32, string]{ 7, "seven" };
+    println(p.first, ":", p.second);
+
+    nested: Box[Pair[i32, string]] = Box[Pair[i32, string]]{ p };
+    println(nested.value.first, "-", nested.value.second);
+
+    pb: *Box[i32] = &b;
+    println(pb.value);
+
+    arr: [2]Box[i32] = [Box[i32]{ 10 }, Box[i32]{ 20 }];
+    println(arr[0].value, ",", arr[1].value);
+
+    dyn: [+]Box[i32];
+    array_append(dyn, Box[i32]{ 99 });
+    println(dyn[0].value);
+    array_free(dyn);
+}

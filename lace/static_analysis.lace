@@ -2,7 +2,8 @@
 
 State: type struct {
     call_stack: [+]*Token, // needs to be changed
-    ast: *Ast
+    ast: *Ast,
+    generic_in_progress: [+]Token
 }
 
 push_call_stack: proc(call_stack: [+]*Token, call: *Token) {
@@ -689,6 +690,394 @@ substitute_generic_return_type: proc(
     }
 }
 
+unify_generic_type: proc(
+    s: *State,
+    param_type: *Type,
+    actual_type: *Type,
+    symbols: [+]*Token,
+    concrete_args: [+]Type,
+    found: [+]i32
+) {
+    pt: *Type = normalize_variadic_type(param_type);
+    at: *Type = normalize_variadic_type(actual_type);
+    if pt == 0 || at == 0 {
+        return;
+    }
+    match p := pt {
+        Type_Custom => {
+            pname: *Token = p.name;
+            handled: bool = false;
+            for j: i32 = 0; j < array_size(symbols); j = j + 1 {
+                sym: *Token = symbols[j];
+                if strcmp(pname.tok, sym.tok) {
+                    concrete_args[j] = at[0];
+                    found[j] = 1;
+                    handled = true;
+                }
+            }
+            if !handled {
+                req_p: *Generic_Type_Request = find_generic_request(s.ast, pname);
+                if req_p != 0 {
+                    match a := at {
+                        Type_Custom => {
+                            req_a: *Generic_Type_Request = find_generic_request(s.ast, a.name);
+                            if req_a != 0 {
+                                if strcmp(req_p.base_name.tok, req_a.base_name.tok) {
+                                    if array_size(req_p.args) == array_size(req_a.args) {
+                                        for k: i32 = 0; k < array_size(req_p.args); k = k + 1 {
+                                            p_arg: *Type = &req_p.args[k];
+                                            a_arg: *Type = &req_a.args[k];
+                                            unify_generic_type(s, p_arg, a_arg, symbols, concrete_args, found);
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        Type_Builtin => {},
+                        Type_Pointer => {},
+                        Type_Proc => {},
+                        Type_Array => {},
+                        Type_Dynamic_Array => {},
+                        Type_Choice => {},
+                        Type_Custom_Decl => {},
+                        Type_Unknown => {}
+                    }
+                }
+            }
+        },
+        Type_Pointer => {
+            match a := at {
+                Type_Pointer => {
+                    unify_generic_type(s, p.inner, a.inner, symbols, concrete_args, found);
+                },
+                Type_Builtin => {},
+                Type_Proc => {},
+                Type_Array => {},
+                Type_Dynamic_Array => {},
+                Type_Choice => {},
+                Type_Custom => {},
+                Type_Custom_Decl => {},
+                Type_Unknown => {}
+            }
+        },
+        Type_Dynamic_Array => {
+            match a := at {
+                Type_Dynamic_Array => {
+                    unify_generic_type(s, p.array_type, a.array_type, symbols, concrete_args, found);
+                },
+                Type_Builtin => {},
+                Type_Pointer => {},
+                Type_Proc => {},
+                Type_Array => {},
+                Type_Choice => {},
+                Type_Custom => {},
+                Type_Custom_Decl => {},
+                Type_Unknown => {}
+            }
+        },
+        Type_Array => {
+            match a := at {
+                Type_Array => {
+                    unify_generic_type(s, p.array_type, a.array_type, symbols, concrete_args, found);
+                },
+                Type_Builtin => {},
+                Type_Pointer => {},
+                Type_Proc => {},
+                Type_Dynamic_Array => {},
+                Type_Choice => {},
+                Type_Custom => {},
+                Type_Custom_Decl => {},
+                Type_Unknown => {}
+            }
+        },
+        Type_Builtin => {},
+        Type_Proc => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Unknown => {}
+    }
+}
+
+substitute_generic_ctor_name: proc(
+    s: *State,
+    name_tok: *Token,
+    symbols: [+]*Token,
+    args: [+]Type
+) -> *Token {
+    req: *Generic_Type_Request = find_generic_request(s.ast, name_tok);
+    if req == 0 {
+        return name_tok;
+    }
+    tc: Type_Custom = Type_Custom{ name_tok, array_new(Attribute) };
+    wrapped: Type = Type{ tc };
+    tmp_t: *Type = calloc(1, sizeof(Type));
+    memcpy(tmp_t, &wrapped, sizeof(Type));
+    sub_t: *Type = substitute_generic_field_type(s.ast, tmp_t, symbols, args);
+    result: *Token = name_tok;
+    match st := sub_t {
+        Type_Custom => { result = st.name; },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Unknown => {}
+    }
+    return result;
+}
+
+substitute_generic_expr_copy: proc(
+    s: *State,
+    expr: *Expression,
+    symbols: [+]*Token,
+    args: [+]Type
+) -> *Expression {
+    match e := expr {
+        Binary_Node => {
+            new_lhs: *Expression = substitute_generic_expr_copy(s, e.lhs, symbols, args);
+            new_rhs: *Expression = substitute_generic_expr_copy(s, e.rhs, symbols, args);
+            nb: Binary_Node = Binary_Node{ e.op, new_lhs, new_rhs, e.needs_ptr_deref };
+            ne: Expression = Expression{ nb };
+            return allocate_expression(&ne);
+        },
+        Number_Node => {
+            nn: Number_Node = Number_Node{ e.val };
+            ne: Expression = Expression{ nn };
+            return allocate_expression(&ne);
+        },
+        Variable_Node => {
+            nv: Variable_Node = Variable_Node{ e.symbol, e.skip_check };
+            ne: Expression = Expression{ nv };
+            return allocate_expression(&ne);
+        },
+        Call_Node => {
+            new_args: [+]Expression = array_new(Expression);
+            for i: i32 = 0; i < array_size(e.args); i = i + 1 {
+                na: *Expression = substitute_generic_expr_copy(s, &e.args[i], symbols, args);
+                array_append(new_args, na[0]);
+            }
+            nc: Call_Node = Call_Node{ e.name, new_args, e.new_name, e.variadic_choice_name, e.variadic_fixed_count, e.variadic_tags };
+            ne: Expression = Expression{ nc };
+            return allocate_expression(&ne);
+        },
+        String_Literal => {
+            ns: String_Literal = String_Literal{ e.str, e.index };
+            ne: Expression = Expression{ ns };
+            return allocate_expression(&ne);
+        },
+        Unary_Node => {
+            new_base: *Expression = substitute_generic_expr_copy(s, e.base, symbols, args);
+            new_expr: *Expression = 0;
+            if e.expr != 0 {
+                new_expr = substitute_generic_expr_copy(s, e.expr, symbols, args);
+            }
+            new_cast: *Type = 0;
+            if e.cast_to != 0 {
+                new_cast = substitute_generic_field_type(s.ast, e.cast_to, symbols, args);
+            }
+            nu: Unary_Node = Unary_Node{ e.op, new_base, new_expr, new_cast };
+            ne: Expression = Expression{ nu };
+            return allocate_expression(&ne);
+        },
+        Struct_Init_Node => {
+            new_name: *Token = substitute_generic_ctor_name(s, e.name, symbols, args);
+            new_exprs: [+]Expression = array_new(Expression);
+            for i: i32 = 0; i < array_size(e.exprs); i = i + 1 {
+                na: *Expression = substitute_generic_expr_copy(s, &e.exprs[i], symbols, args);
+                array_append(new_exprs, na[0]);
+            }
+            ns: Struct_Init_Node = Struct_Init_Node{ new_name, new_exprs, e.is_choice, e.tag };
+            ne: Expression = Expression{ ns };
+            return allocate_expression(&ne);
+        },
+        Array_Literal => {
+            new_elems: [+]Expression = array_new(Expression);
+            for i: i32 = 0; i < array_size(e.elements); i = i + 1 {
+                na: *Expression = substitute_generic_expr_copy(s, &e.elements[i], symbols, args);
+                array_append(new_elems, na[0]);
+            }
+            na_arr: Array_Literal = Array_Literal{ new_elems, e.size };
+            ne: Expression = Expression{ na_arr };
+            return allocate_expression(&ne);
+        }
+    }
+    return expr;
+}
+
+substitute_generic_if_copy: proc(
+    s: *State,
+    node: *If_Node,
+    symbols: [+]*Token,
+    args: [+]Type
+) -> *If_Node {
+    new_block: *Block_Node = substitute_generic_block_copy(s, &node.block, symbols, args);
+    new_cond: *Expression = 0;
+    if node.condition != 0 {
+        new_cond = substitute_generic_expr_copy(s, node.condition, symbols, args);
+    }
+    new_next: *If_Node = 0;
+    if node.next != 0 {
+        new_next = substitute_generic_if_copy(s, node.next, symbols, args);
+    }
+    ni: If_Node = If_Node{ new_block[0], new_cond, new_next, node.is_else };
+    ret: *If_Node = calloc(1, sizeof(If_Node));
+    memcpy(ret, &ni, sizeof(If_Node));
+    return ret;
+}
+
+substitute_generic_for_copy: proc(
+    s: *State,
+    node: *For_Node,
+    symbols: [+]*Token,
+    args: [+]Type
+) -> *For_Node {
+    new_block: *Block_Node = substitute_generic_block_copy(s, &node.block, symbols, args);
+    new_init: *Statement = 0;
+    if node.init != 0 {
+        init_val: Statement = substitute_generic_statement_copy(s, node.init, symbols, args);
+        new_init = calloc(1, sizeof(Statement));
+        memcpy(new_init, &init_val, sizeof(Statement));
+    }
+    new_cond: *Expression = 0;
+    if node.condition != 0 {
+        new_cond = substitute_generic_expr_copy(s, node.condition, symbols, args);
+    }
+    new_post: *Expression = 0;
+    if node.post != 0 {
+        new_post = substitute_generic_expr_copy(s, node.post, symbols, args);
+    }
+    nf: For_Node = For_Node{ new_block[0], node.is_classic_for, new_init, new_cond, new_post };
+    ret: *For_Node = calloc(1, sizeof(For_Node));
+    memcpy(ret, &nf, sizeof(For_Node));
+    return ret;
+}
+
+substitute_generic_match_copy: proc(
+    s: *State,
+    node: *Match_Node,
+    symbols: [+]*Token,
+    args: [+]Type
+) -> *Match_Node {
+    new_fields: [+]Field = array_new(Field);
+    for i: i32 = 0; i < array_size(node.fields); i = i + 1 {
+        array_append(new_fields, node.fields[i]);
+    }
+    old_sub: Variable_Decl_Node = node.subject[0];
+    new_rhs: *Expression = 0;
+    if old_sub.rhs != 0 {
+        new_rhs = substitute_generic_expr_copy(s, old_sub.rhs, symbols, args);
+    }
+    sub_type: *Type = substitute_generic_field_type(s.ast, &(old_sub.var_type), symbols, args);
+    new_sub_val: Variable_Decl_Node = Variable_Decl_Node{ old_sub.symbol, new_rhs, sub_type[0], old_sub.is_arg };
+    new_sub: *Variable_Decl_Node = calloc(1, sizeof(Variable_Decl_Node));
+    memcpy(new_sub, &new_sub_val, sizeof(Variable_Decl_Node));
+    new_blocks: [+]Block_Node = array_new(Block_Node);
+    for i: i32 = 0; i < array_size(node.blocks); i = i + 1 {
+        nb: *Block_Node = substitute_generic_block_copy(s, &node.blocks[i], symbols, args);
+        array_append(new_blocks, nb[0]);
+    }
+    nm: Match_Node = Match_Node{ node.match_kind, new_fields, new_sub, new_blocks, node.needs_deref, node.token };
+    ret: *Match_Node = calloc(1, sizeof(Match_Node));
+    memcpy(ret, &nm, sizeof(Match_Node));
+    return ret;
+}
+
+substitute_generic_statement_copy: proc(
+    s: *State,
+    stmt: *Statement,
+    symbols: [+]*Token,
+    args: [+]Type
+) -> Statement {
+    match st := stmt {
+        Expression_Statement => {
+            es_ptr: *Expression_Statement = st;
+            match inner := es_ptr {
+                Expression => {
+                    new_expr: *Expression = substitute_generic_expr_copy(s, inner, symbols, args);
+                    es_new: Expression_Statement = Expression_Statement{ new_expr[0] };
+                    return Statement{ es_new };
+                },
+                Expression_Statement_With_Block => {
+                    match wb := inner {
+                        If_Node => {
+                            new_if: *If_Node = substitute_generic_if_copy(s, wb, symbols, args);
+                            wb_val: Expression_Statement_With_Block = Expression_Statement_With_Block{ new_if[0] };
+                            es_new: Expression_Statement = Expression_Statement{ wb_val };
+                            return Statement{ es_new };
+                        },
+                        For_Node => {
+                            new_for: *For_Node = substitute_generic_for_copy(s, wb, symbols, args);
+                            wb_val: Expression_Statement_With_Block = Expression_Statement_With_Block{ new_for[0] };
+                            es_new: Expression_Statement = Expression_Statement{ wb_val };
+                            return Statement{ es_new };
+                        },
+                        Match_Node => {
+                            new_match: *Match_Node = substitute_generic_match_copy(s, wb, symbols, args);
+                            wb_val: Expression_Statement_With_Block = Expression_Statement_With_Block{ new_match[0] };
+                            es_new: Expression_Statement = Expression_Statement{ wb_val };
+                            return Statement{ es_new };
+                        }
+                    }
+                }
+            }
+        },
+        Decl_Node => {
+            d_choice: *Decl_Node = st;
+            match d := d_choice {
+                Variable_Decl_Node => {
+                    new_rhs: *Expression = 0;
+                    if d.rhs != 0 {
+                        new_rhs = substitute_generic_expr_copy(s, d.rhs, symbols, args);
+                    }
+                    new_type: *Type = substitute_generic_field_type(s.ast, &d.var_type, symbols, args);
+                    nv: Variable_Decl_Node = Variable_Decl_Node{ d.symbol, new_rhs, new_type[0], d.is_arg };
+                    nd: Decl_Node = Decl_Node{ nv };
+                    return Statement{ nd };
+                }
+            }
+        },
+        Return_Node => {
+            new_expr: *Expression = 0;
+            if st.expr != 0 {
+                new_expr = substitute_generic_expr_copy(s, st.expr, symbols, args);
+            }
+            nr: Return_Node = Return_Node{ new_expr };
+            return Statement{ nr };
+        },
+        Continue_Node => {
+            c: Continue_Node = Continue_Node{ 0 };
+            return Statement{ c };
+        },
+        Break_Node => {
+            b: Break_Node = Break_Node{ 0 };
+            return Statement{ b };
+        },
+        Reserve_Statement => {
+            r: Reserve_Statement = Reserve_Statement{ 0 };
+            return Statement{ r };
+        }
+    }
+    return stmt[0];
+}
+
+substitute_generic_block_copy: proc(
+    s: *State,
+    block: *Block_Node,
+    symbols: [+]*Token,
+    args: [+]Type
+) -> *Block_Node {
+    ret: *Block_Node = calloc(1, sizeof(Block_Node));
+    ret.scope = block.scope;
+    ret.statements = array_new(Statement);
+    for i: i32 = 0; i < array_size(block.statements); i = i + 1 {
+        new_st: Statement = substitute_generic_statement_copy(s, &block.statements[i], symbols, args);
+        array_append(ret.statements, new_st);
+    }
+    return ret;
+}
+
 // this is for adding the typed procs for generics
 create_new_typed_proc: proc(
     s: *State, 
@@ -780,51 +1169,63 @@ create_new_typed_proc: proc(
     
     new_proc_type.is_generic = false;
     new_name: *Token = new_proc_type.new_name;
-    new_name.tok = derive_generic_proc_name(s, new_name.tok, new_proc_type.args, generic_type_symbols, call);
-    substitute_generic_arg_types(s, new_proc_type.args, generic_type_symbols, call);
-    substitute_generic_return_type(new_proc_type, orig_args, generic_type_symbols);
+    concrete_args: [+]Type = array_new(Type);
+    found_args: [+]i32 = array_new(int);
+    for j: i32 = 0; j < array_size(generic_type_symbols); j = j + 1 {
+        dummy: *Type = create_type_builtin(TYPE_I32);
+        array_append(concrete_args, dummy[0]);
+        array_append(found_args, 0);
+    }
+    for i: i32 = 0; i < array_size(orig_args); i = i + 1 {
+        if i < array_size(call.args) {
+            param_arg: *Variable_Decl_Node = &orig_args[i];
+            actual_expr: *Expression = &call.args[i];
+            actual_type: *Type = match_expression(s, actual_expr);
+            unify_generic_type(s, &param_arg.var_type, actual_type, generic_type_symbols, concrete_args, found_args);
+        }
+    }
+    for j: i32 = 0; j < array_size(found_args); j = j + 1 {
+        if found_args[j] == 0 {
+            compile_error(call.name, "Could not infer generic type argument", #FILE, #LINE);
+        }
+    }
+    name_sb: String_Builder;
+    sb_push_str(&name_sb, new_name.tok);
+    for j: i32 = 0; j < array_size(generic_type_symbols); j = j + 1 {
+        sym: *Token = generic_type_symbols[j];
+        sb_push_str(&name_sb, "_");
+        sb_push_str(&name_sb, sym.tok);
+        sb_push_str(&name_sb, "_");
+        t_str: string = type_mangle_string(concrete_args[j]);
+        sb_push_str(&name_sb, t_str);
+    }
+    derived_name: string = sb_to_string(&name_sb);
+    sb_free(&name_sb);
+    new_name.tok = derived_name;
+    for i: i32 = 0; i < array_size(new_proc_type.args); i = i + 1 {
+        arg_copy: *Variable_Decl_Node = &new_proc_type.args[i];
+        arg_type_ptr: *Type = &arg_copy.var_type;
+        arg_sub: *Type = substitute_generic_field_type(ast, arg_type_ptr, generic_type_symbols, concrete_args);
+        arg_copy.var_type = arg_sub[0];
+    }
+    if new_proc_type.return_type != 0 {
+        ret_sub: *Type = substitute_generic_field_type(ast, new_proc_type.return_type, generic_type_symbols, concrete_args);
+        new_proc_type.return_type = ret_sub;
+    }
+    if new_proc_type.block != 0 {
+        new_proc_type.block = substitute_generic_block_copy(s, new_proc_type.block, generic_type_symbols, concrete_args);
+    }
+    process_generic_type_requests(s);
     new_proc_type.new_name = new_name;
     new_proc_decl.symbol = new_name;
-    tmp: string = new_name.tok;
     ret: *string = &new_name.tok;
 
-    // todo("handle generic types", #FILE, #LINE);
-
     // declare new header for this proc
-    // TODO: change the name
     new_proc_header: Proc_Header_Node = Proc_Header_Node{ new_proc_decl.symbol, new_proc_type.args, new_proc_type.return_type, new_proc_type.attributes, false, false, 0, 0 };
     array_append(ast.procs, new_proc_header);
 
     root_block: *Block_Node = &ast.root_block;
     statements: [+]Statement = root_block.statements;
-
-    // TODO: check return type needs to be replaced with new type as well
-    new_block: *Block_Node = new_proc_type.block;
-    new_block_statements: [+]Statement = new_block.statements;
-    for i: i32 = 0; i < array_size(new_block_statements); i = i + 1 {
-        for j: i32 = 0; j < array_size(generic_type_symbols); j = j + 1 {
-            type_symbol: *Token = generic_type_symbols[j];
-            stmt: *Statement = &new_block_statements[i];
-            match st := stmt {
-                Expression_Statement => {},
-                Decl_Node => {
-                    s_: *Decl_Node = st; // This is bugged so have to do it like this
-                    match decl := s_ {
-                        Variable_Decl_Node => {
-                            // TODO: the call_index means this only works with one generic
-                            //       type symbol, this needs to be changed later for support
-                            //       for multiple symbols
-                            substitute_generic_var_types(s, decl, type_symbol, call, 0);
-                        }
-                    }
-                },
-                Return_Node => {},
-                Continue_Node => {},
-                Break_Node => {},
-                Reserve_Statement => { todo("Reserve_Statement", #FILE, #LINE); }
-            }
-        }
-    }
     
     // TODO/NOTE: this makes me think that new_proc_decl doesn't have to be malloc'd
     new_proc_var: Variable_Decl_Node = new_proc_decl[0];
@@ -1112,6 +1513,45 @@ analyze_access_rhs: proc(s: *State, rhs: *Expression, cur_type: *Type) -> *Type 
     return 0;
 }
 
+find_proc_decl_by_name: proc(ast: *Ast, proc_name: string) -> *Variable_Decl_Node {
+    rb: *Block_Node = &ast.root_block;
+    for i: i32 = 0; i < array_size(rb.statements); i = i + 1 {
+        stmt: *Statement = &rb.statements[i];
+        match st := stmt {
+            Decl_Node => {
+                d_choice: *Decl_Node = st;
+                match d := d_choice {
+                    Variable_Decl_Node => {
+                        vt: *Type = &d.var_type;
+                        match p := vt {
+                            Type_Proc => {
+                                dsym: *Token = d.symbol;
+                                if strcmp(dsym.tok, proc_name) {
+                                    return d;
+                                }
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {}
+        }
+    }
+    return 0;
+}
+
 match_expression: proc(s: *State, _expr: *Expression) -> *Type {
     // TODO/NOTE: Have to do this because of bug
     expr: *Expression = _expr;
@@ -1212,7 +1652,13 @@ match_expression: proc(s: *State, _expr: *Expression) -> *Type {
             }
             is_generic: bool = handle_generic_procs(s, var_decl, e);
             if is_generic {
-                // todo("handle the generic call", #FILE, #LINE);
+                if e.new_name != 0 {
+                    mono_name: string = e.new_name[0];
+                    mono_decl: *Variable_Decl_Node = find_proc_decl_by_name(ast, mono_name);
+                    if mono_decl != 0 {
+                        var_decl = mono_decl;
+                    }
+                }
             }
             ret_type: *Type = get_proc_return_type(var_decl);
 
@@ -1288,6 +1734,9 @@ match_expression: proc(s: *State, _expr: *Expression) -> *Type {
                     determine_choice_tags(s, e, t);
                 },
                 Type_Custom_Decl => {
+                    if t.is_generic {
+                        compile_error(e.name, "Generic type requires type arguments", #FILE, #LINE);
+                    }
                     // We do nothing in this case because
                     // codegen will correctly spit this out 
                     // TODO: make the error messages better, more detailed etc
@@ -1388,6 +1837,21 @@ sa_walk_var_decl: proc(s: *State, v: *Variable_Decl_Node) {
             type_declaration: *Type = lookup_type(s, t.name);
             if type_declaration == 0 {
                 unknown_type_name_error(t.name);
+            }
+            match td := type_declaration {
+                Type_Custom_Decl => {
+                    if td.is_generic {
+                        compile_error(t.name, "Generic type requires type arguments", #FILE, #LINE);
+                    }
+                },
+                Type_Builtin => {},
+                Type_Pointer => {},
+                Type_Proc => {},
+                Type_Array => {},
+                Type_Dynamic_Array => {},
+                Type_Choice => {},
+                Type_Custom => {},
+                Type_Unknown => {}
             }
         },
         Type_Unknown => {
@@ -2267,8 +2731,215 @@ walk_variadic_bodies: proc(s: *State) {
     }
 }
 
+// --- Generic struct monomorphization ---
+
+find_generic_request: proc(ast: *Ast, concrete: *Token) -> *Generic_Type_Request {
+    reqs: [+]Generic_Type_Request = ast.generic_requests;
+    for i: i32 = 0; i < array_size(reqs); i = i + 1 {
+        r: *Generic_Type_Request = &reqs[i];
+        rn: *Token = r.concrete_name;
+        if strcmp(rn.tok, concrete.tok) {
+            return r;
+        }
+    }
+    return 0;
+}
+
+substitute_generic_field_type: proc(ast: *Ast, t: *Type, symbols: [+]*Token, args: [+]Type) -> *Type {
+    if t == 0 {
+        return 0;
+    }
+    ret: *Type = 0;
+    match tt := t {
+        Type_Builtin => {
+            ret = deep_copy_type(t);
+        },
+        Type_Custom => {
+            name_tok: *Token = tt.name;
+            is_symbol: bool = false;
+            for j: i32 = 0; j < array_size(symbols); j = j + 1 {
+                sym: *Token = symbols[j];
+                if strcmp(name_tok.tok, sym.tok) {
+                    is_symbol = true;
+                    arg_t: *Type = &args[j];
+                    ret = deep_copy_type(arg_t);
+                }
+            }
+            if !is_symbol {
+                req: *Generic_Type_Request = find_generic_request(ast, name_tok);
+                if req != 0 {
+                    old_req: Generic_Type_Request = req[0];
+                    base_tok: *Token = old_req.base_name;
+                    old_args: [+]Type = old_req.args;
+                    new_args: [+]Type = array_new(Type);
+                    for k: i32 = 0; k < array_size(old_args); k = k + 1 {
+                        old_arg_t: *Type = &old_args[k];
+                        new_arg_t: *Type = substitute_generic_field_type(ast, old_arg_t, symbols, args);
+                        array_append(new_args, new_arg_t[0]);
+                    }
+                    new_concrete: *Token = make_generic_type_name(base_tok, new_args);
+                    if strcmp(new_concrete.tok, name_tok.tok) {
+                        ret = deep_copy_type(t);
+                    } else {
+                        new_req: Generic_Type_Request = Generic_Type_Request{ base_tok, new_concrete, new_args, false };
+                        array_append(ast.generic_requests, new_req);
+                        inner: Type_Custom = Type_Custom{ new_concrete, array_new(Attribute) };
+                        wrapped: Type = Type{ inner };
+                        ret_alloc: *Type = calloc(1, sizeof(Type));
+                        memcpy(ret_alloc, &wrapped, sizeof(Type));
+                        ret = ret_alloc;
+                    }
+                } else {
+                    ret = deep_copy_type(t);
+                }
+            }
+        },
+        Type_Pointer => {
+            inner: *Type = tt.inner;
+            new_inner: *Type = substitute_generic_field_type(ast, inner, symbols, args);
+            copy: *Type = deep_copy_type(t);
+            match c := copy {
+                Type_Pointer => { c.inner = new_inner; },
+                Type_Builtin => {},
+                Type_Proc => {},
+                Type_Array => {},
+                Type_Dynamic_Array => {},
+                Type_Choice => {},
+                Type_Custom_Decl => {},
+                Type_Custom => {},
+                Type_Unknown => {}
+            }
+            ret = copy;
+        },
+        Type_Array => {
+            elem: *Type = tt.array_type;
+            new_elem: *Type = substitute_generic_field_type(ast, elem, symbols, args);
+            copy_a: *Type = deep_copy_type(t);
+            match c := copy_a {
+                Type_Array => { c.array_type = new_elem; },
+                Type_Builtin => {},
+                Type_Pointer => {},
+                Type_Proc => {},
+                Type_Dynamic_Array => {},
+                Type_Choice => {},
+                Type_Custom_Decl => {},
+                Type_Custom => {},
+                Type_Unknown => {}
+            }
+            ret = copy_a;
+        },
+        Type_Dynamic_Array => {
+            elem_d: *Type = tt.array_type;
+            new_elem_d: *Type = substitute_generic_field_type(ast, elem_d, symbols, args);
+            copy_d: *Type = deep_copy_type(t);
+            match c := copy_d {
+                Type_Dynamic_Array => { c.array_type = new_elem_d; },
+                Type_Builtin => {},
+                Type_Pointer => {},
+                Type_Proc => {},
+                Type_Array => {},
+                Type_Choice => {},
+                Type_Custom_Decl => {},
+                Type_Custom => {},
+                Type_Unknown => {}
+            }
+            ret = copy_d;
+        },
+        Type_Proc => { ret = deep_copy_type(t); },
+        Type_Choice => { ret = deep_copy_type(t); },
+        Type_Custom_Decl => { ret = deep_copy_type(t); },
+        Type_Unknown => { ret = deep_copy_type(t); }
+    }
+    return ret;
+}
+
+generic_name_in_progress: proc(s: *State, name: *Token) -> bool {
+    names: [+]Token = s.generic_in_progress;
+    for i: i32 = 0; i < array_size(names); i = i + 1 {
+        t: Token = names[i];
+        if strcmp(t.tok, name.tok) {
+            return true;
+        }
+    }
+    return false;
+}
+
+process_one_generic_request: proc(s: *State, req: Generic_Type_Request) {
+    if req.deferred {
+        return;
+    }
+    ast: *Ast = s.ast;
+    base_tok: *Token = req.base_name;
+    concrete_tok: *Token = req.concrete_name;
+    existing: *Type = lookup_type(s, concrete_tok);
+    if existing != 0 {
+        return;
+    }
+    if generic_name_in_progress(s, concrete_tok) {
+        return;
+    }
+    decl: *Type = lookup_type(s, base_tok);
+    if decl == 0 {
+        compile_error(base_tok, "Unknown generic type", #FILE, #LINE);
+    }
+    match d := decl {
+        Type_Custom_Decl => {
+            if !(d.is_generic) {
+                compile_error(base_tok, "Type is not generic", #FILE, #LINE);
+            }
+            syms: [+]*Token = d.generic_type_symbols;
+            req_args: [+]Type = req.args;
+            if array_size(syms) != array_size(req_args) {
+                compile_error(base_tok, "Wrong number of type arguments for generic type", #FILE, #LINE);
+            }
+            in_prog_tok: Token = concrete_tok[0];
+            array_append(s.generic_in_progress, in_prog_tok);
+            start_new: i32 = array_size(ast.generic_requests);
+            new_fields: [+]Field = array_new(Field);
+            orig_fields: [+]Field = d.fields;
+            for i: i32 = 0; i < array_size(orig_fields); i = i + 1 {
+                f: *Field = &orig_fields[i];
+                f_type: *Type = &f.type_name;
+                sub_t: *Type = substitute_generic_field_type(ast, f_type, syms, req_args);
+                f_name: *Token = f.name;
+                nf: Field = Field{ f_name, sub_t[0], f.tag };
+                array_append(new_fields, nf);
+            }
+            ni: i32 = start_new;
+            for ni < array_size(ast.generic_requests) {
+                nested: Generic_Type_Request = ast.generic_requests[ni];
+                ni = ni + 1;
+                process_one_generic_request(s, nested);
+            }
+            new_attrs: [+]Attribute = array_new(Attribute);
+            concrete_decl: Type_Custom_Decl = Type_Custom_Decl{ concrete_tok, new_fields, new_attrs, false, 0, 0 };
+            wrapped: Type = Type{ concrete_decl };
+            array_append(ast.types, wrapped);
+        },
+        Type_Builtin => { compile_error(base_tok, "Type is not generic", #FILE, #LINE); },
+        Type_Pointer => { compile_error(base_tok, "Type is not generic", #FILE, #LINE); },
+        Type_Proc => { compile_error(base_tok, "Type is not generic", #FILE, #LINE); },
+        Type_Array => { compile_error(base_tok, "Type is not generic", #FILE, #LINE); },
+        Type_Dynamic_Array => { compile_error(base_tok, "Type is not generic", #FILE, #LINE); },
+        Type_Choice => { compile_error(base_tok, "Type is not generic", #FILE, #LINE); },
+        Type_Custom => { compile_error(base_tok, "Type is not generic", #FILE, #LINE); },
+        Type_Unknown => { compile_error(base_tok, "Type is not generic", #FILE, #LINE); }
+    }
+}
+
+process_generic_type_requests: proc(s: *State) {
+    ast: *Ast = s.ast;
+    idx: i32 = 0;
+    for idx < array_size(ast.generic_requests) {
+        req_copy: Generic_Type_Request = ast.generic_requests[idx];
+        idx = idx + 1;
+        process_one_generic_request(s, req_copy);
+    }
+}
+
 start_analysis: proc(ast: *Ast) {
-    s: State = State { 0, ast };
+    s: State = State { 0, ast, array_new(Token) };
+    process_generic_type_requests(&s);
     register_variadic_proc_types(&s);
     sa_walk_block(&s, &ast.root_block);
     walk_variadic_bodies(&s);

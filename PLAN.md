@@ -51,8 +51,9 @@ before adding safety checks. Keep the bootstrap fixed point green throughout.
       off `printf` to typed printing.
 - [ ] Proper `import` / module system (namespacing, load-once, cycles,
       codegen symbol mangling).
-- [ ] Generic structs (instantiation syntax, monomorphization, nested/pointer
-      uses, tests) and finish generic-procedure edge cases.
+- [x] Generic structs (instantiation syntax, monomorphization, nested/pointer
+      uses, tests) and generic procedures using/accepting generic structs.
+      (Explicit type arguments required; generic choices not supported yet.)
 - [ ] `defer` in the self-hosted parser/codegen.
 - [x] Paper cuts: escaped-string literal length/indexing, `array_append` with
       rvalue expressions, negative literals.

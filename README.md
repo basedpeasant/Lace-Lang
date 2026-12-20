@@ -13,7 +13,7 @@ The long-term goal is a safe systems language with Ada-like checking (ranges, st
 - **Self-hosting.** The compiler in `lace/` compiles itself. A committed C seed (`bootstrap/lace.c`) is built with `cc`; no Rust compiler is needed for building or testing.
 - **Minimal dependencies.** The generated C targets C99 with `-fno-builtin`; tests use only Python's standard library.
 - **Full pipeline.** Hand-written lexer, recursive-descent parser with precedence climbing, static analysis / type inference, exhaustive `match` checking, and C code generation.
-- **Type system:** primitives, pointers, fixed/dynamic arrays, structs, choice types (tagged unions), generic procedures, default arguments, and short variable declarations with type inference.
+- **Type system:** primitives, pointers, fixed/dynamic arrays, structs, choice types (tagged unions), generic procedures and generic structs, default arguments, and short variable declarations with type inference.
 - **Codegen to C.** Compiles to readable C99 with FFI support via `@extern`.
 
 ## Examples
@@ -151,4 +151,4 @@ The Ada-inspired safety model (checked ranges, strong types, bounds checks, `uns
 | `@extern` FFI, `@static`, `@const` | done |
 | `include`, `#FILE`, `#LINE` | done |
 | slices (`[]T`) | planned |
-| generic structs | parse-only |
+| generic structs (monomorphized, nested, pointers/arrays/dynamic arrays) | done |
