@@ -373,6 +373,7 @@ write_runtime: @unchecked proc(g: *Generator) {
     sb_push_str(g.output, "    __builtin_unreachable();\n");
     sb_push_str(g.output, "}\n");
     sb_push_str(g.output, "#define __lace_check_index(idx, len, file, line) ({ __typeof__(idx) __lace_i = (idx); __typeof__(len) __lace_n = (len); if ((unsigned long long)__lace_i >= (unsigned long long)__lace_n) __lace_panic(\"index out of bounds\", file, line); __lace_i; })\n");
+    sb_push_str(g.output, "#define __lace_dyn_addr(base, idx, file, line) ({ __typeof__(base) __lace_b = (base); __typeof__(idx) __lace_i = (idx); unsigned long __lace_n = (__lace_b != 0) ? get_meta(__lace_b)->size : 0; if ((unsigned long long)__lace_i >= (unsigned long long)__lace_n) __lace_panic(\"index out of bounds\", file, line); &__lace_b[__lace_i]; })\n");
     sb_push_str(g.output, "#define __lace_add(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_add_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer overflow\", file, line); __lace_r; })\n");
     sb_push_str(g.output, "#define __lace_sub(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_sub_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer overflow\", file, line); __lace_r; })\n");
     sb_push_str(g.output, "#define __lace_mul(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_mul_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer overflow\", file, line); __lace_r; })\n");
@@ -401,7 +402,7 @@ write_runtime: @unchecked proc(g: *Generator) {
     sb_push_str(g.output, "#define array_new(TYPE) (TYPE*)(_array_new(sizeof(TYPE)))\n");
     sb_push_str(g.output, "#define array_size(DA) _array_size((void**)&DA)\n");
     sb_push_str(g.output, "#define array_resize(DA, SIZE) _array_resize((void**)&DA, SIZE)\n");
-    sb_push_str(g.output, "#define array_free(DA) do { Array_Metadata* array_meta = get_meta(DA); free(array_meta); } while(0);\n");
+    sb_push_str(g.output, "#define array_free(DA) do { Array_Metadata* array_meta = ((DA) != 0) ? get_meta(DA) : 0; if (array_meta != 0) { free(array_meta); } } while(0);\n");
     sb_push_str(g.output, "void* _array_new(unsigned long type_size)\n");
     sb_push_str(g.output, "{\n");
     sb_push_str(g.output, "    Array_Metadata* meta = (Array_Metadata*) calloc(1, sizeof(Array_Metadata) + ARRAY_INITIAL_CAPACITY * type_size);\n");
@@ -416,6 +417,7 @@ write_runtime: @unchecked proc(g: *Generator) {
     sb_push_str(g.output, "}\n");
     sb_push_str(g.output, "unsigned long _array_size(void** da)\n");
     sb_push_str(g.output, "{\n");
+    sb_push_str(g.output, "    if (*da == 0) { return 0; }\n");
     sb_push_str(g.output, "    Array_Metadata* array_meta = get_meta(*da);\n");
     sb_push_str(g.output, "    return array_meta->size;\n");
     sb_push_str(g.output, "}\n");
@@ -613,6 +615,188 @@ cast_min_literal: @unchecked proc(kind: i32, bits: i32) -> string {
     return "0";
 }
 
+const_number_value: @unchecked proc(expr: *Expression, out: *i64) -> bool {
+    if expr == 0 {
+        return false;
+    }
+    match n := expr[0] {
+        Number_Node => {
+            nval: u64 = n.val;
+            out[0] = cast(i64)nval;
+            return true;
+        },
+        Binary_Node => {},
+        Variable_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Unary_Node => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return false;
+}
+
+fold_const_i64_binary: @unchecked proc(op: i32, a: i64, b: i64, tok: *Token, out: *i64) -> bool {
+    maxv: i64 = 922337203685477580 * 10 + 7;
+    if op == OP_ADD {
+        if a > maxv - b {
+            compile_error(tok, "integer overflow", #FILE, #LINE);
+            return false;
+        }
+        out[0] = a + b;
+        return true;
+    } else if op == OP_SUB {
+        if a < b {
+            return false;
+        }
+        out[0] = a - b;
+        return true;
+    } else if op == OP_MUL {
+        if a == 0 || b == 0 {
+            out[0] = 0;
+            return true;
+        }
+        if a > maxv / b {
+            compile_error(tok, "integer overflow", #FILE, #LINE);
+            return false;
+        }
+        out[0] = a * b;
+        return true;
+    } else if op == OP_DIV {
+        if b == 0 {
+            compile_error(tok, "division by zero", #FILE, #LINE);
+            return false;
+        }
+        out[0] = a / b;
+        return true;
+    } else if op == OP_MOD {
+        if b == 0 {
+            compile_error(tok, "division by zero", #FILE, #LINE);
+            return false;
+        }
+        out[0] = a % b;
+        return true;
+    } else if op == OP_LEFT_SHIFT {
+        if b >= 64 {
+            compile_error(tok, "shift count out of range", #FILE, #LINE);
+            return false;
+        }
+        if b == 0 {
+            out[0] = a;
+            return true;
+        }
+        if a > (maxv >> b) {
+            compile_error(tok, "integer overflow", #FILE, #LINE);
+            return false;
+        }
+        out[0] = a << b;
+        return true;
+    } else if op == OP_RIGHT_SHIFT {
+        if b >= 64 {
+            compile_error(tok, "shift count out of range", #FILE, #LINE);
+            return false;
+        }
+        out[0] = a >> b;
+        return true;
+    }
+    return false;
+}
+
+eval_const_i64_expr: @unchecked proc(expr: *Expression, tok: *Token, out: *i64) -> bool {
+    if expr == 0 {
+        return false;
+    }
+    match e := expr[0] {
+        Number_Node => {
+            nval: u64 = e.val;
+            out[0] = cast(i64)nval;
+            return true;
+        },
+        Binary_Node => {
+            if e.op != OP_ADD && e.op != OP_SUB && e.op != OP_MUL && e.op != OP_DIV &&
+               e.op != OP_MOD && e.op != OP_LEFT_SHIFT && e.op != OP_RIGHT_SHIFT {
+                return false;
+            }
+            a: i64 = 0;
+            b: i64 = 0;
+            if !eval_const_i64_expr(e.lhs, tok, &a) {
+                return false;
+            }
+            if !eval_const_i64_expr(e.rhs, tok, &b) {
+                return false;
+            }
+            return fold_const_i64_binary(e.op, a, b, tok, out);
+        },
+        Unary_Node => {},
+        Variable_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return false;
+}
+
+const_index_in_bounds: @unchecked proc(idx_expr: *Expression, bound_expr: *Expression) -> bool {
+    if idx_expr == 0 || bound_expr == 0 {
+        return false;
+    }
+    match idx := idx_expr[0] {
+        Number_Node => {
+            match bnd := bound_expr[0] {
+                Number_Node => {
+                    return idx.val < bnd.val;
+                },
+                Binary_Node => {},
+                Variable_Node => {},
+                Call_Node => {},
+                String_Literal => {},
+                Unary_Node => {},
+                Struct_Init_Node => {},
+                Array_Literal => {}
+            }
+        },
+        Binary_Node => {},
+        Variable_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Unary_Node => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return false;
+}
+
+const_int_literal_expr: @unchecked proc(expr: *Expression) -> bool {
+    if expr == 0 {
+        return false;
+    }
+    match e := expr[0] {
+        Number_Node => { return true; },
+        Unary_Node => {
+            if e.op == OP_NEG && e.base != 0 {
+                match b := e.base[0] {
+                    Number_Node => { return true; },
+                    Binary_Node => {},
+                    Variable_Node => {},
+                    Call_Node => {},
+                    String_Literal => {},
+                    Unary_Node => {},
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+            }
+        },
+        Binary_Node => {},
+        Variable_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return false;
+}
+
 arith_c_type_name: @unchecked proc(kind: i32, bits: i32) -> string {
     if kind == 1 {
         if bits == 8 { return "char"; }
@@ -748,6 +932,13 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
                 return;
             }
             if e.arith_kind != 0 {
+                if e.arith_kind == 1 && e.arith_bits == 64 && e.op != OP_ADD_ASSIGN && e.op != OP_SUB_ASSIGN {
+                    folded: i64 = 0;
+                    if eval_const_i64_expr(expr, e.token, &folded) {
+                        sb_push_str(g.output, itostr(folded));
+                        return;
+                    }
+                }
                 macro_name: string = "";
                 if e.op == OP_ADD {
                     macro_name = "__lace_add";
@@ -991,7 +1182,17 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
             } else if e.op == OP_REFERENCE {
                 sb_push_str(g.output, "&");
             } else if e.op == OP_ARRAY_INDEX {
-                if e.index_check_kind == 1 || e.index_check_kind == 2 {
+                if e.index_check_kind == 1 && const_index_in_bounds(e.expr, e.index_bound_expr) {
+                    // compile-time constant index known in bounds: omit runtime check
+                } else if e.index_check_kind == 2 && !is_variadic_var_expr(g, e.base) {
+                    sb_push_str(g.output, "(*__lace_dyn_addr(");
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, ", ");
+                    walk_expression(g, e.expr);
+                    emit_check_loc(g, e.token);
+                    sb_push_str(g.output, "))");
+                    return;
+                } else if e.index_check_kind == 1 || e.index_check_kind == 2 {
                     walk_expression(g, e.base);
                     sb_push_str(g.output, "[__lace_check_index(");
                     walk_expression(g, e.expr);
@@ -1037,6 +1238,14 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
                         sb_push(g.output, ')');
                         return;
                     }
+                    if const_int_literal_expr(e.base) {
+                        sb_push(g.output, '(');
+                        sb_push_str(g.output, cast_to);
+                        sb_push_str(g.output, ")(");
+                        walk_expression(g, e.base);
+                        sb_push(g.output, ')');
+                        return;
+                    }
                     max_lit: string = cast_max_literal(target_kind, target_bits);
                     sb_push(g.output, '(');
                     sb_push_str(g.output, cast_to);
@@ -1067,7 +1276,10 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
                 }
                 sb_push(g.output, '(');
                 sb_push_str(g.output, cast_to);
-                sb_push_str(g.output, ")");
+                sb_push_str(g.output, ")(");
+                walk_expression(g, e.base);
+                sb_push(g.output, ')');
+                return;
             } else {
                 println(e.op);
                 panic("not implemented unary operation yet or invalid unary operation", #FILE, #LINE);
@@ -1092,10 +1304,46 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
                 walk_expression(g, &e.exprs[0]);
                 sb_push(g.output, '}');
             } else {
+                fields: [+]Field = array_new(Field);
+                have_fields: bool = false;
+                def: *Type = find_type_def_by_name(g, e.name);
+                if def != 0 {
+                    match d := def[0] {
+                        Type_Custom_Decl => {
+                            fields = d.fields;
+                            have_fields = true;
+                        },
+                        Type_Builtin => {},
+                        Type_Pointer => {},
+                        Type_Proc => {},
+                        Type_Array => {},
+                        Type_Dynamic_Array => {},
+                        Type_Choice => {},
+                        Type_Custom => {},
+                        Type_Unknown => {}
+                    }
+                }
+                given: i32 = array_size(e.exprs);
+                total: i32 = given;
+                if have_fields && given < array_size(fields) {
+                    last_needed: i32 = given;
+                    for i: i32 = given; i < array_size(fields); i = i + 1 {
+                        f: Field = fields[i];
+                        if type_contains_choice(g, f.type_name) {
+                            last_needed = i + 1;
+                        }
+                    }
+                    total = last_needed;
+                }
                 sb_push(g.output, '{');
-                for i: i32 = 0; i < array_size(e.exprs); i = i + 1 {
-                    walk_expression(g, &e.exprs[i]);
-                    if i != array_size(e.exprs) - 1 {
+                for i: i32 = 0; i < total; i = i + 1 {
+                    if i < given {
+                        walk_expression(g, &e.exprs[i]);
+                    } else {
+                        f: Field = fields[i];
+                        append_zero_init_expr(g, f.type_name);
+                    }
+                    if i != total - 1 {
                         sb_push(g.output, ',');
                     }
                 }
@@ -1116,48 +1364,192 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
     }
 }
 
-zero_init_type: @unchecked proc(g: *Generator, var_type: Type) {
-    match t := var_type {
+find_type_def_by_name: @unchecked proc(g: *Generator, name_tok: *Token) -> *Type {
+    name: string = name_tok.tok;
+    for i: i32 = 0; i < array_size(g.types); i = i + 1 {
+        tp: *Type = &g.types[i];
+        match t := tp[0] {
+            Type_Custom_Decl => {
+                cn: *Token = t.name;
+                if strcmp(cn.tok, name) {
+                    return tp;
+                }
+            },
+            Type_Choice => {
+                cn: *Token = t.name;
+                if strcmp(cn.tok, name) {
+                    return tp;
+                }
+            },
+            Type_Builtin => {},
+            Type_Pointer => {},
+            Type_Proc => {},
+            Type_Array => {},
+            Type_Dynamic_Array => {},
+            Type_Custom => {},
+            Type_Unknown => {}
+        }
+    }
+    return 0;
+}
+
+type_contains_choice: @unchecked proc(g: *Generator, t: Type) -> bool {
+    match tt := t {
+        Type_Choice => { return true; },
+        Type_Custom => {
+            def: *Type = find_type_def_by_name(g, tt.name);
+            if def != 0 {
+                match d := def[0] {
+                    Type_Choice => { return true; },
+                    Type_Custom_Decl => {
+                        fields: [+]Field = d.fields;
+                        for i: i32 = 0; i < array_size(fields); i = i + 1 {
+                            f: Field = fields[i];
+                            if type_contains_choice(g, f.type_name) {
+                                return true;
+                            }
+                        }
+                    },
+                    Type_Builtin => {},
+                    Type_Pointer => {},
+                    Type_Proc => {},
+                    Type_Array => {},
+                    Type_Dynamic_Array => {},
+                    Type_Custom => {},
+                    Type_Unknown => {}
+                }
+            }
+        },
+        Type_Array => {
+            return type_contains_choice(g, tt.array_type[0]);
+        },
+        Type_Unknown => {
+            if tt.resolved {
+                return type_contains_choice(g, tt.type_[0]);
+            }
+        },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Dynamic_Array => {},
+        Type_Custom_Decl => {}
+    }
+    return false;
+}
+
+append_zero_init_expr: @unchecked proc(g: *Generator, t: Type) {
+    match tt := t {
         Type_Builtin => {
-            kind: u8 = t.kind;
-            if kind == TYPE_STRING {
-                sb_push_str(g.output, " = {0}");
+            if tt.kind == TYPE_STRING {
+                sb_push_str(g.output, "{0}");
             } else {
-                sb_push_str(g.output, " = 0");
+                sb_push(g.output, '0');
             }
         },
         Type_Pointer => {
-            sb_push_str(g.output, " = 0");
+            sb_push(g.output, '0');
+        },
+        Type_Choice => {
+            sb_push_str(g.output, "{._tag = -1}");
         },
         Type_Custom => {
-            name_tok: *Token = t.name;
-            if is_choice_type_name(g, name_tok) {
-                sb_push_str(g.output, " = {._tag = -1}");
+            def: *Type = find_type_def_by_name(g, tt.name);
+            if def != 0 {
+                match d := def[0] {
+                    Type_Choice => {
+                        sb_push_str(g.output, "{._tag = -1}");
+                    },
+                    Type_Custom_Decl => {
+                        if type_contains_choice(g, t) {
+                            sb_push_str(g.output, "{");
+                            first: bool = true;
+                            fields: [+]Field = d.fields;
+                            for i: i32 = 0; i < array_size(fields); i = i + 1 {
+                                f: Field = fields[i];
+                                if type_contains_choice(g, f.type_name) {
+                                    if !first {
+                                        sb_push_str(g.output, ", ");
+                                    }
+                                    fname: *Token = f.name;
+                                    sb_push_str(g.output, ".");
+                                    sb_push_str(g.output, fname.tok);
+                                    sb_push_str(g.output, " = ");
+                                    append_zero_init_expr(g, f.type_name);
+                                    first = false;
+                                }
+                            }
+                            sb_push_str(g.output, " }");
+                        } else {
+                            sb_push_str(g.output, "{0}");
+                        }
+                    },
+                    Type_Builtin => {},
+                    Type_Pointer => {},
+                    Type_Proc => {},
+                    Type_Array => {},
+                    Type_Dynamic_Array => {},
+                    Type_Custom => {},
+                    Type_Unknown => {}
+                }
             } else {
-                sb_push_str(g.output, " = {0}");
+                sb_push_str(g.output, "{0}");
             }
         },
-        Type_Unknown => {
-            if t.resolved {
-                zero_init_type(g, t.type_[0]);
+        Type_Array => {
+            if type_contains_choice(g, t) {
+                expanded: bool = false;
+                match sz := tt.size {
+                    Number_Node => {
+                        count: u64 = sz.val;
+                        if count == 0 {
+                            sb_push_str(g.output, "{0}");
+                        } else {
+                            sb_push_str(g.output, "{ ");
+                            for i: u64 = 0; i < count; i = i + 1 {
+                                append_zero_init_expr(g, tt.array_type[0]);
+                                if i + 1 < count {
+                                    sb_push_str(g.output, ", ");
+                                }
+                            }
+                            sb_push_str(g.output, " }");
+                        }
+                        expanded = true;
+                    },
+                    Binary_Node => {},
+                    Variable_Node => {},
+                    Call_Node => {},
+                    String_Literal => {},
+                    Unary_Node => {},
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+                if !expanded {
+                    sb_push_str(g.output, "{0}");
+                }
             } else {
-                sb_push_str(g.output, " = 0");
+                sb_push_str(g.output, "{0}");
+            }
+        },
+        Type_Dynamic_Array => {
+            sb_push_str(g.output, "{0}");
+        },
+        Type_Unknown => {
+            if tt.resolved {
+                append_zero_init_expr(g, tt.type_[0]);
+            } else {
+                sb_push(g.output, '0');
             }
         },
         Type_Proc => {},
-        Type_Array => {
-            sb_push_str(g.output, " = {0}");
-        },
-        Type_Dynamic_Array => {
-            sb_push_str(g.output, " = {0}");
-        },
-        Type_Choice => {
-            sb_push_str(g.output, " = {._tag = -1}");
-        },
         Type_Custom_Decl => {
-            sb_push_str(g.output, " = {0}");
+            sb_push_str(g.output, "{0}");
         }
     }
+}
+
+zero_init_type: @unchecked proc(g: *Generator, var_type: Type) {
+    sb_push_str(g.output, " = ");
+    append_zero_init_expr(g, var_type);
 }
 
 walk_variable_decl: @unchecked proc(g: *Generator, variable_decl: *Variable_Decl_Node) {
@@ -1234,9 +1626,7 @@ walk_variable_decl: @unchecked proc(g: *Generator, variable_decl: *Variable_Decl
                 sb_push_str(g.output, " = ");
                 walk_expression(g, variable_decl.rhs);
             } else {
-                if is_arr {
-                    sb_push_str(g.output, " = {0}");
-                } else if is_dyn_arr {
+                if is_dyn_arr {
                     inner_type_str: string = get_c_type(dyn_inner_type[0], false);
                     sb_push_str(g.output, " = array_new(");
                     sb_push_str(g.output, inner_type_str);

@@ -1,0 +1,3 @@
+main: proc() {
+    println(cast(u8)256);
+}

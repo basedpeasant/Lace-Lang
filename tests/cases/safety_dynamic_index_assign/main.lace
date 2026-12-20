@@ -1,0 +1,9 @@
+main: proc() {
+    a: [+]i32;
+    array_append(a, 1);
+    array_append(a, 2);
+    a[1] = 9;
+    a[1] += 3;
+    println(a[0], " ", a[1]);
+    array_free(a);
+}

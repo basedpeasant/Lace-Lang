@@ -1,0 +1,7 @@
+A: type struct { x: i32 }
+B: type struct { y: i32 }
+C: type choice { A, B }
+main: proc() {
+    c: C = C{ A{ 3 } };
+    println(c._tag);
+}
