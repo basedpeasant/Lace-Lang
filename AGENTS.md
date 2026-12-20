@@ -22,7 +22,7 @@ decisions. This file describes the overall design and current state.
 2. **Freeze the language surface** enough for the bootstrap and the generated C
    to stay stable.
 3. **Implement the safety model** in the self-hosted compiler: first runtime
-   checks and the `unsafe` boundary, then type-level data safety, then
+   checks and the `unchecked` boundary, then type-level data safety, then
    ownership/pools/finalization. All language work happens in Lace and
    `lace/*.lace`; the original Rust compiler is archived under
    `archive/rust/` for historical reference and is not used or extended.
@@ -109,12 +109,24 @@ and a Rust-style borrow checker.
 - **Contracts:** `requires`/`ensures` at the top of procedures, checked in
   development builds and optionally statically provable later (SPARK-like
   subset).
-- **`unsafe` boundary:** raw pointer dereference/arithmetic, unchecked
-  indexing, integer/pointer casts, inline FFI, and unchecked deallocation live
-  only in `unsafe` blocks or `@extern` shims. Safe code may panic but must not
-  cause C undefined behavior.
-- **Typed formatting:** `printf`-style varargs must be compile-time checked or
-  replaced by typed printing before safe code can rely on it.
+- **`unchecked` boundary:** raw pointer dereference/arithmetic, unchecked
+  indexing, integer/pointer casts, direct choice union access, manual
+  allocation/deallocation, inline FFI/varargs, and unchecked conversions live
+  only in `unchecked { ... }` blocks or `@unchecked proc` declarations (safe
+  signature, trusted body); `@extern` shims live there too. Safe code may
+  panic but must not cause C undefined behavior.
+- **Checked runtime behavior:** bounds/range/overflow/division/shift/cast checks
+  lower inline in generated C (macros/statement expressions with
+  `__builtin_*_overflow`, operands evaluated once, constant folding) so the hot
+  path has no helper call; failures call a shared cold runtime hook that prints
+  to stderr with file/line and exits with code 101. Checks stay on by default;
+  build profiles/sanitizer flags are deferred to Phase E build tooling.
+- **Zero/default initialization:** locals, structs, and arrays are zero/default
+  initialized deterministically; choice values use an invalid `_tag = -1`
+  sentinel until assigned. No uninitialized-memory UB.
+- **Typed formatting:** safe code uses typed `print`/`println` (later
+  `format`/`eprintln`) instead of C format strings; `printf`/`sprintf` are
+  `@extern` FFI usable only through `@unchecked` wrappers in `core`.
 
 ## Compiler architecture
 
