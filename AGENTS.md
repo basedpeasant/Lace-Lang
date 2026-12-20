@@ -50,9 +50,8 @@ decisions. This file describes the overall design and current state.
   fail the generated-choice exhaustiveness check. Printing buffers each call
   in a `String_Builder` and writes once. Compiler diagnostics/panic messages
   use `print`/`println`; the C-varargs `printf`/`sprintf` builtins remain only
-  for FFI/user programs and legacy unused `core2.lace` until the typed
-  formatting safety phase. Tests, samples, and README examples use
-  `print`/`println` as the standard output API.
+  for FFI/user programs until the typed formatting safety phase. Tests, samples,
+  and README examples use `print`/`println` as the standard output API.
 - **Control flow:** `if`/`else`, classic `for`, while-style `for`,
   `continue`/`break`, `return`, and `match` over choice types (exhaustiveness
   is checked). `defer` is not implemented in the self-hosted parser.
@@ -193,12 +192,11 @@ Notes:
   indexing, implicit numeric conversions, raw pointer dereference, unchecked
   arithmetic, and untyped `@extern` calls. The Ada-like safety model in
   `PLAN.md` is not implemented yet.
-- Dynamic arrays `[+]T` are pointer + C runtime macros; `array_append` stores
-  via `&ITEM`, so its item argument must be an lvalue (use a temporary for
-  expressions).
-- String literals with escapes currently use source-byte length rather than
-  decoded byte length; `.ptr` works, but `.length`/indexing on escaped literals
-  can be off by the number of escapes.
+- Dynamic arrays `[+]T` are pointer + C runtime macros (`array_append` /
+  `array_insert` accept rvalue expressions via a `__typeof__` temporary).
+- String literals decode C-style escapes (`\n`, `\t`, `\r`, `\0`, `\\`, `\'`,
+  `\"`) in the tokenizer; `.length` and byte indexing use decoded bytes.
+- Unary minus / negative numeric literals are supported.
 - Choice initialization compiles to C compound literals with explicit `_tag`;
   source-level choice construction checks are basic.
 - Variadic generated choices are collected during a two-pass static analysis

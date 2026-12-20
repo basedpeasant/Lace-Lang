@@ -1,0 +1,18 @@
+include "core.lace";
+
+main: proc() {
+    a: string = "hi\n";
+    println(a.length);
+    print(a);
+    println();
+    b: string = "a\tb";
+    println(b.length);
+    print(b);
+    println();
+    c: string = "q'\"\\";
+    println(c.length);
+    print(c);
+    println();
+    d: string = "xyz";
+    println(d.ptr[1] == 'y');
+}

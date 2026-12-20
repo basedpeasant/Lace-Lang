@@ -991,10 +991,14 @@ lookup_field_type: proc(s: *State, base: *Type, field_name: *Token) -> *Type {
         },
         Type_Builtin => {
             if t.kind == TYPE_STRING {
-                // string is { length: u32, ptr: *u8 } but these synthetic
-                // field types are only used for deref decisions, which never
-                // need pointer indirection after a string field.
-                return 0;
+                fname: *Token = field_name;
+                if strcmp(fname.tok, "length") {
+                    return create_type_builtin(TYPE_U32);
+                }
+                if strcmp(fname.tok, "ptr") {
+                    inner_u8: *Type = create_type_builtin(TYPE_U8);
+                    return create_type_pointer(inner_u8);
+                }
             }
             return 0;
         },
@@ -1141,8 +1145,17 @@ match_expression: proc(s: *State, _expr: *Expression) -> *Type {
                 }
                 return analyze_access_rhs(s, e.rhs, base_type);
             }
-            match_expression(s, e.rhs);
-            return 0;
+            rhs_type: *Type = match_expression(s, e.rhs);
+            if e.op == OP_EQUAL || e.op == OP_NOT_EQUAL ||
+               e.op == OP_LT || e.op == OP_LTE ||
+               e.op == OP_GT || e.op == OP_GTE ||
+               e.op == OP_LOGICAL_AND || e.op == OP_LOGICAL_OR {
+                return create_type_builtin(TYPE_BOOL);
+            }
+            if lhs_type != 0 {
+                return lhs_type;
+            }
+            return rhs_type;
         },
         Number_Node => { 
             // todo("", #FILE, #LINE);
@@ -1245,6 +1258,9 @@ match_expression: proc(s: *State, _expr: *Expression) -> *Type {
             if e.op == OP_REFERENCE {
                 inner_type: *Type = match_expression(s, e.base);
                 return create_type_pointer(inner_type);
+            } else if e.op == OP_NOT {
+                match_expression(s, e.base);
+                return create_type_builtin(TYPE_BOOL);
             } else if e.op == OP_CAST {
                 // TODO: handle static analysis for when casting occurs
                 // todo("unhandled changing the type of the expression (a.k.a. casting)", #FILE, #LINE);

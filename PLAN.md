@@ -54,8 +54,8 @@ before adding safety checks. Keep the bootstrap fixed point green throughout.
 - [ ] Generic structs (instantiation syntax, monomorphization, nested/pointer
       uses, tests) and finish generic-procedure edge cases.
 - [ ] `defer` in the self-hosted parser/codegen.
-- [ ] Paper cuts: escaped-string literal length/indexing, `array_append` with
-      rvalue expressions, negative literals if still missing.
+- [x] Paper cuts: escaped-string literal length/indexing, `array_append` with
+      rvalue expressions, negative literals.
 
 ## Priority 2 — Safety design decisions to validate before implementation
 

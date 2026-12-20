@@ -539,9 +539,33 @@ tokenize: proc(src: *string, filename: string) -> [+]Token {
 				i = i + 1; x = x + 1;
 				c = src.ptr[i];
 				for c != '"' {
-					sb_push(&current_string, c);
-					i = i + 1; x = x + 1;
-					c = src.ptr[i];
+					if c == '\\' {
+						i = i + 1; x = x + 1;
+						c = src.ptr[i];
+						if c == 'n' {
+							sb_push(&current_string, '\n');
+						} else if c == 't' {
+							sb_push(&current_string, '\t');
+						} else if c == 'r' {
+							sb_push(&current_string, '\r');
+						} else if c == '0' {
+							sb_push(&current_string, 0);
+						} else if c == '\\' {
+							sb_push(&current_string, '\\');
+						} else if c == '\'' {
+							sb_push(&current_string, '\'');
+						} else if c == '"' {
+							sb_push(&current_string, '"');
+						} else {
+							sb_push(&current_string, c);
+						}
+						i = i + 1; x = x + 1;
+						c = src.ptr[i];
+					} else {
+						sb_push(&current_string, c);
+						i = i + 1; x = x + 1;
+						c = src.ptr[i];
+					}
 				}
 				x = x + 1;
 				token: Token = Token{token_start_x, y, sb_to_string(&current_string), TK_DOUBLE_QUOTE, filename};

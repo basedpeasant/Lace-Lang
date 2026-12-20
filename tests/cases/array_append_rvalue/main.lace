@@ -1,0 +1,25 @@
+include "core.lace";
+
+Item: type struct {
+    a: i32,
+    b: i32
+}
+
+main: proc() {
+    nums: [+]i32;
+    for i: i32 = 0; i < 4; i = i + 1 {
+        array_append(nums, i * i);
+    }
+    for i: i32 = 0; i < array_size(nums); i = i + 1 {
+        print(nums[i], " ");
+    }
+    println();
+    items: [+]Item;
+    array_append(items, Item{ 7, 9 });
+    println(items[0].a, ",", items[0].b);
+    strs: [+]string;
+    array_append(strs, "yo");
+    println(strs[0]);
+    array_insert(nums, 99, 1);
+    println(nums[1], " ", nums[2]);
+}

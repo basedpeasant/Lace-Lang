@@ -260,18 +260,7 @@ write_start: proc(g: *Generator) {
         sb_push_str(g.output, "]){");
         for j: i32 = 0; j < str.length; j = j + 1 {
             ch: u8 = str.ptr[j];
-            sb_push_str(g.output, "'");
-            if ch == '\\' {
-                sb_push(g.output, ch);
-                j = j + 1;
-                sb_push(g.output, str.ptr[j]);
-            } else if ch == '\'' {
-                sb_push(g.output, '\\');
-                sb_push(g.output, '\'');
-            } else {
-                sb_push(g.output, ch);
-            }
-            sb_push_str(g.output, "'");
+            sb_push_int(g.output, ch);
             if j < str.length - 1 {
                 sb_push_str(g.output, ", ");
             }
@@ -346,8 +335,8 @@ write_runtime: proc(g: *Generator) {
     sb_push_str(g.output, "    unsigned long capacity;\n");
     sb_push_str(g.output, "    char data[];\n");
     sb_push_str(g.output, "} Array_Metadata;\n");
-    sb_push_str(g.output, "#define array_append(DA, ITEM) do { Array_Metadata* array_meta = get_meta(DA); if (array_meta->size >= array_meta->capacity) { unsigned long new_capacity = (array_meta->capacity == 0) ? ARRAY_INITIAL_CAPACITY : array_meta->capacity * 2; array_meta = (Array_Metadata*) realloc(array_meta, sizeof(Array_Metadata) + new_capacity * array_meta->type_size); array_meta->capacity = new_capacity; void** tmp = (void**)&DA; *tmp = array_meta->data; } memcpy((char*)DA + array_meta->size * array_meta->type_size, &ITEM, array_meta->type_size); array_meta->size++; } while(0);\n");
-    sb_push_str(g.output, "#define array_insert(DA, ITEM, INDEX) do { Array_Metadata* array_meta = get_meta(DA); if (array_meta->size >= array_meta->capacity) { unsigned long new_capacity = (array_meta->capacity == 0) ? ARRAY_INITIAL_CAPACITY : array_meta->capacity * 2; array_meta = (Array_Metadata*) realloc(array_meta, sizeof(Array_Metadata) + new_capacity * array_meta->type_size); array_meta->capacity = new_capacity; void** tmp = (void**)&DA; *tmp = array_meta->data; } char* data = (char*)DA; unsigned long item_size = array_meta->type_size; for (unsigned long i = array_meta->size; i > INDEX; i--) { memmove(data + i * item_size, data + (i - 1) * item_size, item_size); } memcpy((char*)DA + INDEX * array_meta->type_size, &ITEM, array_meta->type_size); array_meta->size++; } while(0);\n");
+    sb_push_str(g.output, "#define array_append(DA, ITEM) do { __typeof__(ITEM) __lace_item = (ITEM); Array_Metadata* array_meta = get_meta(DA); if (array_meta->size >= array_meta->capacity) { unsigned long new_capacity = (array_meta->capacity == 0) ? ARRAY_INITIAL_CAPACITY : array_meta->capacity * 2; array_meta = (Array_Metadata*) realloc(array_meta, sizeof(Array_Metadata) + new_capacity * array_meta->type_size); array_meta->capacity = new_capacity; void** tmp = (void**)&DA; *tmp = array_meta->data; } memcpy((char*)DA + array_meta->size * array_meta->type_size, &__lace_item, array_meta->type_size); array_meta->size++; } while(0);\n");
+    sb_push_str(g.output, "#define array_insert(DA, ITEM, INDEX) do { __typeof__(ITEM) __lace_item = (ITEM); Array_Metadata* array_meta = get_meta(DA); if (array_meta->size >= array_meta->capacity) { unsigned long new_capacity = (array_meta->capacity == 0) ? ARRAY_INITIAL_CAPACITY : array_meta->capacity * 2; array_meta = (Array_Metadata*) realloc(array_meta, sizeof(Array_Metadata) + new_capacity * array_meta->type_size); array_meta->capacity = new_capacity; void** tmp = (void**)&DA; *tmp = array_meta->data; } char* data = (char*)DA; unsigned long item_size = array_meta->type_size; for (unsigned long i = array_meta->size; i > INDEX; i--) { memmove(data + i * item_size, data + (i - 1) * item_size, item_size); } memcpy((char*)DA + INDEX * array_meta->type_size, &__lace_item, array_meta->type_size); array_meta->size++; } while(0);\n");
     sb_push_str(g.output, "#define array_type_size(DA) get_meta(DA)->type_size\n");
     sb_push_str(g.output, "#define array_foreach(TYPE, ITEM, DA) for (unsigned long array_i = 0, next = 1; array_i < array_size((void**)&DA); next = !next, array_i++) for(TYPE ITEM = DA[array_i]; next; next = !next)\n");
     sb_push_str(g.output, "#define array_new(TYPE) (TYPE*)(_array_new(sizeof(TYPE)))\n");
@@ -613,6 +602,10 @@ walk_expression: proc(g: *Generator, expr_: *Expression) {
                     Array_Literal => {}
                 }
             }
+            wrap_macro_args: bool = false;
+            if strcmp(str, "array_append") || strcmp(str, "array_insert") {
+                wrap_macro_args = true;
+            }
             sb_push_str(g.output, str);
             sb_push_str(g.output, "(");
             if e.variadic_choice_name != 0 {
@@ -652,7 +645,13 @@ walk_expression: proc(g: *Generator, expr_: *Expression) {
                 }
             } else {
                 for i: i32 = 0; i < array_size(e.args); i = i + 1 {
+                    if wrap_macro_args {
+                        sb_push(g.output, '(');
+                    }
                     walk_expression(g, &e.args[i]);
+                    if wrap_macro_args {
+                        sb_push(g.output, ')');
+                    }
                     if i != array_size(e.args) - 1 {
                         sb_push_str(g.output, ", ");
                     }
@@ -667,7 +666,9 @@ walk_expression: proc(g: *Generator, expr_: *Expression) {
             sb_push_str(g.output, index);
         },
         Unary_Node => {
-            if e.op == OP_BITWISE_XOR {
+            if e.op == OP_NEG {
+                sb_push(g.output, '-');
+            } else if e.op == OP_BITWISE_XOR {
                 sb_push_str(g.output, "^");
             } else if e.op == OP_AND {
                 sb_push_str(g.output, "&");

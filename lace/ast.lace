@@ -187,6 +187,7 @@ OP_SUB_ASSIGN: i32 = 34;
 OP_DEREF: i32 = 35;
 OP_MOD: i32 = 36;
 OP_CAST: i32 = 37;
+OP_NEG: i32 = 38;
 
 Unary_Node: type struct {
     op: i32,
@@ -968,7 +969,7 @@ strtoi: proc(str: string) -> i64 {
     } else {
         // decimal number
         num: i64 = 0;
-        base: i32 = 1;
+        base: i64 = 1;
         for i: i32 = str.length - 1; i >= 0; i = i - 1 {
             c: u8 = str.ptr[i];
 
@@ -1125,10 +1126,16 @@ parse_primary: proc(ast: *Ast, scope: u32, in_if: bool) -> Expression {
         return expr;
     } else if current_token.tt == TK_TILDE     || 
               current_token.tt == TK_AMPERSAND || 
-              current_token.tt == TK_NOT 
+              current_token.tt == TK_NOT ||
+              current_token.tt == TK_SUB
     {
         base_alloc: *Expression = calloc(1, sizeof(Expression));
-        op: i32 = get_op(current_token);
+        op: i32 = 0;
+        if current_token.tt == TK_SUB {
+            op = OP_NEG;
+        } else {
+            op = get_op(current_token);
+        }
         advance(ast);
         expr: Expression = parse_primary(ast, scope, in_if);
         memcpy(base_alloc, &expr, sizeof(Expression));
