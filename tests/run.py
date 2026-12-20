@@ -2,9 +2,10 @@
 """Program-level regression tests for the Lace compiler.
 
 Each directory under tests/cases/ is a test case containing main.lace and
-expected.stdout (plus optional expected.exit, default 0). Tests compile the
-program in an isolated temporary directory, run the resulting binary, and
-compare stdout and exit status.
+expected.stdout (plus optional expected.stderr and expected.exit, default 0).
+Tests compile the program in an isolated temporary directory, run the
+resulting binary, and compare stdout, stderr (if expected.stderr exists), and
+exit status.
 
 By default the compiler is built from the committed bootstrap/lace.c using the
 system C compiler, so running the tests does not involve the Rust bootstrap.
@@ -44,10 +45,11 @@ def build_compiler(workdir: Path) -> Path:
 
 
 def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
-    """Return (ok, message, actual_stdout, expected_stdout).
+    """Return (ok, message, actual_stdout, expected_stdout, actual_stderr, expected_stderr).
 
-    actual_stdout/expected_stdout are None when the case did not run a
-    compiled program (compile-error or failure before execution)."""
+    Output fields are None when the case did not run a compiled program
+    (compile-error or failure before execution). expected_stderr is None when
+    the case has no expected.stderr file."""
     with tempfile.TemporaryDirectory(dir=scratch_root, prefix=f"{name}-") as tmp:
         workdir = Path(tmp)
         skip_files = (
@@ -91,26 +93,26 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
                 timeout=COMPILE_TIMEOUT,
             )
         except subprocess.TimeoutExpired:
-            return False, "compiler timed out", None, None
+            return False, "compiler timed out", None, None, None, None
 
         error_expect_path = case_dir / "expect_compile_error.txt"
         if error_expect_path.exists():
             if comp.returncode == 0:
-                return False, "expected compilation to fail, but it succeeded", None, None
+                return False, "expected compilation to fail, but it succeeded", None, None, None, None
             needle = error_expect_path.read_text().strip()
             combined = comp.stdout + comp.stderr
             if needle and needle not in combined:
                 tail = "\n".join(combined.splitlines()[-25:])
-                return False, f"compiler error did not contain {needle!r}:\n{tail}", None, None
-            return True, "", None, None
+                return False, f"compiler error did not contain {needle!r}:\n{tail}", None, None, None, None
+            return True, "", None, None, None, None
 
         if comp.returncode != 0:
             tail = "\n".join((comp.stdout + comp.stderr).splitlines()[-25:])
-            return False, f"compiler failed (exit {comp.returncode}):\n{tail}", None, None
+            return False, f"compiler failed (exit {comp.returncode}):\n{tail}", None, None, None, None
 
         binary = workdir / binary_name
         if not binary.exists():
-            return False, "compiler succeeded but produced no ./out binary", None, None
+            return False, "compiler succeeded but produced no ./out binary", None, None, None, None
 
         try:
             run = subprocess.run(
@@ -120,10 +122,12 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
                 timeout=RUN_TIMEOUT,
             )
         except subprocess.TimeoutExpired:
-            return False, "program timed out", None, None
+            return False, "program timed out", None, None, None, None
 
         expected_stdout_path = case_dir / "expected.stdout"
         expected = expected_stdout_path.read_bytes() if expected_stdout_path.exists() else b""
+        expected_stderr_path = case_dir / "expected.stderr"
+        expected_err = expected_stderr_path.read_bytes() if expected_stderr_path.exists() else None
         if run.stdout != expected:
             got = run.stdout.decode("utf-8", "replace")
             want = expected.decode("utf-8", "replace")
@@ -135,16 +139,14 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
                     tofile="actual.stdout",
                 )
             )
-            return False, f"stdout mismatch:\n{diff}", run.stdout, expected
+            return False, f"stdout mismatch:\n{diff}", run.stdout, expected, run.stderr, expected_err
 
         exit_path = case_dir / "expected.exit"
         expected_exit = int(exit_path.read_text().strip()) if exit_path.exists() else 0
         if run.returncode != expected_exit:
-            return False, f"exit code mismatch: expected {expected_exit}, got {run.returncode}", run.stdout, expected
+            return False, f"exit code mismatch: expected {expected_exit}, got {run.returncode}", run.stdout, expected, run.stderr, expected_err
 
-        expected_stderr_path = case_dir / "expected.stderr"
-        if expected_stderr_path.exists():
-            expected_err = expected_stderr_path.read_bytes()
+        if expected_err is not None:
             if run.stderr != expected_err:
                 got_err = run.stderr.decode("utf-8", "replace")
                 want_err = expected_err.decode("utf-8", "replace")
@@ -156,9 +158,9 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
                         tofile="actual.stderr",
                     )
                 )
-                return False, f"stderr mismatch:\n{diff}", run.stdout, expected
+                return False, f"stderr mismatch:\n{diff}", run.stdout, expected, run.stderr, expected_err
 
-        return True, "", run.stdout, expected
+        return True, "", run.stdout, expected, run.stderr, expected_err
 
 
 def main() -> int:
@@ -169,7 +171,7 @@ def main() -> int:
         "--show-output",
         "-o",
         action="store_true",
-        help="show expected and actual program stdout for each executed test",
+        help="show expected and actual program stdout/stderr for each executed test",
     )
     args = parser.parse_args()
 
@@ -189,19 +191,29 @@ def main() -> int:
 
         failed = 0
         for case_dir in cases:
-            ok, message, actual_stdout, expected_stdout = run_case(
-                case_dir.name, case_dir, compiler, scratch_root
-            )
+            (
+                ok,
+                message,
+                actual_stdout,
+                expected_stdout,
+                actual_stderr,
+                expected_stderr,
+            ) = run_case(case_dir.name, case_dir, compiler, scratch_root)
             if ok:
                 print(f"PASS {case_dir.name}")
             else:
                 failed += 1
                 print(f"FAIL {case_dir.name}")
             if args.show_output and actual_stdout is not None and expected_stdout is not None:
-                expected_text = expected_stdout.decode("utf-8", "replace")
-                actual_text = actual_stdout.decode("utf-8", "replace")
-                print(f"  expected: {expected_text!r}")
-                print(f"  actual:   {actual_text!r}")
+                if expected_stdout or actual_stdout:
+                    print(f"  stdout expected: {expected_stdout.decode('utf-8', 'replace')!r}")
+                    print(f"  stdout actual:   {actual_stdout.decode('utf-8', 'replace')!r}")
+                if expected_stderr is not None or actual_stderr:
+                    if expected_stderr is None:
+                        print("  stderr expected: <none>")
+                    else:
+                        print(f"  stderr expected: {expected_stderr.decode('utf-8', 'replace')!r}")
+                    print(f"  stderr actual:   {actual_stderr.decode('utf-8', 'replace')!r}")
             if not ok:
                 print(message)
 
