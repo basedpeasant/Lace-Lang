@@ -71,7 +71,7 @@ TK_CAST:          u8 = 60;
 TK_ELLIPSIS:      u8 = 61;
 
 clone_string: @unchecked proc(str: string) -> string {
-	ptr: *u8;
+	ptr: raw_ptr[u8];
     ptr = calloc(str.length + 1, sizeof(char));
     for i: i32 = 0; i < str.length; i = i + 1 {
         ptr[i] = str.ptr[i];
@@ -407,7 +407,7 @@ is_delim: @unchecked proc(c: u8) -> bool {
 	return false;
 }
 
-tokenize: @unchecked proc(src: *string, filename: string) -> [+]Token {
+tokenize: @unchecked proc(src: raw_ptr[string], filename: string) -> [+]Token {
 	x: i32 = 0;
 	y: i32 = 1;
 	token_start_x: i32 = 0;
@@ -743,7 +743,7 @@ get_tt_string_repr: @unchecked proc(tt: u8) -> string {
 	}
 }
 
-print_token: @unchecked proc(token: *Token) {
+print_token: @unchecked proc(token: raw_ptr[Token]) {
 	t: string = token.tok;
 	tt_str: string = get_tt_string_repr(token.tt);
     filename: string = token.filename;

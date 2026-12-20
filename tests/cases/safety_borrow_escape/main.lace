@@ -1,0 +1,8 @@
+escape: proc() -> *i32 {
+    a: i32 = 7;
+    return &a;
+}
+main: proc() {
+    p: *i32 = escape();
+    println(p.*);
+}

@@ -1,6 +1,4 @@
-// Singly linked list using typed pointers and safe allocation.
-// Pointer field access is safe and null-checked; manual deallocation remains
-// an explicit unchecked operation until pools/finalization exist.
+// Singly linked list using safe typed pointers, new allocation, and release.
 
 Node: type struct {
     value: i32,
@@ -57,9 +55,7 @@ free_list: proc(head: *Node) {
     current: *Node = head;
     for current != 0 {
         next: *Node = current.next;
-        unchecked {
-            free(current);
-        }
+        release(current);
         current = next;
     }
 }

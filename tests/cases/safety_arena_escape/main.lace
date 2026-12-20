@@ -1,0 +1,10 @@
+Node: type struct { value: i32 }
+main: proc() {
+    keep: *Node;
+    arena scratch {
+        keep = new Node;
+        keep.value = 7;
+        println(keep.value);
+    }
+    println(keep.value);
+}

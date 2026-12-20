@@ -1,0 +1,7 @@
+Node: type struct { value: i32 }
+main: proc() {
+    arena scratch {
+        p: *Node = new Node;
+        release(p);
+    }
+}

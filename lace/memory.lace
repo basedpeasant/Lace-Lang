@@ -4,8 +4,8 @@
 Block: type struct {
 	free: bool,
 	size: u32,
-	next: *Block,
-	prev: *Block,
+	next: raw_ptr[Block],
+	prev: raw_ptr[Block],
 	ptr: void_ptr
 }
 

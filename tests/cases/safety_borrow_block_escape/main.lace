@@ -1,0 +1,9 @@
+main: proc() {
+    p: *i32;
+    if true {
+        a: i32 = 7;
+        p = &a;
+        println(p.*);
+    }
+    println(p.*);
+}

@@ -1,0 +1,8 @@
+Node: type struct { value: i32 }
+none: proc() -> *Node {
+    return 0;
+}
+main: proc() {
+    p: *Node = none();
+    println(p == 0);
+}

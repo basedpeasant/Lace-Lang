@@ -29,22 +29,22 @@ Attribute: type struct {
 // this is kind of hacky tbh
 Type_Unknown: type struct {
     resolved: bool,
-    type_: *Type,
+    type_: raw_ptr[Type],
 }
 
 Type_Custom: type struct {
-	name: *Token,
+	name: raw_ptr[Token],
 	attributes: [+]Attribute
 }
 
 Type_Custom_Decl: type struct {
-	name: *Token,
+	name: raw_ptr[Token],
 	fields: [+]Field,
 	attributes: [+]Attribute,
     is_generic: bool,
-    generic_type_symbols: [+]*Token,
+    generic_type_symbols: [+]raw_ptr[Token],
     // for static analysis
-    new_name: *Token
+    new_name: raw_ptr[Token]
 }
 
 Type_Builtin: type struct {
@@ -53,14 +53,14 @@ Type_Builtin: type struct {
 }
 
 Type_Choice: type struct {
-    name: *Token,
+    name: raw_ptr[Token],
     fields: [+]Field,
 	attributes: [+]Attribute,
     is_variadic: bool
 }
 
 Return_Node: type struct {
-    expr: *Expression,
+    expr: raw_ptr[Expression],
 }
 
 Block_Node: type struct {
@@ -73,34 +73,35 @@ Block_Node: type struct {
 Type_Proc: type struct {
 	attributes: [+]Attribute,
 	args: [+]Variable_Decl_Node,
-	return_type: *Type,
-	name: *Token,
-	block: *Block_Node,
+	return_type: raw_ptr[Type],
+	name: raw_ptr[Token],
+	block: raw_ptr[Block_Node],
     default_vals: [+]Expression,
     is_generic: bool,
-    generic_type_symbols: [+]*Token,
+    generic_type_symbols: [+]raw_ptr[Token],
     // for static analysis
-    new_name: *Token,
+    new_name: raw_ptr[Token],
     is_variadic: bool,
-    variadic_param: *Token,
-    variadic_choice_name: *Token
+    variadic_param: raw_ptr[Token],
+    variadic_choice_name: raw_ptr[Token]
 }
 
 Type_Array: type struct {
-    size: *Expression,
-    array_type: *Type,
+    size: raw_ptr[Expression],
+    array_type: raw_ptr[Type],
     attributes: [+]Attribute
 }
 
 Type_Dynamic_Array: type struct {
-    array_type: *Type,	
+    array_type: raw_ptr[Type],	
     attributes: [+]Attribute,
     is_variadic: bool
 }
 
 Type_Pointer: type struct {
-	inner: *Type,
-    attributes: [+]Attribute
+	inner: raw_ptr[Type],
+    attributes: [+]Attribute,
+    is_raw: bool
 }
 
 Type: type choice {
@@ -116,7 +117,7 @@ Type: type choice {
 }
 
 Field: type struct {
-	name: *Token,
+	name: raw_ptr[Token],
 	type_name: Type,
     tag: u8
 }
@@ -127,27 +128,27 @@ String_Literal: type struct {
 }
 
 Strings_Map: type struct {
-	key: *u8,
+	key: raw_ptr[u8],
 	value: String_Literal
 }
 
 Generic_Type_Request: type struct {
-    base_name: *Token,
-    concrete_name: *Token,
+    base_name: raw_ptr[Token],
+    concrete_name: raw_ptr[Token],
     args: [+]Type,
     deferred: bool
 }
 
 Variable_Decl_Node: type struct {
-	symbol: *Token,
-	rhs: *Expression,
+	symbol: raw_ptr[Token],
+	rhs: raw_ptr[Expression],
 	var_type: Type,
 	is_arg: bool,
 	is_match_binding: bool
 }
 
 Variable_Node: type struct {
-    symbol: *Token,
+    symbol: raw_ptr[Token],
     // NOTE: this is jsut for match construction purposes
     //       since the tag is not accessible we have to skip the check 
     //       for it's token to see if it exists in the type when checking
@@ -203,40 +204,50 @@ OP_NEW: i32 = 39;
 
 Unary_Node: type struct {
     op: i32,
-    base: *Expression,
-    expr: *Expression,
-    cast_to: *Type, // casting target or allocation type for OP_NEW
-    token: *Token,
+    base: raw_ptr[Expression],
+    expr: raw_ptr[Expression],
+    cast_to: raw_ptr[Type], // casting target or allocation type for OP_NEW
+    token: raw_ptr[Token],
     arith_kind: i32,
     index_check_kind: i32,
-    index_bound_expr: *Expression,
+    index_bound_expr: raw_ptr[Expression],
     arith_bits: i32,
-    deref_checked: bool
+    deref_checked: bool,
+    deref_pointee: raw_ptr[Type],
+    deref_raw: bool,
+    ref_raw: bool,
+    ref_scope_id: u32
 }
 
 Binary_Node: type struct {
     op: i32,
-    lhs: *Expression,
-    rhs: *Expression,
+    lhs: raw_ptr[Expression],
+    rhs: raw_ptr[Expression],
     // this is specifically for handling member access
     needs_ptr_deref: bool,
-    token: *Token,
+    token: raw_ptr[Token],
     arith_kind: i32,
     arith_bits: i32,
-    deref_checked: bool
+    deref_checked: bool,
+    deref_pointee: raw_ptr[Type],
+    deref_raw: bool,
+    ptr_cmp: i32,
+    ptr_arith: i32,
+    ptr_nil: bool
 }
 
 Call_Node: type struct {
-    name: *Token,
+    name: raw_ptr[Token],
     args: [+]Expression,
-    new_name: *string, // this is for if there is a name change required for generics
-    variadic_choice_name: *Token,
+    new_name: raw_ptr[string], // this is for if there is a name change required for generics
+    variadic_choice_name: raw_ptr[Token],
     variadic_fixed_count: i32,
-    variadic_tags: [+]i32
+    variadic_tags: [+]i32,
+    arg_conv: [+]i32
 }
 
 Struct_Init_Node: type struct {
-    name: *Token,
+    name: raw_ptr[Token],
     exprs: [+]Expression,
     is_choice: bool,
     tag: i32
@@ -270,17 +281,17 @@ Expression: type choice {
 
 If_Node: type struct {
     block: Block_Node,
-    condition: *Expression,
-    next: *If_Node,
+    condition: raw_ptr[Expression],
+    next: raw_ptr[If_Node],
     is_else: bool
 }
 
 For_Node: type struct {
 	block: Block_Node,
 	is_classic_for: bool,
-	init: *Statement,
-	condition: *Expression,
-    post: *Expression
+	init: raw_ptr[Statement],
+	condition: raw_ptr[Expression],
+    post: raw_ptr[Expression]
 }
 
 MATCH_SWITCH:  u8 = 0;
@@ -290,10 +301,10 @@ MATCH_UNKNOWN: u8 = 2; // NOTE: should result in a error if encountered
 Match_Node: type struct {
     match_kind: u8,
     fields: [+]Field,
-    subject: *Variable_Decl_Node,
+    subject: raw_ptr[Variable_Decl_Node],
     blocks: [+]Block_Node,
     needs_deref: bool,
-    token: *Token, // for diagnostics (maybe(?) //TODO: maybe not)
+    token: raw_ptr[Token], // for diagnostics (maybe(?) //TODO: maybe not)
 }
 
 Expression_Statement_With_Block: type choice {
@@ -315,15 +326,15 @@ Expression_Statement: type choice {
 }
 
 Proc_Header_Node: type struct {
-	name: *Token,
+	name: raw_ptr[Token],
 	// block: Block_Node,
 	args: [+]Variable_Decl_Node,
-	return_type: *Type,
+	return_type: raw_ptr[Type],
 	attributes: [+]Attribute,
     is_generic: bool,
     is_variadic: bool,
-    variadic_param: *Token,
-    variadic_choice_name: *Token
+    variadic_param: raw_ptr[Token],
+    variadic_choice_name: raw_ptr[Token]
 }
 
 Decl_Node: type choice {
@@ -345,6 +356,12 @@ Unchecked_Block_Node: type struct {
     block: Block_Node
 }
 
+Arena_Block_Node: type struct {
+    token: raw_ptr[Token],
+    name: raw_ptr[Token],
+    block: Block_Node
+}
+
 Statement: type choice {
 	Expression_Statement,
 	Decl_Node,
@@ -352,7 +369,8 @@ Statement: type choice {
     Continue_Node,
     Break_Node,
     Reserve_Statement,
-    Unchecked_Block_Node
+    Unchecked_Block_Node,
+    Arena_Block_Node
 }
 
 Ast: type struct {
@@ -370,7 +388,7 @@ Ast: type struct {
 }
 
 // TODO: marked for removal (not used rn)
-find_name_in_scope: @unchecked proc(ast: *Ast, scope_id: i32, name: string) -> *Variable_Decl_Node {
+find_name_in_scope: @unchecked proc(ast: raw_ptr[Ast], scope_id: i32, name: string) -> raw_ptr[Variable_Decl_Node] {
 	size: i32 = array_size(ast.scopes);
 	if scope_id < 0 || scope_id >= size {
 		return 0;
@@ -386,29 +404,29 @@ find_name_in_scope: @unchecked proc(ast: *Ast, scope_id: i32, name: string) -> *
 	return 0;
 }
 
-create_new_scope: @unchecked proc(ast: *Ast, parent_scope: i32) -> i32 {
+create_new_scope: @unchecked proc(ast: raw_ptr[Ast], parent_scope: i32) -> i32 {
 	scope: Scope = Scope{parent_scope, array_size(ast.scopes), array_new(Variable_Decl_Node)};
 	array_append(ast.scopes, scope);
 	return array_size(ast.scopes) - 1;
 }
 
-get_current_token: @unchecked proc(ast: *Ast) -> *Token {
+get_current_token: @unchecked proc(ast: raw_ptr[Ast]) -> raw_ptr[Token] {
 	if ast.index >= array_size(ast.tokens) {
 		return 0;
 	}
 	return &ast.tokens[ast.index];
 }
 
-get_peek: @unchecked proc(ast: *Ast) -> *Token {
+get_peek: @unchecked proc(ast: raw_ptr[Ast]) -> raw_ptr[Token] {
 	if ast.index + 1 >= array_size(ast.tokens) {
 		return 0;
 	}
 	return &ast.tokens[ast.index + 1];
 }
 
-ast_match: @unchecked proc(ast: *Ast, tt: u8, file: string, line: i32) {
+ast_match: @unchecked proc(ast: raw_ptr[Ast], tt: u8, file: string, line: i32) {
 	// file and line are for debugging purposes
-	current_token: *Token = get_current_token(ast);
+	current_token: raw_ptr[Token] = get_current_token(ast);
     current_token_str: string = current_token.tok;
     tt_str: string = get_tt_string_repr(current_token.tt);
     tt_expected: string = get_tt_string_repr(tt);
@@ -429,7 +447,7 @@ ast_match: @unchecked proc(ast: *Ast, tt: u8, file: string, line: i32) {
 	}
 }
 
-advance: @unchecked proc(ast: *Ast) {
+advance: @unchecked proc(ast: raw_ptr[Ast]) {
 	ast.index = ast.index + 1;
 }
 
@@ -472,7 +490,7 @@ get_type_string: @unchecked proc(type__: Type) -> string {
            }
        },
        Type_Pointer => { 
-           inner: *Type = x.inner;
+           inner: raw_ptr[Type] = x.inner;
            inner_string: string = get_type_string(inner[0]);
            sb: String_Builder;
            sb_push_str(&sb, inner_string);
@@ -488,7 +506,7 @@ get_type_string: @unchecked proc(type__: Type) -> string {
            todo("implement get_type_string for Type_Array", #FILE, #LINE);
        },
        Type_Dynamic_Array => { 
-           inner: *Type = x.array_type;
+           inner: raw_ptr[Type] = x.array_type;
            inner_string: string = get_type_string(inner[0]);
            sb: String_Builder;
            sb_push_str(&sb, inner_string);
@@ -504,7 +522,7 @@ get_type_string: @unchecked proc(type__: Type) -> string {
            todo("implement get_type_string for Type_Custom_Decl", #FILE, #LINE);
        },
        Type_Custom => { 
-           name: *Token = x.name;
+           name: raw_ptr[Token] = x.name;
            return name.tok;
        },
        Type_Unknown => {
@@ -513,7 +531,7 @@ get_type_string: @unchecked proc(type__: Type) -> string {
    }
 }
 
-get_type: @unchecked proc(token: *Token) -> Type {
+get_type: @unchecked proc(token: raw_ptr[Token]) -> Type {
 	if strcmp(token.tok, "u8") {
 		inner: Type_Builtin = Type_Builtin{ TYPE_U8, array_new(Attribute) };
 		ret: Type = Type{ inner };
@@ -576,11 +594,11 @@ get_type: @unchecked proc(token: *Token) -> Type {
 	}
 }
 
-extract_attributes: @unchecked proc(ast: *Ast) -> [+]Attribute {
+extract_attributes: @unchecked proc(ast: raw_ptr[Ast]) -> [+]Attribute {
     ret: [+]Attribute;
 
     for true {
-        current_token: *Token = get_current_token(ast);
+        current_token: raw_ptr[Token] = get_current_token(ast);
         if current_token.tt == TK_AT {
             tmp: Attribute = Attribute { ATTRIBUTE_UNKNOWN };
             advance(ast);
@@ -641,23 +659,23 @@ type_mangle_string: @unchecked proc(t: Type) -> string {
             }
         },
         Type_Custom => {
-            name_tok: *Token = tt.name;
+            name_tok: raw_ptr[Token] = tt.name;
             sb_push_str(&sb, name_tok.tok);
         },
         Type_Pointer => {
-            inner: *Type = tt.inner;
+            inner: raw_ptr[Type] = tt.inner;
             sb_push_str(&sb, "ptr_");
             inner_s: string = type_mangle_string(inner[0]);
             sb_push_str(&sb, inner_s);
         },
         Type_Dynamic_Array => {
-            inner: *Type = tt.array_type;
+            inner: raw_ptr[Type] = tt.array_type;
             sb_push_str(&sb, "darr_");
             inner_s: string = type_mangle_string(inner[0]);
             sb_push_str(&sb, inner_s);
         },
         Type_Array => {
-            inner: *Type = tt.array_type;
+            inner: raw_ptr[Type] = tt.array_type;
             sb_push_str(&sb, "arr_");
             inner_s: string = type_mangle_string(inner[0]);
             sb_push_str(&sb, inner_s);
@@ -672,7 +690,7 @@ type_mangle_string: @unchecked proc(t: Type) -> string {
     return ret;
 }
 
-make_generic_type_name: @unchecked proc(base_name: *Token, args: [+]Type) -> *Token {
+make_generic_type_name: @unchecked proc(base_name: raw_ptr[Token], args: [+]Type) -> raw_ptr[Token] {
     sb: String_Builder;
     sb_push_str(&sb, "__lace_g_");
     sb_push_str(&sb, base_name.tok);
@@ -684,18 +702,18 @@ make_generic_type_name: @unchecked proc(base_name: *Token, args: [+]Type) -> *To
     name_s: string = sb_to_string(&sb);
     sb_free(&sb);
     tok_tmp: Token = create_token(0 - 1, 0 - 1, name_s, "generated");
-    ret: *Token = calloc(1, sizeof(Token));
+    ret: raw_ptr[Token] = calloc(1, sizeof(Token));
     memcpy(ret, &tok_tmp, sizeof(Token));
     return ret;
 }
 
-parse_generic_type_application: @unchecked proc(ast: *Ast, base_name: *Token) -> Type {
+parse_generic_type_application: @unchecked proc(ast: raw_ptr[Ast], base_name: raw_ptr[Token]) -> Type {
     advance(ast);
     ast_match(ast, TK_OPEN_SQUARE, #FILE, #LINE);
     advance(ast);
     args: [+]Type = array_new(Type);
     for true {
-        current: *Token = get_current_token(ast);
+        current: raw_ptr[Token] = get_current_token(ast);
         if current.tt == TK_CLOSE_SQUARE {
             compile_error(current, "Expected a type argument", #FILE, #LINE);
         }
@@ -712,7 +730,7 @@ parse_generic_type_application: @unchecked proc(ast: *Ast, base_name: *Token) ->
     }
     ast_match(ast, TK_CLOSE_SQUARE, #FILE, #LINE);
     advance(ast);
-    concrete_tok: *Token = make_generic_type_name(base_name, args);
+    concrete_tok: raw_ptr[Token] = make_generic_type_name(base_name, args);
     req: Generic_Type_Request = Generic_Type_Request{ base_name, concrete_tok, args, ast.parsing_generic_scope };
     array_append(ast.generic_requests, req);
     inner: Type_Custom = Type_Custom{ concrete_tok, array_new(Attribute) };
@@ -720,7 +738,7 @@ parse_generic_type_application: @unchecked proc(ast: *Ast, base_name: *Token) ->
     return ret;
 }
 
-looks_like_generic_struct_init: @unchecked proc(ast: *Ast) -> bool {
+looks_like_generic_struct_init: @unchecked proc(ast: raw_ptr[Ast]) -> bool {
     tokens: [+]Token = ast.tokens;
     size: i32 = array_size(tokens);
     idx: i32 = ast.index;
@@ -756,13 +774,26 @@ looks_like_generic_struct_init: @unchecked proc(ast: *Ast) -> bool {
     return tokens[j].tt == TK_OPEN_CURLY;
 }
 
-extract_type: @unchecked proc(ast: *Ast) -> Type {
-	current_token: *Token = get_current_token(ast);
+extract_type: @unchecked proc(ast: raw_ptr[Ast]) -> Type {
+	current_token: raw_ptr[Token] = get_current_token(ast);
 	if current_token.tt == TK_WORD {
 		// TODO: certain types need to be modified after get_type
 		//       e.g. pointers, procs, arrays, etc
 		//       types like string, void_ptr, u8, etc don't 
-        peek_tok: *Token = get_peek(ast);
+        peek_tok: raw_ptr[Token] = get_peek(ast);
+        if strcmp(current_token.tok, "raw_ptr") && peek_tok != 0 && peek_tok.tt == TK_OPEN_SQUARE {
+            advance(ast);
+            ast_match(ast, TK_OPEN_SQUARE, #FILE, #LINE);
+            advance(ast);
+            inner_t: Type = extract_type(ast);
+            inner_ptr: raw_ptr[Type] = calloc(1, sizeof(Type));
+            memcpy(inner_ptr, &inner_t, sizeof(Type));
+            ast_match(ast, TK_CLOSE_SQUARE, #FILE, #LINE);
+            advance(ast);
+            raw_ptr_type: Type_Pointer = Type_Pointer{ inner_ptr, array_new(Attribute), true };
+            ret_type: Type = Type{ raw_ptr_type };
+            return ret_type;
+        }
         if peek_tok != 0 && peek_tok.tt == TK_OPEN_SQUARE {
             return parse_generic_type_application(ast, current_token);
         }
@@ -801,9 +832,9 @@ extract_type: @unchecked proc(ast: *Ast) -> Type {
             }
 		}
 	} else if current_token.tt == TK_PROC {
-        generic_type_symbols: [+]*Token;
+        generic_type_symbols: [+]raw_ptr[Token];
 		advance(ast);
-        current_token: *Token = get_current_token(ast);
+        current_token: raw_ptr[Token] = get_current_token(ast);
         is_generic: bool = false;
         if current_token.tt == TK_OPEN_SQUARE {
             advance(ast);
@@ -847,7 +878,7 @@ extract_type: @unchecked proc(ast: *Ast) -> Type {
         default_vals: [+]Expression;
 		args: [+]Variable_Decl_Node;
         is_variadic: bool = false;
-        variadic_param: *Token = 0;
+        variadic_param: raw_ptr[Token] = 0;
         for true {
             current_token = get_current_token(ast);
             if current_token.tt == TK_CLOSE_PAREN {
@@ -856,7 +887,7 @@ extract_type: @unchecked proc(ast: *Ast) -> Type {
                 advance(ast);
                 current_token = get_current_token(ast);
             }
-            symbol: *Token = current_token;
+            symbol: raw_ptr[Token] = current_token;
             advance(ast);
             ast_match(ast, TK_COLON, #FILE, #LINE);
             advance(ast);
@@ -884,7 +915,7 @@ extract_type: @unchecked proc(ast: *Ast) -> Type {
 		advance(ast);
 
         current_token = get_current_token(ast);
-		return_type: *Type = 0;
+		return_type: raw_ptr[Type] = 0;
         if current_token.tt == TK_ARROW {
             return_type = calloc(1, sizeof(Type));
             // return type
@@ -896,14 +927,14 @@ extract_type: @unchecked proc(ast: *Ast) -> Type {
 		// advance(ast);
         // TODO: need to add the variable_decls into the proc_block scope
         current_token = get_current_token(ast);
-        proc_block_alloc: *Block_Node = 0;
+        proc_block_alloc: raw_ptr[Block_Node] = 0;
         if current_token.tt == TK_OPEN_CURLY {
             advance(ast);
             proc_block: Block_Node = create_block(ast, false, ast.current_scope, 0);
             // Proc parameters live in the proc body's scope so static analysis
             // and codegen can resolve them by name.
             scopes_tmp: [+]Scope = ast.scopes;
-            proc_scope: *Scope = &scopes_tmp[proc_block.scope];
+            proc_scope: raw_ptr[Scope] = &scopes_tmp[proc_block.scope];
             for arg_i: i32 = 0; arg_i < array_size(args); arg_i = arg_i + 1 {
                 array_append(proc_scope.map, args[arg_i]);
             }
@@ -939,14 +970,14 @@ extract_type: @unchecked proc(ast: *Ast) -> Type {
         // definition of a new type struct
         is_generic: bool = false;
         advance(ast);
-        current_token: *Token = get_current_token(ast);
-        new_name: *Token = 0;
-        generic_type_symbols: [+]*Token;
+        current_token: raw_ptr[Token] = get_current_token(ast);
+        new_name: raw_ptr[Token] = 0;
+        generic_type_symbols: [+]raw_ptr[Token];
         start: bool = true;
         if current_token.tt == TK_STRUCT {
             fields: [+]Field = array_new(Field);
             advance(ast);
-            current_token: *Token = get_current_token(ast);
+            current_token: raw_ptr[Token] = get_current_token(ast);
             current_token = get_current_token(ast);
             if current_token.tt == TK_OPEN_SQUARE {
                 advance(ast);
@@ -985,7 +1016,7 @@ extract_type: @unchecked proc(ast: *Ast) -> Type {
                     break;
                 }
                 ast_match(ast, TK_WORD, #FILE, #LINE);
-                name: *Token = current_token; 
+                name: raw_ptr[Token] = current_token; 
                 advance(ast);
                 ast_match(ast, TK_COLON, #FILE, #LINE);
                 // TODO: handle attributes
@@ -1017,12 +1048,12 @@ extract_type: @unchecked proc(ast: *Ast) -> Type {
             fields: [+]Field = array_new(Field);
             // TODO: named fields
             for true {
-                current_token: *Token = get_current_token(ast);
+                current_token: raw_ptr[Token] = get_current_token(ast);
                 if current_token.tt == TK_CLOSE_CURLY {
                     break;
                 }
                 ast_match(ast, TK_WORD, #FILE, #LINE);
-				name: *Token = current_token;
+				name: raw_ptr[Token] = current_token;
                 t: Type = extract_type(ast);
                 current_token = get_current_token(ast);
                 if current_token.tt == TK_COMMA {
@@ -1048,10 +1079,10 @@ extract_type: @unchecked proc(ast: *Ast) -> Type {
       } else if current_token.tt == TK_STAR {
           // TODO: why is this here lol
           advance(ast);
-          inner_type: *Type = calloc(1, sizeof(Type));
+          inner_type: raw_ptr[Type] = calloc(1, sizeof(Type));
           tmp: Type = extract_type(ast);
           memcpy(inner_type, &tmp, sizeof(Type));
-          ptr: Type_Pointer = Type_Pointer{ inner_type, array_new(Attribute) };
+          ptr: Type_Pointer = Type_Pointer{ inner_type, array_new(Attribute), false };
           ret: Type = Type{ ptr };
           return ret;
 	} else if current_token.tt == TK_OPEN_SQUARE {
@@ -1063,7 +1094,7 @@ extract_type: @unchecked proc(ast: *Ast) -> Type {
             ast_match(ast, TK_CLOSE_SQUARE, #FILE, #LINE);
             advance(ast);
             array_type_tmp: Type = extract_type(ast);
-            array_type: *Type = calloc(1, sizeof(Type));
+            array_type: raw_ptr[Type] = calloc(1, sizeof(Type));
             memcpy(array_type, &array_type_tmp, sizeof(Type));
             array: Type_Dynamic_Array = Type_Dynamic_Array{ array_type, array_new(Attribute), false };
             ret: Type = Type{ array };
@@ -1073,12 +1104,12 @@ extract_type: @unchecked proc(ast: *Ast) -> Type {
         } else if current_token.tt == TK_WORD || current_token.tt == TK_NUMBER || is_operator(current_token) {
             // vla or fixed array 
             size_tmp: Expression = ast_create_expr(ast, ast.current_scope, false);
-            size: *Expression = calloc(1, sizeof(Expression));
+            size: raw_ptr[Expression] = calloc(1, sizeof(Expression));
             memcpy(size, &size_tmp, sizeof(Expression));
             ast_match(ast, TK_CLOSE_SQUARE, #FILE, #LINE);
             advance(ast);
             array_type_tmp: Type = extract_type(ast);
-            array_type: *Type = calloc(1, sizeof(Type));
+            array_type: raw_ptr[Type] = calloc(1, sizeof(Type));
             memcpy(array_type, &array_type_tmp, sizeof(Type));
             array: Type_Array = Type_Array{ size, array_type, array_new(Attribute) };
             ret: Type = Type{ array };
@@ -1087,7 +1118,7 @@ extract_type: @unchecked proc(ast: *Ast) -> Type {
     } else if current_token.tt == TK_AT {
         // attributes
         attributes: [+]Attribute = extract_attributes(ast);
-        tmp: *Token = get_current_token(ast);
+        tmp: raw_ptr[Token] = get_current_token(ast);
         print_token(tmp);
         type_: Type = extract_type(ast);
         match t := type_ {
@@ -1179,7 +1210,7 @@ strtoi: @unchecked proc(str: string) -> i64 {
     }
 }
 
-validate_char: @unchecked proc(t: *Token) -> u64 {
+validate_char: @unchecked proc(t: raw_ptr[Token]) -> u64 {
     char_str: string = t.tok;
     // TODO: need to specify where
     // TODO: make this error better
@@ -1216,8 +1247,8 @@ validate_char: @unchecked proc(t: *Token) -> u64 {
     }
 }
 
-parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression {
-    current_token: *Token = get_current_token(ast); 
+parse_primary: @unchecked proc(ast: raw_ptr[Ast], scope: u32, in_if: bool) -> Expression {
+    current_token: raw_ptr[Token] = get_current_token(ast); 
     if current_token.tt == TK_NUMBER {
         num: Number_Node = Number_Node{ strtoi(current_token.tok) };
         ret: Expression = Expression{ num };
@@ -1230,24 +1261,24 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
         advance(ast);
         return ret;
     } else if current_token.tt == TK_WORD {
-        peek: *Token = get_peek(ast);
+        peek: raw_ptr[Token] = get_peek(ast);
         if strcmp(current_token.tok, "new") && peek != 0 && peek.tt == TK_WORD {
-            new_tok: *Token = current_token;
+            new_tok: raw_ptr[Token] = current_token;
             advance(ast);
             target: Type = extract_type(ast);
-            target_ptr: *Type = calloc(1, sizeof(Type));
+            target_ptr: raw_ptr[Type] = calloc(1, sizeof(Type));
             memcpy(target_ptr, &target, sizeof(Type));
-            unary: Unary_Node = Unary_Node{ OP_NEW, 0, 0, target_ptr, new_tok, 0, 0, 0, 0, false };
+            unary: Unary_Node = Unary_Node{ OP_NEW, 0, 0, target_ptr, new_tok, 0, 0, 0, 0, false, 0, false, false, 0 };
             ret: Expression = Expression{ unary };
             return ret;
         }
         if peek.tt == TK_OPEN_PAREN {
-            name: *Token = current_token;
+            name: raw_ptr[Token] = current_token;
             advance(ast);
             advance(ast);
             args: [+]Expression;
             for true {
-                current_token: *Token = get_current_token(ast);
+                current_token: raw_ptr[Token] = get_current_token(ast);
                 if current_token.tt == TK_CLOSE_PAREN {
                     break;
                 }
@@ -1262,14 +1293,14 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
             }
             ast_match(ast, TK_CLOSE_PAREN, #FILE, #LINE);
             advance(ast);
-            call: Call_Node = Call_Node{ name, args, 0, 0, 0, 0 };
+            call: Call_Node = Call_Node{ name, args, 0, 0, 0, 0, array_new(int) };
             ret: Expression = Expression{ call };
             return ret;
         } else if peek.tt == TK_OPEN_CURLY && !in_if {
             // make sure that the program doesn't mistake an if statement and a opencurly
             // as struct initialization list hence why in_if is needed
             // struct initialization list 
-            name: *Token = current_token;
+            name: raw_ptr[Token] = current_token;
             advance(ast); // name
             advance(ast); // opencurly
             current_token = get_current_token(ast);
@@ -1286,9 +1317,9 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
             ret: Expression = Expression{ custom };
             return ret;
         } else if !in_if && looks_like_generic_struct_init(ast) {
-            base_name: *Token = current_token;
+            base_name: raw_ptr[Token] = current_token;
             init_type: Type = parse_generic_type_application(ast, base_name);
-            concrete_name: *Token = 0;
+            concrete_name: raw_ptr[Token] = 0;
             match it := init_type {
                 Type_Builtin => {},
                 Type_Pointer => {},
@@ -1318,9 +1349,9 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
         } else if peek.tt == TK_OPEN_SQUARE {
             variable: Variable_Node = Variable_Node{ get_current_token(ast), false };
             base_tmp: Expression = Expression { variable };
-            base_alloc: *Expression = calloc(1, sizeof(Expression));
+            base_alloc: raw_ptr[Expression] = calloc(1, sizeof(Expression));
             memcpy(base_alloc, &base_tmp, sizeof(Expression));
-            expr_alloc: *Expression = calloc(1, sizeof(Expression));
+            expr_alloc: raw_ptr[Expression] = calloc(1, sizeof(Expression));
             op: i32 = get_op(peek); // note: I guess doesn't need to be a function call but anyway
             advance(ast);
             ast_match(ast, TK_OPEN_SQUARE, #FILE, #LINE);
@@ -1331,7 +1362,7 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
             memcpy(expr_alloc, &expr, sizeof(Expression));
             expr_alloc._tag = get_expr_tag(&expr);
             tmp_str: string = current_token.tok;
-            unary: Unary_Node = Unary_Node{ op, base_alloc, expr_alloc, 0, current_token, 0, 0, 0, 0, false };
+            unary: Unary_Node = Unary_Node{ op, base_alloc, expr_alloc, 0, current_token, 0, 0, 0, 0, false, 0, false, false, 0 };
             ret: Expression = Expression{ unary };
             return ret;
         } else {
@@ -1340,7 +1371,7 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
             variable: Variable_Node = Variable_Node{ get_current_token(ast), false };
             ret: Expression = Expression{ variable };
             advance(ast);
-            tok: *Token = get_current_token(ast);
+            tok: raw_ptr[Token] = get_current_token(ast);
             return ret;
         }
     } else if current_token.tt == TK_DOUBLE_QUOTE {
@@ -1362,8 +1393,8 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
               current_token.tt == TK_NOT ||
               current_token.tt == TK_SUB
     {
-        base_alloc: *Expression = calloc(1, sizeof(Expression));
-        op_tok: *Token = current_token;
+        base_alloc: raw_ptr[Expression] = calloc(1, sizeof(Expression));
+        op_tok: raw_ptr[Token] = current_token;
         op: i32 = 0;
         if current_token.tt == TK_SUB {
             op = OP_NEG;
@@ -1374,13 +1405,13 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
         expr: Expression = ast_create_expr_with_prec(ast, 14, scope, in_if);
         memcpy(base_alloc, &expr, sizeof(Expression));
         base_alloc._tag = get_expr_tag(&expr);
-        unary: Unary_Node = Unary_Node{ op, base_alloc, 0, 0, op_tok, 0, 0, 0, 0, false }; 
+        unary: Unary_Node = Unary_Node{ op, base_alloc, 0, 0, op_tok, 0, 0, 0, 0, false, 0, false, false, 0 }; 
         ret: Expression = Expression{ unary };
         return ret;
     } else if current_token.tt == TK_CAST {
         // very similar to the other unary parsing
-        base_alloc: *Expression = calloc(1, sizeof(Expression));
-        cast_tok: *Token = current_token;
+        base_alloc: raw_ptr[Expression] = calloc(1, sizeof(Expression));
+        cast_tok: raw_ptr[Token] = current_token;
         op: i32 = get_op(current_token);
         advance(ast);
         ast_match(ast, TK_OPEN_PAREN, #FILE, #LINE);
@@ -1390,7 +1421,7 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
         advance(ast);
         expr: Expression = ast_create_expr_with_prec(ast, 14, scope, in_if);
         memcpy(base_alloc, &expr, sizeof(Expression));
-        unary: Unary_Node = Unary_Node{ op, base_alloc, 0, calloc(1, sizeof(Type)), cast_tok, 0, 0, 0, 0, false }; 
+        unary: Unary_Node = Unary_Node{ op, base_alloc, 0, calloc(1, sizeof(Type)), cast_tok, 0, 0, 0, 0, false, 0, false, false, 0 }; 
         memcpy(unary.cast_to, &type_, sizeof(Type));
         ret: Expression = Expression{ unary };
         return ret;
@@ -1400,7 +1431,7 @@ parse_primary: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression
         advance(ast);
         array_lit: Array_Literal;
         array_lit.elements = array_new(Expression);
-        current_token: *Token = get_current_token(ast);
+        current_token: raw_ptr[Token] = get_current_token(ast);
         for true {
             if current_token.tt == TK_CLOSE_SQUARE {
                 break;
@@ -1483,7 +1514,7 @@ get_op_string: @unchecked proc(op: i32) -> string {
 // NOTE: this is because we don't have negative numbers
 PREC_SENTINEL: i32 = 1024;
 
-get_op: @unchecked proc(token: *Token) -> i32 {
+get_op: @unchecked proc(token: raw_ptr[Token]) -> i32 {
     if token.tt == TK_PLUS {
         return OP_ADD;
     } else if token.tt == TK_SUB {
@@ -1545,7 +1576,7 @@ get_op: @unchecked proc(token: *Token) -> i32 {
     }
 }
 
-get_prec: @unchecked proc(ast: *Ast, token: *Token) -> i32 {
+get_prec: @unchecked proc(ast: raw_ptr[Ast], token: raw_ptr[Token]) -> i32 {
     // TODO: other ops
     if token.tt == TK_OPEN_SQUARE || token.tt == TK_DOT {
         return 14;
@@ -1595,8 +1626,8 @@ get_prec: @unchecked proc(ast: *Ast, token: *Token) -> i32 {
 
 // NOTE/TODO: THIS IS EXTREMELY HACKY AND MUST BE CHANGED AS SOON AS BETTER DX FOR CHOICES APPEAR
 // NOTE: ORDER MUST NOT CHANGE
-get_expr_tag: @unchecked proc(expr_: *Expression) -> i32 {
-    expr: *Expression = expr_;
+get_expr_tag: @unchecked proc(expr_: raw_ptr[Expression]) -> i32 {
+    expr: raw_ptr[Expression] = expr_;
     match _e := expr {
         Binary_Node => {
             return 0;
@@ -1626,32 +1657,32 @@ get_expr_tag: @unchecked proc(expr_: *Expression) -> i32 {
 }
 
 ast_create_binary: @unchecked proc(op: i32, lhs: Expression, rhs: Expression) -> Binary_Node {
-    lhs_alloc: *Expression = calloc(1, sizeof(Expression));
-    rhs_alloc: *Expression = calloc(1, sizeof(Expression));
+    lhs_alloc: raw_ptr[Expression] = calloc(1, sizeof(Expression));
+    rhs_alloc: raw_ptr[Expression] = calloc(1, sizeof(Expression));
     memcpy(lhs_alloc, &lhs, sizeof(Expression));
     memcpy(rhs_alloc, &rhs, sizeof(Expression));
     lhs_alloc._tag = get_expr_tag(&lhs);
     rhs_alloc._tag = get_expr_tag(&rhs);
-    ret: Binary_Node = Binary_Node{op, lhs_alloc, rhs_alloc, false, 0, 0, 0, false}; // the needs_ptr_deref will be set in static analysis 
+    ret: Binary_Node = Binary_Node{op, lhs_alloc, rhs_alloc, false, 0, 0, 0, false, 0, false, 0, 0, false}; // the needs_ptr_deref will be set in static analysis 
     return ret;
 }
 
-ast_create_expr_with_prec: @unchecked proc(ast: *Ast, min_prec: i32, scope: u32, in_if: bool) -> Expression {
+ast_create_expr_with_prec: @unchecked proc(ast: raw_ptr[Ast], min_prec: i32, scope: u32, in_if: bool) -> Expression {
     lhs: Expression = parse_primary(ast, scope, in_if);
     // TODO: parse_porstfix
     for true {
-        op_token: *Token = get_current_token(ast);
+        op_token: raw_ptr[Token] = get_current_token(ast);
         if op_token == 0 {
             break;
         }
         // NOTE: not sure if this is ok but should work for now.
         if op_token.tt == TK_DEREF {
             //construct a Unary node and wrap lhs with it
-            base_alloc: *Expression = calloc(1, sizeof(Expression));
+            base_alloc: raw_ptr[Expression] = calloc(1, sizeof(Expression));
             op: i32 = get_op(op_token);
             memcpy(base_alloc, &lhs, sizeof(Expression));
             base_alloc._tag = get_expr_tag(&lhs);
-            unary: Unary_Node = Unary_Node{ op, base_alloc, 0, 0, op_token, 0, 0, 0, 0, false };
+            unary: Unary_Node = Unary_Node{ op, base_alloc, 0, 0, op_token, 0, 0, 0, 0, false, 0, false, false, 0 };
             lhs_new: Expression = Expression{ unary };
             lhs = lhs_new;
             advance(ast);
@@ -1682,23 +1713,23 @@ ast_create_expr_with_prec: @unchecked proc(ast: *Ast, min_prec: i32, scope: u32,
     return lhs;
 }
 
-ast_create_expr: @unchecked proc(ast: *Ast, scope: u32, in_if: bool) -> Expression {
+ast_create_expr: @unchecked proc(ast: raw_ptr[Ast], scope: u32, in_if: bool) -> Expression {
     return ast_create_expr_with_prec(ast, 0, scope, in_if);
 }
 
-ast_create_for: @unchecked proc(ast: *Ast, scope: u32) -> For_Node {
+ast_create_for: @unchecked proc(ast: raw_ptr[Ast], scope: u32) -> For_Node {
     ast_match(ast, TK_FOR, #FILE, #LINE);
     advance(ast);
 
     // TODO: account for other types of for loops
-    peek: *Token = get_peek(ast);
+    peek: raw_ptr[Token] = get_peek(ast);
     is_classic_for: bool = false;
-    expr: *Expression = 0;
-    init: *Statement = 0; // TODO: figure out how to get this to work lol
-    post: *Expression = 0;
+    expr: raw_ptr[Expression] = 0;
+    init: raw_ptr[Statement] = 0; // TODO: figure out how to get this to work lol
+    post: raw_ptr[Expression] = 0;
     for_scope: u32 = scope;
 
-    current_token: *Token = get_current_token(ast);
+    current_token: raw_ptr[Token] = get_current_token(ast);
     if current_token.tt == TK_OPEN_CURLY {
         // forever loop
         advance(ast);
@@ -1739,11 +1770,11 @@ ast_create_for: @unchecked proc(ast: *Ast, scope: u32) -> For_Node {
     return for_node;
 }
 
-ast_create_if: @unchecked proc(ast: *Ast, scope: u32) -> If_Node {
+ast_create_if: @unchecked proc(ast: raw_ptr[Ast], scope: u32) -> If_Node {
     skip_condition: bool = false;
     is_else: bool = false;
-    current_token: *Token = get_current_token(ast);
-    peek: *Token = get_peek(ast);
+    current_token: raw_ptr[Token] = get_current_token(ast);
+    peek: raw_ptr[Token] = get_peek(ast);
 
     //TODO/NOTE: would be cool allowing else to have one statement without the curly braces
     if current_token.tt == TK_IF {
@@ -1760,7 +1791,7 @@ ast_create_if: @unchecked proc(ast: *Ast, scope: u32) -> If_Node {
         advance(ast);
     }
     
-    condition: *Expression = 0;
+    condition: raw_ptr[Expression] = 0;
     // TODO/NOTE: probably could check if there is any condition here anyway
     // this would just be a good addition for error messages
     if !skip_condition {
@@ -1773,7 +1804,7 @@ ast_create_if: @unchecked proc(ast: *Ast, scope: u32) -> If_Node {
     if_block: Block_Node = create_block(ast, false, scope, 0);
     ast_match(ast, TK_CLOSE_CURLY, #FILE, #LINE);
     peek = get_peek(ast);
-    next: *If_Node = 0;
+    next: raw_ptr[If_Node] = 0;
     if peek.tt == TK_ELSE {
         advance(ast);
         next_if: If_Node = ast_create_if(ast, scope);
@@ -1784,7 +1815,7 @@ ast_create_if: @unchecked proc(ast: *Ast, scope: u32) -> If_Node {
     return if_node;
 }
 
-is_operator: @unchecked proc(token: *Token) -> bool {
+is_operator: @unchecked proc(token: raw_ptr[Token]) -> bool {
     if token.tt == TK_GT {
         return true;
     } else if token.tt == TK_GTE {
@@ -1832,13 +1863,13 @@ is_operator: @unchecked proc(token: *Token) -> bool {
     }
 }
 
-copy_statement: @unchecked proc(stmt: Statement) -> *Statement {
-    stmt_alloc: *Statement = calloc(1, sizeof(Statement));
+copy_statement: @unchecked proc(stmt: Statement) -> raw_ptr[Statement] {
+    stmt_alloc: raw_ptr[Statement] = calloc(1, sizeof(Statement));
     memcpy(stmt_alloc, &stmt, sizeof(Statement));
     return stmt_alloc;
 }
 
-add_current_directory: @unchecked proc(ast: *Ast, filename: string) -> string {
+add_current_directory: @unchecked proc(ast: raw_ptr[Ast], filename: string) -> string {
     // attempt to try to get the correct directory
     // TODO/NOTE: this is not a great solution but works for now
     // TODO/NOTE: this gets the file directory for the very first file
@@ -1872,36 +1903,64 @@ add_current_directory: @unchecked proc(ast: *Ast, filename: string) -> string {
     return ret;
 }
 
-make_variadic_choice_name: @unchecked proc(proc_name: *Token) -> *Token {
+make_variadic_choice_name: @unchecked proc(proc_name: raw_ptr[Token]) -> raw_ptr[Token] {
     sb: String_Builder;
     sb_push_str(&sb, "__lace_variadic_");
     sb_push_str(&sb, proc_name.tok);
     name_str: string = sb_to_string(&sb);
     sb_free(&sb);
     tok_tmp: Token = create_token(0 - 1, 0 - 1, name_str, "generated");
-    ret: *Token = calloc(1, sizeof(Token));
+    ret: raw_ptr[Token] = calloc(1, sizeof(Token));
     memcpy(ret, &tok_tmp, sizeof(Token));
     return ret;
 }
 
 // returns a malloc'd expression for prolonged use
 // TODO: need to figure out this memory situation (i.e. sort out allocs)
-allocate_expression: @unchecked proc(expr: *Expression) -> *Expression {
-    ret: *Expression = malloc(sizeof(Expression));
+allocate_expression: @unchecked proc(expr: raw_ptr[Expression]) -> raw_ptr[Expression] {
+    ret: raw_ptr[Expression] = malloc(sizeof(Expression));
     memcpy(ret, expr, sizeof(Expression));
 }
 
 // TODO/NOTE: the copy_statement calls are quite strange here
 //            probably needs to be refactored later
-create_statement: @unchecked proc(ast: *Ast, scope: u32) -> *Statement {
-    current_token: *Token = get_current_token(ast);
-    stmt_ret: *Statement = 0;
+create_statement: @unchecked proc(ast: raw_ptr[Ast], scope: u32) -> raw_ptr[Statement] {
+    current_token: raw_ptr[Token] = get_current_token(ast);
+    stmt_ret: raw_ptr[Statement] = 0;
     root: bool = false;
     if scope == 0 {
         root = true;
     }
-    peek_tok: *Token = get_peek(ast);
-    if current_token.tt == TK_WORD && strcmp(current_token.tok, "unchecked") && peek_tok != 0 && peek_tok.tt == TK_OPEN_CURLY {
+    peek_tok: raw_ptr[Token] = get_peek(ast);
+    is_arena: bool = false;
+    arena_has_name: bool = false;
+    if current_token.tt == TK_WORD && strcmp(current_token.tok, "arena") && peek_tok != 0 {
+        if peek_tok.tt == TK_OPEN_CURLY {
+            is_arena = true;
+        } else if peek_tok.tt == TK_WORD && ast.index + 2 < array_size(ast.tokens) && ast.tokens[ast.index + 2].tt == TK_OPEN_CURLY {
+            is_arena = true;
+            arena_has_name = true;
+        }
+    }
+    if is_arena {
+        if root {
+            compile_error(current_token, "arena blocks are not allowed at top level", #FILE, #LINE);
+        }
+        arena_tok: raw_ptr[Token] = current_token;
+        arena_name: raw_ptr[Token] = 0;
+        advance(ast);
+        if arena_has_name {
+            arena_name = get_current_token(ast);
+            advance(ast);
+        }
+        ast_match(ast, TK_OPEN_CURLY, #FILE, #LINE);
+        advance(ast);
+        arena_block: Block_Node = create_block(ast, false, scope, 0);
+        ast_match(ast, TK_CLOSE_CURLY, #FILE, #LINE);
+        arena_node: Arena_Block_Node = Arena_Block_Node{ arena_tok, arena_name, arena_block };
+        arena_stmt: Statement = Statement{ arena_node };
+        stmt_ret = copy_statement(arena_stmt);
+    } else if current_token.tt == TK_WORD && strcmp(current_token.tok, "unchecked") && peek_tok != 0 && peek_tok.tt == TK_OPEN_CURLY {
         if root {
             compile_error(current_token, "unchecked blocks are not allowed at top level", #FILE, #LINE);
         }
@@ -1914,10 +1973,10 @@ create_statement: @unchecked proc(ast: *Ast, scope: u32) -> *Statement {
         stmt: Statement = Statement{ ub };
         stmt_ret = copy_statement(stmt);
     } else if current_token.tt == TK_WORD {
-        rhs: *Expression = 0;
+        rhs: raw_ptr[Expression] = 0;
         // expression or Decl
-        name: *Token = current_token;
-        peek: *Token = get_peek(ast);
+        name: raw_ptr[Token] = current_token;
+        peek: raw_ptr[Token] = get_peek(ast);
         if peek.tt == TK_COLON {
             advance(ast);
             advance(ast);
@@ -1940,19 +1999,19 @@ create_statement: @unchecked proc(ast: *Ast, scope: u32) -> *Statement {
                         if type_.block == 0 {
                             compile_error(name, "variadic procedures must have a body", #FILE, #LINE);
                         }
-                        choice_name_tok: *Token = make_variadic_choice_name(name);
+                        choice_name_tok: raw_ptr[Token] = make_variadic_choice_name(name);
                         type_.variadic_choice_name = choice_name_tok;
                         inner_custom: Type_Custom = Type_Custom{ choice_name_tok, array_new(Attribute) };
-                        inner_type: *Type = calloc(1, sizeof(Type));
+                        inner_type: raw_ptr[Type] = calloc(1, sizeof(Type));
                         inner_tmp: Type = Type{ inner_custom };
                         memcpy(inner_type, &inner_tmp, sizeof(Type));
                         dyn: Type_Dynamic_Array = Type_Dynamic_Array{ inner_type, array_new(Attribute), true };
                         dyn_type: Type = Type{ dyn };
-                        vp: *Token = type_.variadic_param;
+                        vp: raw_ptr[Token] = type_.variadic_param;
                         vp_decl: Variable_Decl_Node = Variable_Decl_Node{ vp, 0, dyn_type, true, false };
-                        blk: *Block_Node = type_.block;
+                        blk: raw_ptr[Block_Node] = type_.block;
                         scopes_tmp: [+]Scope = ast.scopes;
-                        proc_scope: *Scope = &scopes_tmp[blk.scope];
+                        proc_scope: raw_ptr[Scope] = &scopes_tmp[blk.scope];
                         array_append(proc_scope.map, vp_decl);
                     }
                     proc_header: Proc_Header_Node = Proc_Header_Node{ 
@@ -1994,7 +2053,7 @@ create_statement: @unchecked proc(ast: *Ast, scope: u32) -> *Statement {
                 }
             }
             // check if rhs needs to be parsed
-            ct: *Token = get_current_token(ast); // ct = current_token
+            ct: raw_ptr[Token] = get_current_token(ast); // ct = current_token
             if ct.tt == TK_ASSIGN && rhs_check {
                 ast_match(ast, TK_ASSIGN, #FILE, #LINE);
                 advance(ast);
@@ -2009,7 +2068,7 @@ create_statement: @unchecked proc(ast: *Ast, scope: u32) -> *Statement {
                 decl: Decl_Node = Decl_Node{ var_decl };
                 stmt: Statement = Statement{ decl };
                 stmt_ret = copy_statement(stmt);
-                s: *Scope = &ast.scopes[scope];
+                s: raw_ptr[Scope] = &ast.scopes[scope];
                 array_append(s.map, var_decl);
             }
         } else if peek.tt == TK_OPEN_PAREN {
@@ -2039,7 +2098,7 @@ create_statement: @unchecked proc(ast: *Ast, scope: u32) -> *Statement {
             stmt_type: Type = Type { unknown };
             var_decl: Variable_Decl_Node = Variable_Decl_Node{ name, rhs, stmt_type, false, false };
             decl: Decl_Node = Decl_Node{ var_decl };
-            s: *Scope = &ast.scopes[scope];
+            s: raw_ptr[Scope] = &ast.scopes[scope];
             array_append(s.map, var_decl);
             stmt: Statement = Statement{ decl };
             stmt_ret = copy_statement(stmt);
@@ -2052,7 +2111,7 @@ create_statement: @unchecked proc(ast: *Ast, scope: u32) -> *Statement {
     } else if current_token.tt == TK_RETURN {
         advance(ast);
         current_token = get_current_token(ast);
-        expr: *Expression = 0;
+        expr: raw_ptr[Expression] = 0;
         if current_token.tt != TK_SEMICOLON {
             expr_tmp: Expression = ast_create_expr(ast, scope, false);
             expr = calloc(1, sizeof(Expression));
@@ -2087,7 +2146,7 @@ create_statement: @unchecked proc(ast: *Ast, scope: u32) -> *Statement {
         stmt_ret = copy_statement(stmt);
     } else if current_token.tt == TK_INCLUDE {
         advance(ast);
-        filepath: *Token = get_current_token(ast);
+        filepath: raw_ptr[Token] = get_current_token(ast);
         advance(ast);
         ast_match(ast, TK_SEMICOLON, #FILE, #LINE);
         filepath_str: string = filepath.tok;
@@ -2120,11 +2179,11 @@ create_statement: @unchecked proc(ast: *Ast, scope: u32) -> *Statement {
         stmt_ret = copy_statement(stmt);
     } else if current_token.tt == TK_MATCH {
         // NOTE: might be useless saving this token 
-        match_token: *Token = current_token; // saving for diagnostics
+        match_token: raw_ptr[Token] = current_token; // saving for diagnostics
         advance(ast);
         ast_match(ast, TK_WORD, #FILE, #LINE);
-        subject_name: *Token = get_current_token(ast);
-        subject: *Variable_Decl_Node = 0;
+        subject_name: raw_ptr[Token] = get_current_token(ast);
+        subject: raw_ptr[Variable_Decl_Node] = 0;
         advance(ast);
         current_token = get_current_token(ast);
         fields: [+]Field = array_new(Field);
@@ -2135,7 +2194,7 @@ create_statement: @unchecked proc(ast: *Ast, scope: u32) -> *Statement {
             match_kind = MATCH_SWITCH;
             advance(ast);
             subject_expr: Expression = ast_create_expr(ast, scope, true);
-            subject_rhs: *Expression = allocate_expression(&subject_expr);
+            subject_rhs: raw_ptr[Expression] = allocate_expression(&subject_expr);
             ast_match(ast, TK_OPEN_CURLY, #FILE, #LINE);
             advance(ast);
             t_unknown: Type_Unknown = Type_Unknown{ false, 0 };
@@ -2159,7 +2218,7 @@ create_statement: @unchecked proc(ast: *Ast, scope: u32) -> *Statement {
                 ast_match(ast, TK_WORD, #FILE, #LINE);
                 // fill Match_Node with fields of Type_Unknown 
                 // and then work it out in static_analysis
-                name: *Token = current_token;
+                name: raw_ptr[Token] = current_token;
                 field: Field = Field{ name, t, 0 };
                 array_append(fields, field);
                 advance(ast);
@@ -2171,7 +2230,7 @@ create_statement: @unchecked proc(ast: *Ast, scope: u32) -> *Statement {
                 // we need to reserve 1 so we can put an additional variable declaration in each block
                 block: Block_Node = create_block(ast, false, scope, 1);
                 array_append(blocks, block);
-                save: *Token = get_current_token(ast); // just for the comma diagnostic
+                save: raw_ptr[Token] = get_current_token(ast); // just for the comma diagnostic
                 ast_match(ast, TK_CLOSE_CURLY, #FILE, #LINE);
                 advance(ast);
                 current_token = get_current_token(ast);
@@ -2200,7 +2259,7 @@ create_statement: @unchecked proc(ast: *Ast, scope: u32) -> *Statement {
 }
 
 // reserve is introduced so we can add statements after the call at the beginning of the block
-create_block: @unchecked proc(ast: *Ast, root: bool, parent_scope: u32, reserve: u32) -> Block_Node {
+create_block: @unchecked proc(ast: raw_ptr[Ast], root: bool, parent_scope: u32, reserve: u32) -> Block_Node {
 	block: Block_Node;
 	block.statements = array_new(Statement);
 	block.scope = create_new_scope(ast, parent_scope);
@@ -2215,7 +2274,7 @@ create_block: @unchecked proc(ast: *Ast, root: bool, parent_scope: u32, reserve:
     }
 
 	for true {
-		current_token: *Token = get_current_token(ast);
+		current_token: raw_ptr[Token] = get_current_token(ast);
 		if current_token.tt == TK_CLOSE_CURLY {
 			if root {
 				panic("[ERROR]: Unexpected Close Curly Bracket found in top level scope", #FILE, #LINE);
@@ -2234,7 +2293,7 @@ create_block: @unchecked proc(ast: *Ast, root: bool, parent_scope: u32, reserve:
             array_append(block.defers, defer_expr);
             array_append(block.defer_positions, array_size(block.statements));
         } else {
-            stmt: *Statement = create_statement(ast, block.scope);
+            stmt: raw_ptr[Statement] = create_statement(ast, block.scope);
             if stmt != 0 {
                 array_append(block.statements, stmt[0]);
             }
@@ -2252,7 +2311,7 @@ create_block: @unchecked proc(ast: *Ast, root: bool, parent_scope: u32, reserve:
 	return block;
 }
 
-add_buildtin_procs: @unchecked proc(a: *Ast) {
+add_buildtin_procs: @unchecked proc(a: raw_ptr[Ast]) {
     // for now just have printf
     // symbol: Token = Token { -1, -1, "printf", TK_WORD, "__BUILTIN__" };
     // proc_type: Type_Proc = Type_Proc { 0, 0, 0, symbol, };
@@ -2367,19 +2426,20 @@ get_c_type: @unchecked proc(type__: Type, safe: bool) -> string {
             return ret;
         },
         Type_Pointer => {
-            inner: *Type = t.inner;
-            c_type: string = get_c_type(inner[0], safe);
+            inner: raw_ptr[Type] = t.inner;
             sb: String_Builder;
             sb_push_str(&sb, attributes_to_string(t.attributes));
-            sb_push_str(&sb, c_type);
-            if safe {
-                sb_push_str(&sb, "_ptr_");
+            if t.is_raw {
+                c_type: string = get_c_type(inner[0], safe);
+                sb_push_str(&sb, c_type);
+                if safe {
+                    sb_push_str(&sb, "_ptr_");
+                } else {
+                    sb_push_str(&sb, "*");
+                }
             } else {
-                sb_push_str(&sb, "*");
+                sb_push_str(&sb, "__lace_access");
             }
-            // memory allocated here without freeing
-            // not like theres other parts of the code that doesn't
-            // do this lol. problem for later;
             ret: string = sb_to_string(&sb);
             sb_free(&sb);
             return ret;
@@ -2427,7 +2487,7 @@ get_c_type: @unchecked proc(type__: Type, safe: bool) -> string {
             todo("get_c_type (Type_Custom_Decl)", #FILE, #LINE);
         },
         Type_Custom => {
-            name: *Token = t.name;
+            name: raw_ptr[Token] = t.name;
             sb: String_Builder;
             sb_push_str(&sb, attributes_to_string(t.attributes));
             sb_push_str(&sb, name.tok);

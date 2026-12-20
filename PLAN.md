@@ -117,22 +117,27 @@ before committing to syntax or semantics.
 ### Memory model (no GC, no Rust borrow checking)
 - [ ] Storage-pool/access-type rules: pool ownership, scope/accessibility
       rules for non-escaping safe references, and compile-time diagnostics.
-- [ ] Pools vs arenas naming/API (`pool_new`, `Pool(T)`, etc.) and how `defer`
-      and destructors interact with cleanup.
-- [ ] Generational handle semantics (`Handle(T)`) for shared/cyclic data,
-      including overhead and failure mode on stale handles.
+- [ ] Explicit `Arena` values and typed `Pool[T]` API (`pool_new`, `Pool(T)`,
+      etc.). Lexical `arena name { ... }` blocks with ambient allocation are
+      implemented; named blocks are currently scope labels and do not yet bind
+      a first-class value. `defer` remains explicit (no RAII).
+- [x] Generational handle semantics for safe `*T`: heap/arena handles carry a
+      slot + generation, `release` bumps generation and safely recycles slots,
+      stale/double release panic; borrows carry runtime scope tokens.
+      `Pool[T]`/shared/cyclic graph handles remain future work.
 - [ ] Opt-in `Rc`/`Weak` support or rejection; decide whether cycles are
       statically rejected or documented as a limitation.
-- [x] What must remain accessible through `unchecked`: raw pointer access
-      that skips safety checks (e.g. inside trusted low-level bodies), pointer
-      arithmetic, pointer indexing, integer/pointer and `void_ptr` casts,
-      unchecked array indexing/slicing, direct choice union tag/payload access,
-      manual allocation/deallocation (`malloc`/`calloc`/`free`/`realloc`), and
-      `@extern`/C-varargs FFI. Syntax: `unchecked { ... }` blocks and
-      `@unchecked proc` declarations (safe signature, trusted body). Ordinary
-      typed pointer dereference/field access/pointer-subject `match` is safe
-      code and lowers with an inline null check; safe `new T` allocation is
-      zero/default initialized and panics on allocation failure.
+- [x] What must remain accessible through `unchecked`: `raw_ptr[T]` raw
+      operations (dereference, arithmetic, indexing, integer/pointer/`void_ptr`
+      casts), manual allocation/deallocation (`malloc`/`calloc`/`free`/
+      `realloc`), `@extern`/C-varargs FFI, unchecked array indexing/slicing,
+      direct choice union access, and unchecked casts, via `unchecked { ... }`
+      blocks or `@unchecked proc` declarations (safe signature, trusted body).
+      `*T` is an opaque safe access value: `&x` is a scope-checked borrow,
+      `new T` is a zero/default-initialized heap or arena handle (OOM panics),
+      deref/field/pointer-subject `match` are checked, and `release` safely
+      invalidates handles with generation checks. Default representation is
+      two words; pointer-size compaction is deferred behind the opaque layer.
 - [x] `core.lace` FFI split for Phase A: libc functions remain `@extern`
       declarations whose calls require `unchecked`; `core` helper procedures
       (`print`/`println`/`eprintln`, string/dynamic-array/diagnostic helpers)
@@ -154,12 +159,14 @@ before committing to syntax or semantics.
       diagnostic to stderr with `#FILE`/`#LINE`, then exits with fixed code 101
       (no exceptions/handlers initially; freestanding/trap lowering can reuse
       the hook later). User `panic`/`assert` share the diagnostic format.
-- [x] Check lowering decision: bounds/range/overflow/shift/division/cast and
-      typed pointer null-dereference checks lower to inline C
-      expressions/macros (no call on the happy path; cold panic branch only),
-      with compile-time elimination for constants and trivial cases. Checks are
-      enabled by default in every build; build-profile configuration
-      (debug/release/fast switches) is deferred to Phase E.
+- [x] Check lowering decision: bounds/range/overflow/shift/division/cast checks
+      lower to inline C expressions/macros (no call on the happy path; cold
+      panic branch only), with compile-time elimination for constants and
+      trivial cases. Typed `*T` access currently lowers through centralized
+      runtime helpers over the opaque two-word access value (slot/generation/
+      scope checks); check inlining and representation compaction are deferred
+      behind the opaque layer. Checks are enabled by default; build-profile
+      configuration is deferred to Phase E.
 - [ ] Safety-profile switches (`safe`/`unchecked` lint modes) and migration
       warnings.
 - [ ] Debug sanitizer flags (ASan/UBSan/stack protector), profiles, and
@@ -176,9 +183,12 @@ Order chosen to keep the bootstrap working at each step.
       indexing, direct choice union access, manual alloc/free, and
       `@extern`/C-varargs calls as requiring `unchecked`; wrap `core.lace` FFI
       helpers in `@unchecked` procs so safe code cannot reach them directly.
-      Typed pointer dereference/field access/pointer-subject `match` are safe
-      with inline null checks, and `new T` safely allocates zero/default
-      initialized storage (panicking on allocation failure).
+      `*T` is a unified safe access value: `&x` creates a scope-checked borrow,
+      `new T` safely allocates zero/default initialized storage (OOM panics),
+      deref/field/pointer-subject `match` are checked, `release(h)` safely
+      invalidates heap handles, and `arena name { ... }` blocks provide ambient
+      bulk allocation/release inherited by called functions. `raw_ptr[T]` is
+      the raw pointer type for unchecked/FFI operations.
 - [x] Bounds checks for fixed arrays and dynamic arrays (inline comparison +
       cold panic branch; fixed-array constant indices checked/folded at compile
       time; dynamic indexing binds the base once and is null-safe). Slices are
@@ -205,12 +215,37 @@ Order chosen to keep the bootstrap working at each step.
       generated prelude; expose typed formatting helpers (`print`/`println`,
       `eprintln`); C varargs wrappers live in `core` as `@unchecked` FFI only.
 
+### Phase A.5 — Safe access values, release, borrow scopes, arenas (done)
+- [x] Unified safe `*T` opaque access value (initial two-word `{data, meta}`
+      representation) with tags for borrow, heap handle, arena handle, raw
+      internal values, and nil; zero initialization is nil.
+- [x] Persistent heap slot table with generations: `new T` returns a heap
+      handle, zero/default initializes, panics on OOM; `release(h)` safely
+      invalidates all copies, bumps generation, frees payload, recycles slots;
+      stale use/double release/borrow release/arena release panic.
+- [x] `&x` safe borrows with runtime scope tokens and scope cleanup on normal
+      exit, `return`, `break`, and `continue`; escaped borrows panic as stale.
+      Safe borrowing through pointers/dynamic storage is restricted for now.
+- [x] `raw_ptr[T]` raw pointer type for FFI/unchecked arithmetic, indexing,
+      casts; compiler/core internal pointer types migrated to `raw_ptr[T]`.
+- [x] `arena name { ... }` lexical arena blocks with ambient allocator:
+      `new` in the block and called functions allocates arena handles; normal
+      exit/return/break/continue releases all arena objects; stale arena handles
+      panic (`arena released`). Global heap handles remain valid.
+- [x] Safe pointer equality/nil/`return 0`/struct initializer handling;
+      typed formatting and previous Phase A checks preserved; linked-list
+      sample uses safe `new`/`release` and no `unchecked`.
+- [ ] Deferred: first-class explicit `Arena` values passed/returned across
+      functions, typed `Pool[T]` API, safe borrows into heap/dynamic storage
+      with owner tokens, static check elision, and opaque representation
+      compaction (8-byte packed handle/table or split borrow reference).
+
 ### Phase B — Type-level data safety
 - [ ] Constrained range subtypes, distinct types, modular types.
 - [ ] Non-null `*T` + explicit nullable form; typed failure via
-      `Option`/`Result`/choice types. (Transitional Phase A: `*T` is nullable
-      and dereference/field access/pointer-subject `match` perform inline null
-      checks; `new T` returns zero/default initialized `*T`.)
+      `Option`/`Result`/choice types. (Phase A.5: `*T` is nullable opaque safe
+      access value with runtime borrow/handle/arena checks; `new T` returns
+      zero/default initialized `*T`; `raw_ptr[T]` is the raw pointer type.)
 - [ ] Fat slices `[]T` with checked indexing/slicing and index types.
 - [ ] Immutable-by-default bindings.
 - [ ] Enforced exhaustive `match` and safe choice access.

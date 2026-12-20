@@ -66,18 +66,22 @@ decisions. This file describes the overall design and current state.
   block exit as well as `return`/`break`/`continue`; deferred expressions are
   evaluated at cleanup time).
 - **Data:** fixed arrays `[N]T`, dynamic arrays `[+]T` (currently represented
-  as pointer + library macros), structs, choice/tagged-union types, pointers
-  `*T` (`&`, `.*`, null-checked field/deref access), and safe `new T` allocation
-  (zero/default initialized; panics on allocation failure).
+  as pointer + library macros), structs, choice/tagged-union types, safe access
+  values `*T`, and `raw_ptr[T]` raw/FFI pointers. `*T` is an opaque nullable
+  two-word access value: `&x` is a scope-checked borrow, `new T` creates a
+  zero/default-initialized heap handle (or arena handle inside `arena`), field/
+  deref/pointer-subject `match`/nil checks are checked, and `release(h)`
+  invalidates heap handles with generation checks (stale/double/borrow/arena
+  release panic). `arena name { ... }` blocks activate ambient arena allocation
+  inherited by called functions and release on normal/return/break/continue
+  exit; escaped handles panic. `raw_ptr[T]` is a raw `T*` for `unchecked`/FFI.
 - **FFI and attributes:** `@extern proc(...)`, `@unchecked proc`, `@static`,
   `@const`. `@unchecked` marks a trusted procedure body with a safe signature.
-  Raw `@extern` calls, manual allocation/deallocation, pointer
-  casts/arithmetic/indexing, and direct choice union access require an
-  `unchecked { ... }` block or an `@unchecked proc` body. Ordinary typed
-  pointer dereference/field access/pointer-subject `match` and `new T`
-  allocation are safe and use inline null/allocation checks. The compiler/core
-  implementation still uses `@unchecked` procs for its raw-pointer/FFI
-  internals.
+  `raw_ptr[T]` raw operations/deref/arithmetic/indexing/casts, raw `@extern`
+  calls, manual allocation/deallocation, and direct choice union access require
+  an `unchecked { ... }` block or an `@unchecked proc` body. Safe `*T` access,
+  `new T`, `release`, `&x` borrows, and `arena` blocks need no `unchecked`.
+  Compiler/core internals use `raw_ptr[T]` and trusted `@unchecked` procs.
 - **Modules / imports:** user programs use `import foo;` (namespace
   `foo.symbol`), `import "relative/path.lace";` (relative to importing file,
   namespace = file stem), `import foo as f;` / path aliases, and selective
@@ -111,11 +115,13 @@ and contracts remain to be implemented.
 - **Typed arrays and slices:** arrays carry bounds; `[]T` is a fat slice with
   checked indexing/slicing; no pointer arithmetic in safe code.
 - **Access types / nullability:** target is non-null `*T` with explicit
-  nullable form (`?*T` or `Option[*T]`). Transitional Phase A keeps `*T`
-  nullable and inserts inline null checks on dereference/field access/pointer
-  `match`; `new T` safely allocates zero/default-initialized storage and panics
-  on OOM. Allocation/deallocation will move to pools/arenas, and safe
-  references will obey scope/accessibility rules.
+  nullable form (`?*T` or `Option[*T]`). Current Phase A.5 implements `*T` as
+  a nullable opaque safe access value combining scope-checked borrows, heap
+  handles, and arena handles with runtime null/generation/scope/arena checks.
+  `new T` allocates zero/default-initialized storage (OOM panic); `release`
+  invalidates heap handles; `arena` blocks bulk-release arena handles.
+  Non-null/nullable split and safe borrows of heap/dynamic storage remain
+  future work.
 - **Deterministic memory management:** storage pools, `defer`, destructors and
   finalization at scope exit. Graphs/shared data use arenas with
   generation-checked handles (`Handle(T)`), or opt-in reference-counted
@@ -126,22 +132,21 @@ and contracts remain to be implemented.
 - **Contracts:** `requires`/`ensures` at the top of procedures, checked in
   development builds and optionally statically provable later (SPARK-like
   subset).
-- **`unchecked` boundary:** unchecked raw pointer access (skipping null
-  checks), pointer arithmetic/indexing, integer/pointer casts, direct choice
-  union access, manual allocation/deallocation (`malloc`/`calloc`/`free`),
-  inline FFI/varargs, and unchecked conversions live only in
+- **`unchecked` boundary:** `raw_ptr[T]` raw operations (dereference, pointer
+  arithmetic/indexing, pointer/integer/`void_ptr` casts), manual
+  allocation/deallocation (`malloc`/`calloc`/`free`), direct choice union
+  access, inline FFI/varargs, and unchecked conversions live only in
   `unchecked { ... }` blocks or `@unchecked proc` declarations (safe signature,
-  trusted body); `@extern` shims live there too. Typed pointer
-  dereference/field access/pointer-subject `match` are safe with inline null
-  checks, and `new T` is safe allocation. Safe code may panic but must not
-  cause C undefined behavior.
-- **Checked runtime behavior:** bounds/range/overflow/division/shift/cast and
-  pointer null-dereference checks lower inline in generated C
-  (macros/statement expressions with `__builtin_*_overflow`, operands evaluated
-  once, constant folding) so the hot path has no helper call; failures call a
-  shared cold runtime hook that prints to stderr with file/line and exits with
-  code 101. Checks stay on by default; build profiles/sanitizer flags are
-  deferred to Phase E build tooling.
+  trusted body). Safe code uses `*T`, `&x`, `new T`, `release`, and `arena`
+  scopes; invalid null/stale/scope/arena access panics instead of C UB.
+- **Checked runtime behavior:** bounds/range/overflow/division/shift/cast checks
+  lower inline in generated C (macros/statement expressions with
+  `__builtin_*_overflow`, operands evaluated once, constant folding); typed
+  `*T` access uses centralized runtime helpers over the opaque access value
+  (null/scope/slot-generation/arena checks) with check inlining deferred.
+  Failures call the shared cold runtime hook printing file/line to stderr and
+  exiting 101. Checks stay on by default; build profiles/sanitizers deferred to
+  Phase E.
 - **Zero/default initialization:** locals, structs, and arrays are zero/default
   initialized deterministically; choice values use an invalid `_tag = -1`
   sentinel until assigned. No uninitialized-memory UB.
@@ -149,6 +154,26 @@ and contracts remain to be implemented.
   (later `format`) instead of C format strings; `printf`/`sprintf` are removed
   from safe builtins and any C-varargs FFI is usable only through
   `@extern`/`@unchecked` wrappers in `core`.
+
+### Safe pointer / memory model (Phase A.5, implemented)
+
+- `*T` is one opaque two-word safe access value (`{data, meta}` in generated C),
+  not a raw C pointer; it can hold a borrow, persistent heap handle, or arena
+  handle.
+- `&x` creates a scope-token borrow; deref/field checks null and scope liveness;
+  escaped borrows panic (`stale borrow`).
+- `new T` returns a heap handle, zero/default initializes `T`, panics on OOM.
+  Persistent heap slots use generations; `release(h)` frees payload, bumps
+  generation, recycles slots, and invalidates copies; stale/double/borrow/arena
+  release panic.
+- `arena name { ... }` activates an ambient arena allocator for `new` in the
+  block and called functions; normal exit/return/break/continue releases all
+  arena objects and restores the previous arena; stale arena handles panic.
+- `raw_ptr[T]` is raw `T*` for `@extern` FFI and unchecked operations. Compiler/
+  core internals are written with `raw_ptr[T]` and trusted `@unchecked` procs;
+  user-safe code needs no `unchecked` for `*T`, `new`, `release`, `&x`, `arena`.
+- Initial representation is two words and opaque; an 8-byte packed handle/table
+  or split borrow type can be added later behind the same semantics/FFI ABI.
 
 ## Compiler architecture
 
@@ -260,16 +285,17 @@ Notes:
   generic choices unsupported, generic type arguments must be explicit;
   omitted struct fields are default-initialized; fixed-array struct fields are
   still a codegen limitation).
-- Phase A safety is implemented: checked integer arithmetic/division/shifts,
-  checked integer casts, fixed/dynamic bounds checks, recursive zero/default
-  initialization with choice `_tag = -1` sentinel traps, typed formatting,
-  safe null-checked pointer dereference/field access/pointer-subject `match`,
-  safe `new T` allocation, and the `unchecked` boundary. Still missing:
-  ranges/distinct/modular types, slices, non-null/nullable pointer type split,
-  pools/finalization, contracts, and definite-init diagnostics for non-zeroable
-  types. Implicit numeric conversions and C's fixed-width type model remain for
-  Phase B; compiler/core bodies themselves are largely trusted `@unchecked`
-  code for now.
+- Phase A/A.5 safety is implemented: checked integer arithmetic/division/
+  shifts/casts, fixed/dynamic bounds checks, recursive zero/default
+  initialization with choice `_tag = -1` traps, typed formatting, unified safe
+  `*T` access values (scope-checked borrows, `new T` heap handles with
+  generations, safe `release`, lexical `arena` blocks), `raw_ptr[T]` raw/FFI
+  pointers, and the `unchecked` boundary. Still missing: ranges/distinct/
+  modular types, slices, non-null/nullable pointer split, first-class explicit
+  `Arena` values, typed `Pool[T]`, safe borrows into heap/dynamic storage,
+  finalization, contracts, definite-init diagnostics, and representation
+  compaction. Implicit numeric conversions remain for Phase B; compiler/core
+  internals use `raw_ptr[T]` + trusted `@unchecked` procs for now.
 - Dynamic arrays `[+]T` are pointer + C runtime macros (`array_append` /
   `array_insert` accept rvalue expressions via a `__typeof__` temporary).
 - String literals decode C-style escapes (`\n`, `\t`, `\r`, `\0`, `\\`, `\'`,

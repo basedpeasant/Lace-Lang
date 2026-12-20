@@ -1,6 +1,6 @@
 
 isatty: @extern proc(fd: i32) -> i32;
-getenv: @extern proc(name: *u8) -> *u8;
+getenv: @extern proc(name: raw_ptr[u8]) -> raw_ptr[u8];
 
 // Registry of every source file that gets read, keyed by the filename that
 // its tokens are stamped with. Populated from main.ce and expand_includes so
@@ -33,14 +33,14 @@ color_enabled: @unchecked proc() -> bool {
     if tty == 0 {
         return false;
     }
-    env: *u8 = getenv("NO_COLOR".ptr);
+    env: raw_ptr[u8] = getenv("NO_COLOR".ptr);
     if env != 0 {
         return false;
     }
     return true;
 }
 
-sb_push_range: @unchecked proc(sb: *String_Builder, src: string, from: i32, to: i32) {
+sb_push_range: @unchecked proc(sb: raw_ptr[String_Builder], src: string, from: i32, to: i32) {
     for i: i32 = from; i < to; i = i + 1 {
         if i >= src.length {
             break;
@@ -221,13 +221,13 @@ report_error_at: @unchecked proc(file: string, line_no: i32, col: i32, length: i
     sb_free(&sb);
 }
 
-report_error: @unchecked proc(token: *Token, msg: string) {
+report_error: @unchecked proc(token: raw_ptr[Token], msg: string) {
     token_str: string = token.tok;
     report_error_at(token.filename, token.y, token.x, token_str.length, msg);
 }
 
 // Report a fatal error for a token and stop compilation
-compile_error: @unchecked proc(token: *Token, msg: string, file: string, line: i32) {
+compile_error: @unchecked proc(token: raw_ptr[Token], msg: string, file: string, line: i32) {
     if DEBUG_MODE {
         println(file, ":", line, ": compiler_error: ", msg);
     }

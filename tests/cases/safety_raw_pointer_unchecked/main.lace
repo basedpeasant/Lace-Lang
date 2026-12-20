@@ -1,0 +1,9 @@
+main: proc() {
+    arr: [3]i32 = [1, 2, 3];
+    unchecked {
+        rp: raw_ptr[i32] = &arr[0];
+        rp[1] = 9;
+        rp = rp + 2;
+        println(rp.*, " ", arr[1], " ", arr[2]);
+    }
+}

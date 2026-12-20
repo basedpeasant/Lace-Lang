@@ -1,0 +1,15 @@
+Node: type struct { value: i32, next: *Node }
+make_node: proc(v: i32) -> *Node {
+    p: *Node = new Node;
+    p.value = v;
+    p.next = 0;
+    return p;
+}
+main: proc() {
+    arena scratch {
+        a: *Node = make_node(1);
+        b: *Node = make_node(2);
+        println(a.value, " ", b.value, " ", a.next == 0);
+    }
+    println("done");
+}

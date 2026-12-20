@@ -1,5 +1,5 @@
 
-write: @extern proc(fd: i32, buf: *u8, count: i32) -> i32;
+write: @extern proc(fd: i32, buf: raw_ptr[u8], count: i32) -> i32;
 exit: @extern proc(code: i32);
 
 abort: @extern proc();
@@ -9,15 +9,15 @@ realloc: @extern proc(ptr: void_ptr, size: u64) -> void_ptr;
 free: @extern proc(ptr: void_ptr);
 memset: @extern proc(ptr: void_ptr, c: i32, n: u64) -> void_ptr;
 read: @extern proc(fd: i32, buf: void_ptr, count: u32) -> i32;
-open: @extern proc(pathname: *u8, flags: i32, mode: u32) -> i32;
+open: @extern proc(pathname: raw_ptr[u8], flags: i32, mode: u32) -> i32;
 close: @extern proc(fd: i32) -> i32;
 memcpy: @extern proc(dest: void_ptr, src: void_ptr, n: u32) -> void_ptr;
 memmove: @extern proc(dest: void_ptr, src: void_ptr, n: u32) -> void_ptr;
-strlen: @extern proc(s: *u8) -> i32;
+strlen: @extern proc(s: raw_ptr[u8]) -> i32;
 fork: @extern proc() -> i32;
-execvp: @extern proc(file: *u8, argv: **u8) -> i32;
-wait3: @extern proc(wstatus: *i32, options: i32, rusage: void_ptr) -> i32;
-wait4: @extern proc(pid: i32, wstatus: *i32, options: i32, rusage: void_ptr) -> i32;
+execvp: @extern proc(file: raw_ptr[u8], argv: raw_ptr[raw_ptr[u8]]) -> i32;
+wait3: @extern proc(wstatus: raw_ptr[i32], options: i32, rusage: void_ptr) -> i32;
+wait4: @extern proc(pid: i32, wstatus: raw_ptr[i32], options: i32, rusage: void_ptr) -> i32;
 
 
 O_RDONLY: i32 = 0;
@@ -27,7 +27,7 @@ O_TRUNC: i32 = 512;
 
 string: type struct {
 	length: u32,
-	ptr: *u8
+	ptr: raw_ptr[u8]
 }
 
 unreachable: @unchecked proc(msg: string, file: string, line: u32) {
@@ -168,7 +168,7 @@ write_string_to_file: @unchecked proc(content: string, filename: string) {
     close(fd);
 }
 
-write_string_builder_to_file: @unchecked proc(sb: *String_Builder, filename: string) {
+write_string_builder_to_file: @unchecked proc(sb: raw_ptr[String_Builder], filename: string) {
     if sb.chars[sb.length - 1] != 0 {
         sb_push(sb, 0);
     }
@@ -196,10 +196,10 @@ SB_INITIAL_CAPACITY: u32 = 10;
 String_Builder: type struct {
     length: u32,
     capacity: u32,
-    chars: *u8
+    chars: raw_ptr[u8]
 }
 
-sb_push: @unchecked proc(sb: *String_Builder, c: u8) {
+sb_push: @unchecked proc(sb: raw_ptr[String_Builder], c: u8) {
     if sb.length + 1 >= sb.capacity {
         new_capacity: u32;
         if sb.capacity == 0 {
@@ -207,7 +207,7 @@ sb_push: @unchecked proc(sb: *String_Builder, c: u8) {
         } else {
             new_capacity = sb.capacity * 2;
         }
-        p: *u8 = realloc(sb.chars, new_capacity * sizeof(char));
+        p: raw_ptr[u8] = realloc(sb.chars, new_capacity * sizeof(char));
         if p == 0 {
             write(1, "Allocation failed\n".ptr, 18);
             exit(1);
@@ -221,7 +221,7 @@ sb_push: @unchecked proc(sb: *String_Builder, c: u8) {
     sb.length = sb.length + 1;
 }
 
-sb_push_str: @unchecked proc(sb: *String_Builder, str: string) {
+sb_push_str: @unchecked proc(sb: raw_ptr[String_Builder], str: string) {
     for i: i32 = 0; i < str.length; i = i + 1 {
         if str.ptr[i] == 0 {
             break;
@@ -230,7 +230,7 @@ sb_push_str: @unchecked proc(sb: *String_Builder, str: string) {
     }
 }
 
-sb_push_int: @unchecked proc(sb: *String_Builder, num: i64) {
+sb_push_int: @unchecked proc(sb: raw_ptr[String_Builder], num: i64) {
     if num == 0 {
         sb_push(sb, '0');
         return;
@@ -251,8 +251,8 @@ sb_push_int: @unchecked proc(sb: *String_Builder, num: i64) {
     }
 }
 
-sb_to_string: @unchecked proc(sb: *String_Builder) -> string {
-	ptr: *u8;
+sb_to_string: @unchecked proc(sb: raw_ptr[String_Builder]) -> string {
+	ptr: raw_ptr[u8];
     ptr = calloc(sb.length + 1, sizeof(char));
     for i: i32 = 0; i < sb.length; i = i + 1 {
         ptr[i] = sb.chars[i];
@@ -262,11 +262,11 @@ sb_to_string: @unchecked proc(sb: *String_Builder) -> string {
 	return ret;
 }
 
-sb_clear: @unchecked proc(sb: *String_Builder) {
+sb_clear: @unchecked proc(sb: raw_ptr[String_Builder]) {
 	sb.length = 0;
 }
 
-sb_free: @unchecked proc(sb: *String_Builder) {
+sb_free: @unchecked proc(sb: raw_ptr[String_Builder]) {
 	free(sb.chars);
 	sb.length = 0;
 	sb.chars = 0;
@@ -287,13 +287,13 @@ strcmp: @unchecked proc(a: string, b: string) -> bool {
 }
 
 string_copy: @unchecked proc(str: string) -> string {
-    ret_ptr: *u8 = calloc(str.length, sizeof(char));
+    ret_ptr: raw_ptr[u8] = calloc(str.length, sizeof(char));
     memcpy(ret_ptr, str.ptr, str.length);
     ret: string = string{ str.length, ret_ptr };
     return ret;
 }
 
-run_process: @unchecked proc(name: string, args: **u8) -> i32 {
+run_process: @unchecked proc(name: string, args: raw_ptr[raw_ptr[u8]]) -> i32 {
     // TODO: this procedure needs some serious work lol, but anyway this works for my current
     //       needs
     pid: i32 = fork();
@@ -308,7 +308,7 @@ run_process: @unchecked proc(name: string, args: **u8) -> i32 {
 
 
 
-sb_push_string: @unchecked proc(sb: *String_Builder, value: string) {
+sb_push_string: @unchecked proc(sb: raw_ptr[String_Builder], value: string) {
     for i: i32 = 0; i < value.length; i = i + 1 {
         c: u8 = value.ptr[i];
         if c == 0 {
@@ -318,7 +318,7 @@ sb_push_string: @unchecked proc(sb: *String_Builder, value: string) {
     }
 }
 
-sb_push_i64: @unchecked proc(sb: *String_Builder, value: i64) {
+sb_push_i64: @unchecked proc(sb: raw_ptr[String_Builder], value: i64) {
     if value == 0 {
         sb_push(sb, '0');
         return;
@@ -340,7 +340,7 @@ sb_push_i64: @unchecked proc(sb: *String_Builder, value: i64) {
     }
 }
 
-sb_push_u64: @unchecked proc(sb: *String_Builder, value: u64) {
+sb_push_u64: @unchecked proc(sb: raw_ptr[String_Builder], value: u64) {
     if value == 0 {
         sb_push(sb, '0');
         return;
@@ -358,7 +358,7 @@ sb_push_u64: @unchecked proc(sb: *String_Builder, value: u64) {
     }
 }
 
-sb_push_bool: @unchecked proc(sb: *String_Builder, value: bool) {
+sb_push_bool: @unchecked proc(sb: raw_ptr[String_Builder], value: bool) {
     if value {
         sb_push_string(sb, "true");
     } else {

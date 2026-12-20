@@ -7,7 +7,7 @@
 // program.
 
 Import_Decl: type struct {
-    import_tok: *Token,
+    import_tok: raw_ptr[Token],
     raw_name: string,
     is_path: bool,
     has_selection: bool,
@@ -48,7 +48,7 @@ Name_Mapping: type struct {
 }
 
 Rewrite_Context: type struct {
-    ast: *Ast,
+    ast: raw_ptr[Ast],
     prefix: string,
     is_core: bool,
     is_root: bool,
@@ -247,7 +247,7 @@ strip_imports: @unchecked proc(tokens: [+]Token, filename: string) -> Stripped_I
     for i < len {
         tok: Token = tokens[i];
         if brace_depth == 0 && paren_depth == 0 && square_depth == 0 && tok.tt == TK_IMPORT {
-            tok_ptr: *Token = &(tokens[i]);
+            tok_ptr: raw_ptr[Token] = &(tokens[i]);
             i = i + 1;
             if i >= len {
                 compile_error(tok_ptr, "Unexpected end of file in import", #FILE, #LINE);
@@ -346,7 +346,7 @@ strip_imports: @unchecked proc(tokens: [+]Token, filename: string) -> Stripped_I
     return ret;
 }
 
-find_module_by_path: @unchecked proc(state: *Module_State, path: string) -> i32 {
+find_module_by_path: @unchecked proc(state: raw_ptr[Module_State], path: string) -> i32 {
     for i: i32 = 0; i < array_size(state.modules); i = i + 1 {
         mod_path: string = state.modules[i].path;
         if strcmp(mod_path, path) {
@@ -356,7 +356,7 @@ find_module_by_path: @unchecked proc(state: *Module_State, path: string) -> i32 
     return 0 - 1;
 }
 
-load_module: @unchecked proc(state: *Module_State, path_in: string, import_tok: *Token, is_core: bool) -> i32 {
+load_module: @unchecked proc(state: raw_ptr[Module_State], path_in: string, import_tok: raw_ptr[Token], is_core: bool) -> i32 {
     path: string = normalize_module_path(path_in);
     existing: i32 = find_module_by_path(state, path);
     if existing >= 0 {
@@ -386,7 +386,7 @@ load_module: @unchecked proc(state: *Module_State, path_in: string, import_tok: 
 
     imp_count: i32 = array_size(state.modules[idx].imports);
     for i: i32 = 0; i < imp_count; i = i + 1 {
-        imp_tok: *Token = state.modules[idx].imports[i].import_tok;
+        imp_tok: raw_ptr[Token] = state.modules[idx].imports[i].import_tok;
         raw_name: string = state.modules[idx].imports[i].raw_name;
         is_path: bool = state.modules[idx].imports[i].is_path;
         target_path: string = "";
@@ -411,7 +411,7 @@ load_module: @unchecked proc(state: *Module_State, path_in: string, import_tok: 
     return idx;
 }
 
-topo_visit: @unchecked proc(state: *Module_State, idx: i32) {
+topo_visit: @unchecked proc(state: raw_ptr[Module_State], idx: i32) {
     if state.visited[idx] != 0 {
         return;
     }
@@ -455,21 +455,21 @@ mapping_find: @unchecked proc(mappings: [+]Name_Mapping, name: string) -> string
     return "";
 }
 
-collect_exports: @unchecked proc(state: *Module_State, idx: i32, ast: *Ast) {
+collect_exports: @unchecked proc(state: raw_ptr[Module_State], idx: i32, ast: raw_ptr[Ast]) {
     val_exports: [+]string = array_new(string);
     ext_exports: [+]string = array_new(string);
-    rb: *Block_Node = &ast.root_block;
+    rb: raw_ptr[Block_Node] = &ast.root_block;
     for i: i32 = 0; i < array_size(rb.statements); i = i + 1 {
-        stmt: *Statement = &rb.statements[i];
+        stmt: raw_ptr[Statement] = &rb.statements[i];
         match st := stmt {
             Decl_Node => {
-                d_choice: *Decl_Node = st;
+                d_choice: raw_ptr[Decl_Node] = st;
                 match d := d_choice {
                     Variable_Decl_Node => {
-                        sym: *Token = d.symbol;
+                        sym: raw_ptr[Token] = d.symbol;
                         sym_name: string = sym.tok;
                         array_append(val_exports, sym_name);
-                        vt: *Type = &d.var_type;
+                        vt: raw_ptr[Type] = &d.var_type;
                         match td := vt {
                             Type_Proc => {
                                 attrs: [+]Attribute = td.attributes;
@@ -501,19 +501,20 @@ collect_exports: @unchecked proc(state: *Module_State, idx: i32, ast: *Ast) {
             Continue_Node => {},
             Break_Node => {},
             Reserve_Statement => {},
-            Unchecked_Block_Node => {}
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {}
         }
     }
     type_exports: [+]string = array_new(string);
     for i: i32 = 0; i < array_size(ast.types); i = i + 1 {
-        tp: *Type = &ast.types[i];
+        tp: raw_ptr[Type] = &ast.types[i];
         match t := tp {
             Type_Custom_Decl => {
-                name_tok: *Token = t.name;
+                name_tok: raw_ptr[Token] = t.name;
                 array_append(type_exports, name_tok.tok);
             },
             Type_Choice => {
-                name_tok: *Token = t.name;
+                name_tok: raw_ptr[Token] = t.name;
                 array_append(type_exports, name_tok.tok);
             },
             Type_Builtin => {},
@@ -530,7 +531,7 @@ collect_exports: @unchecked proc(state: *Module_State, idx: i32, ast: *Ast) {
     state.modules[idx].extern_values = ext_exports;
 }
 
-rewrite_qualified_tokens: @unchecked proc(state: *Module_State, idx: i32) -> [+]Token {
+rewrite_qualified_tokens: @unchecked proc(state: raw_ptr[Module_State], idx: i32) -> [+]Token {
     tokens: [+]Token = state.modules[idx].tokens;
     out: [+]Token = array_new(Token);
     i: i32 = 0;
@@ -559,7 +560,7 @@ rewrite_qualified_tokens: @unchecked proc(state: *Module_State, idx: i32) -> [+]
                     in_val: bool = list_contains(state.modules[target_mod_i].value_exports, member_name);
                     in_type: bool = list_contains(state.modules[target_mod_i].type_exports, member_name);
                     if !in_val && !in_type {
-                        use_tok: *Token = &(tokens[i]);
+                        use_tok: raw_ptr[Token] = &(tokens[i]);
                         compile_error(use_tok, "Symbol not found in module namespace", #FILE, #LINE);
                     }
                     new_name: string = member_name;
@@ -581,7 +582,7 @@ rewrite_qualified_tokens: @unchecked proc(state: *Module_State, idx: i32) -> [+]
     return out;
 }
 
-validate_imports: @unchecked proc(state: *Module_State, idx: i32) {
+validate_imports: @unchecked proc(state: raw_ptr[Module_State], idx: i32) {
     imports: [+]Import_Decl = state.modules[idx].imports;
     for i: i32 = 0; i < array_size(imports); i = i + 1 {
         imp: Import_Decl = imports[i];
@@ -607,8 +608,8 @@ rw_lookup_scope: @unchecked proc(scopes: [+]Scope, start_scope: u32, name: strin
         scope: Scope = scopes[cur];
         map: [+]Variable_Decl_Node = scope.map;
         for i: i32 = 0; i < array_size(map); i = i + 1 {
-            vd: *Variable_Decl_Node = &map[i];
-            sym: *Token = vd.symbol;
+            vd: raw_ptr[Variable_Decl_Node] = &map[i];
+            sym: raw_ptr[Token] = vd.symbol;
             if strcmp(sym.tok, name) {
                 return cur;
             }
@@ -621,7 +622,7 @@ rw_lookup_scope: @unchecked proc(scopes: [+]Scope, start_scope: u32, name: strin
     return 0 - 1;
 }
 
-rw_type_name_token: @unchecked proc(ctx: *Rewrite_Context, tok: *Token) {
+rw_type_name_token: @unchecked proc(ctx: raw_ptr[Rewrite_Context], tok: raw_ptr[Token]) {
     name: string = tok.tok;
     if strcmp(name, "string") {
         return;
@@ -643,7 +644,7 @@ rw_type_name_token: @unchecked proc(ctx: *Rewrite_Context, tok: *Token) {
     }
 }
 
-rw_value_token: @unchecked proc(ctx: *Rewrite_Context, tok: *Token, scope: u32) {
+rw_value_token: @unchecked proc(ctx: raw_ptr[Rewrite_Context], tok: raw_ptr[Token], scope: u32) {
     name: string = tok.tok;
     sid: i32 = rw_lookup_scope(ctx.ast.scopes, scope, name);
     if sid == 0 {
@@ -680,7 +681,7 @@ rw_value_token: @unchecked proc(ctx: *Rewrite_Context, tok: *Token, scope: u32) 
     }
 }
 
-rw_type: @unchecked proc(ctx: *Rewrite_Context, t: *Type) {
+rw_type: @unchecked proc(ctx: raw_ptr[Rewrite_Context], t: raw_ptr[Type]) {
     if t == 0 {
         return;
     }
@@ -700,8 +701,8 @@ rw_type: @unchecked proc(ctx: *Rewrite_Context, t: *Type) {
         Type_Proc => {
             args: [+]Variable_Decl_Node = tt.args;
             for i: i32 = 0; i < array_size(args); i = i + 1 {
-                arg: *Variable_Decl_Node = &args[i];
-                arg_type: *Type = &arg.var_type;
+                arg: raw_ptr[Variable_Decl_Node] = &args[i];
+                arg_type: raw_ptr[Type] = &arg.var_type;
                 rw_type(ctx, arg_type);
             }
             if tt.return_type != 0 {
@@ -715,7 +716,7 @@ rw_type: @unchecked proc(ctx: *Rewrite_Context, t: *Type) {
     }
 }
 
-rw_expr: @unchecked proc(ctx: *Rewrite_Context, expr: *Expression, scope: u32) {
+rw_expr: @unchecked proc(ctx: raw_ptr[Rewrite_Context], expr: raw_ptr[Expression], scope: u32) {
     match e := expr {
         Binary_Node => {
             if e.op == OP_ACCESS {
@@ -732,7 +733,7 @@ rw_expr: @unchecked proc(ctx: *Rewrite_Context, expr: *Expression, scope: u32) {
         Call_Node => {
             rw_value_token(ctx, e.name, scope);
             for i: i32 = 0; i < array_size(e.args); i = i + 1 {
-                arg: *Expression = &e.args[i];
+                arg: raw_ptr[Expression] = &e.args[i];
                 rw_expr(ctx, arg, scope);
             }
         },
@@ -751,24 +752,24 @@ rw_expr: @unchecked proc(ctx: *Rewrite_Context, expr: *Expression, scope: u32) {
         Struct_Init_Node => {
             rw_type_name_token(ctx, e.name);
             for i: i32 = 0; i < array_size(e.exprs); i = i + 1 {
-                arg: *Expression = &e.exprs[i];
+                arg: raw_ptr[Expression] = &e.exprs[i];
                 rw_expr(ctx, arg, scope);
             }
         },
         Array_Literal => {
             for i: i32 = 0; i < array_size(e.elements); i = i + 1 {
-                arg: *Expression = &e.elements[i];
+                arg: raw_ptr[Expression] = &e.elements[i];
                 rw_expr(ctx, arg, scope);
             }
         }
     }
 }
 
-rw_type_proc_args: @unchecked proc(ctx: *Rewrite_Context, pt: *Type_Proc) {
+rw_type_proc_args: @unchecked proc(ctx: raw_ptr[Rewrite_Context], pt: raw_ptr[Type_Proc]) {
     args: [+]Variable_Decl_Node = pt.args;
     for i: i32 = 0; i < array_size(args); i = i + 1 {
-        arg: *Variable_Decl_Node = &args[i];
-        arg_type: *Type = &arg.var_type;
+        arg: raw_ptr[Variable_Decl_Node] = &args[i];
+        arg_type: raw_ptr[Type] = &arg.var_type;
         rw_type(ctx, arg_type);
     }
     if pt.return_type != 0 {
@@ -776,7 +777,7 @@ rw_type_proc_args: @unchecked proc(ctx: *Rewrite_Context, pt: *Type_Proc) {
     }
 }
 
-rw_if_node: @unchecked proc(ctx: *Rewrite_Context, node: *If_Node) {
+rw_if_node: @unchecked proc(ctx: raw_ptr[Rewrite_Context], node: raw_ptr[If_Node]) {
     if node.condition != 0 {
         rw_expr(ctx, node.condition, node.block.scope);
     }
@@ -786,39 +787,39 @@ rw_if_node: @unchecked proc(ctx: *Rewrite_Context, node: *If_Node) {
     }
 }
 
-rw_block: @unchecked proc(ctx: *Rewrite_Context, block: *Block_Node) {
+rw_block: @unchecked proc(ctx: raw_ptr[Rewrite_Context], block: raw_ptr[Block_Node]) {
     for i: i32 = 0; i < array_size(block.statements); i = i + 1 {
-        stmt: *Statement = &block.statements[i];
+        stmt: raw_ptr[Statement] = &block.statements[i];
         rw_statement(ctx, stmt, block.scope);
     }
     for i: i32 = 0; i < array_size(block.defers); i = i + 1 {
-        defer_expr: *Expression = &block.defers[i];
+        defer_expr: raw_ptr[Expression] = &block.defers[i];
         rw_expr(ctx, defer_expr, block.scope);
     }
 }
 
-rw_match_node: @unchecked proc(ctx: *Rewrite_Context, node: *Match_Node, scope: u32) {
+rw_match_node: @unchecked proc(ctx: raw_ptr[Rewrite_Context], node: raw_ptr[Match_Node], scope: u32) {
     for i: i32 = 0; i < array_size(node.fields); i = i + 1 {
-        field: *Field = &node.fields[i];
-        arm_tok: *Token = field.name;
+        field: raw_ptr[Field] = &node.fields[i];
+        arm_tok: raw_ptr[Token] = field.name;
         if arm_tok != 0 {
             rw_type_name_token(ctx, arm_tok);
         }
     }
-    subj: *Variable_Decl_Node = node.subject;
+    subj: raw_ptr[Variable_Decl_Node] = node.subject;
     if subj.rhs != 0 {
         rw_expr(ctx, subj.rhs, scope);
     }
     for i: i32 = 0; i < array_size(node.blocks); i = i + 1 {
-        blk: *Block_Node = &node.blocks[i];
+        blk: raw_ptr[Block_Node] = &node.blocks[i];
         rw_block(ctx, blk);
     }
 }
 
-rw_statement: @unchecked proc(ctx: *Rewrite_Context, stmt: *Statement, scope: u32) {
+rw_statement: @unchecked proc(ctx: raw_ptr[Rewrite_Context], stmt: raw_ptr[Statement], scope: u32) {
     match st := stmt {
         Expression_Statement => {
-            es: *Expression_Statement = st;
+            es: raw_ptr[Expression_Statement] = st;
             match inner := es {
                 Expression => {
                     rw_expr(ctx, inner, scope);
@@ -854,10 +855,10 @@ rw_statement: @unchecked proc(ctx: *Rewrite_Context, stmt: *Statement, scope: u3
             }
         },
         Decl_Node => {
-            d_choice: *Decl_Node = st;
+            d_choice: raw_ptr[Decl_Node] = st;
             match d := d_choice {
                 Variable_Decl_Node => {
-                    vt: *Type = &d.var_type;
+                    vt: raw_ptr[Type] = &d.var_type;
                     match td := vt {
                         Type_Proc => {
                             rw_type_proc_args(ctx, td);
@@ -925,20 +926,23 @@ rw_statement: @unchecked proc(ctx: *Rewrite_Context, stmt: *Statement, scope: u3
         Reserve_Statement => {},
         Unchecked_Block_Node => {
             rw_block(ctx, &st.block);
+        },
+        Arena_Block_Node => {
+            rw_block(ctx, &st.block);
         }
     }
 }
 
-rw_finish_names: @unchecked proc(ctx: *Rewrite_Context, ast: *Ast) {
-    rb: *Block_Node = &ast.root_block;
+rw_finish_names: @unchecked proc(ctx: raw_ptr[Rewrite_Context], ast: raw_ptr[Ast]) {
+    rb: raw_ptr[Block_Node] = &ast.root_block;
     for i: i32 = 0; i < array_size(rb.statements); i = i + 1 {
-        stmt: *Statement = &rb.statements[i];
+        stmt: raw_ptr[Statement] = &rb.statements[i];
         match st := stmt {
             Decl_Node => {
-                d_choice: *Decl_Node = st;
+                d_choice: raw_ptr[Decl_Node] = st;
                 match d := d_choice {
                     Variable_Decl_Node => {
-                        sym: *Token = d.symbol;
+                        sym: raw_ptr[Token] = d.symbol;
                         old_name: string = sym.tok;
                         skip_main: bool = false;
                         if strcmp(old_name, "main") && ctx.is_root {
@@ -955,14 +959,15 @@ rw_finish_names: @unchecked proc(ctx: *Rewrite_Context, ast: *Ast) {
             Continue_Node => {},
             Break_Node => {},
             Reserve_Statement => {},
-            Unchecked_Block_Node => {}
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {}
         }
     }
     for i: i32 = 0; i < array_size(ast.types); i = i + 1 {
-        tp: *Type = &ast.types[i];
+        tp: raw_ptr[Type] = &ast.types[i];
         match t := tp {
             Type_Custom_Decl => {
-                name_tok: *Token = t.name;
+                name_tok: raw_ptr[Token] = t.name;
                 old_name: string = name_tok.tok;
                 if ctx.is_core && strcmp(old_name, "string") {
                     // keep builtin string struct name
@@ -971,7 +976,7 @@ rw_finish_names: @unchecked proc(ctx: *Rewrite_Context, ast: *Ast) {
                 }
             },
             Type_Choice => {
-                name_tok: *Token = t.name;
+                name_tok: raw_ptr[Token] = t.name;
                 old_name: string = name_tok.tok;
                 name_tok.tok = concat_name(ctx.prefix, old_name);
             },
@@ -986,7 +991,7 @@ rw_finish_names: @unchecked proc(ctx: *Rewrite_Context, ast: *Ast) {
     }
 }
 
-rewrite_module: @unchecked proc(state: *Module_State, idx: i32, ast: *Ast) {
+rewrite_module: @unchecked proc(state: raw_ptr[Module_State], idx: i32, ast: raw_ptr[Ast]) {
     ctx: Rewrite_Context;
     ctx.ast = ast;
     ctx.prefix = state.modules[idx].prefix;
@@ -1029,21 +1034,21 @@ rewrite_module: @unchecked proc(state: *Module_State, idx: i32, ast: *Ast) {
     rw_block(&ctx, &ast.root_block);
 
     for i: i32 = 0; i < array_size(ast.types); i = i + 1 {
-        tp: *Type = &ast.types[i];
+        tp: raw_ptr[Type] = &ast.types[i];
         match t := tp {
             Type_Custom_Decl => {
                 fields: [+]Field = t.fields;
                 for j: i32 = 0; j < array_size(fields); j = j + 1 {
-                    f: *Field = &fields[j];
-                    ft: *Type = &f.type_name;
+                    f: raw_ptr[Field] = &fields[j];
+                    ft: raw_ptr[Type] = &f.type_name;
                     rw_type(&ctx, ft);
                 }
             },
             Type_Choice => {
                 fields: [+]Field = t.fields;
                 for j: i32 = 0; j < array_size(fields); j = j + 1 {
-                    f: *Field = &fields[j];
-                    ft: *Type = &f.type_name;
+                    f: raw_ptr[Field] = &fields[j];
+                    ft: raw_ptr[Type] = &f.type_name;
                     rw_type(&ctx, ft);
                 }
             },
@@ -1058,12 +1063,12 @@ rewrite_module: @unchecked proc(state: *Module_State, idx: i32, ast: *Ast) {
     }
 
     for i: i32 = 0; i < array_size(ast.generic_requests); i = i + 1 {
-        req: *Generic_Type_Request = &ast.generic_requests[i];
-        base_tok: *Token = req.base_name;
+        req: raw_ptr[Generic_Type_Request] = &ast.generic_requests[i];
+        base_tok: raw_ptr[Token] = req.base_name;
         rw_type_name_token(&ctx, base_tok);
         req_args: [+]Type = req.args;
         for j: i32 = 0; j < array_size(req_args); j = j + 1 {
-            arg_t: *Type = &req_args[j];
+            arg_t: raw_ptr[Type] = &req_args[j];
             rw_type(&ctx, arg_t);
         }
     }
@@ -1101,7 +1106,7 @@ load_program_tokens: @unchecked proc(filename: string, search_dirs: [+]string) -
     state.search_dirs = search_dirs;
 
     core_tok_tmp: Token = create_token(0, 0, "core", "generated");
-    core_tok: *Token = calloc(1, sizeof(Token));
+    core_tok: raw_ptr[Token] = calloc(1, sizeof(Token));
     memcpy(core_tok, &core_tok_tmp, sizeof(Token));
     core_path: string = resolve_bare_module_path("core", search_dirs);
     if core_path.length == 0 {

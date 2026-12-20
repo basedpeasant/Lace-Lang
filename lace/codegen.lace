@@ -1,19 +1,31 @@
 
+Scope_Frame: type struct {
+    scope_id: u32,
+    is_loop: bool
+}
+
+Arena_Frame: type struct {
+    arena_id: i32,
+    scope_depth: i32
+}
+
 Access_Step: type struct {
-    selector: *Expression,
+    selector: raw_ptr[Expression],
     deref: bool,
     checked: bool,
-    token: *Token
+    token: raw_ptr[Token],
+    pointee: raw_ptr[Type],
+    raw: bool
 }
 
 Defer_Frame: type struct {
     block_id: i32,
-    block: *Block_Node,
+    block: raw_ptr[Block_Node],
     is_loop: bool
 }
 
 Generator: type struct {
-    output: *String_Builder,
+    output: raw_ptr[String_Builder],
     current_scope: u32,
     scopes: [+]Scope,
     procs: [+]Proc_Header_Node,
@@ -27,10 +39,16 @@ Generator: type struct {
     next_defer_block_id: i32,
     pending_loop_block: bool,
     out_c_name: string,
-    out_bin_name: string
+    out_bin_name: string,
+    in_unchecked: bool,
+    scope_stack: [+]Scope_Frame,
+    arena_stack: [+]Arena_Frame,
+    next_arena_id: i32,
+    has_return_type: bool,
+    return_type: Type
 }
 
-generate_types: @unchecked proc(g: *Generator) {
+generate_types: @unchecked proc(g: raw_ptr[Generator]) {
     // generating types
     // TODO: make sure that this is changed once match DX becomes better cus this is really
     //       ass
@@ -60,7 +78,7 @@ generate_types: @unchecked proc(g: *Generator) {
                     todo("Need to think more about how attributes work for choice types", #FILE, #LINE);
                 }
                 sb_push_str(g.output, "typedef struct ");
-                struct_name: *Token = t.name;
+                struct_name: raw_ptr[Token] = t.name;
                 struct_name_str: string = struct_name.tok;
                 sb_push_str(g.output, struct_name_str);
                 sb_push(g.output, ' ');
@@ -76,7 +94,7 @@ generate_types: @unchecked proc(g: *Generator) {
                     todo("Need to think more about how attributes work for structs", #FILE, #LINE);
                 }
                 sb_push_str(g.output, "typedef struct ");
-                struct_name: *Token = t.name;
+                struct_name: raw_ptr[Token] = t.name;
                 struct_name_str: string = struct_name.tok;
                 sb_push_str(g.output, struct_name_str);
                 sb_push(g.output, ' ');
@@ -115,7 +133,7 @@ generate_types: @unchecked proc(g: *Generator) {
                     todo("Need to think more about how attributes work for structs", #FILE, #LINE);
                 }
                 sb_push_str(g.output, "struct ");
-                choice_name: *Token = t.name;
+                choice_name: raw_ptr[Token] = t.name;
                 choice_name_str: string = choice_name.tok;
                 sb_push_str(g.output, choice_name_str);
                 sb_push_str(g.output, " {\n");
@@ -129,7 +147,7 @@ generate_types: @unchecked proc(g: *Generator) {
                     output_indentations(g);
                     field: Field = t.fields[i];
                     c_type: string = get_c_type(field.type_name, false);
-                    field_name: *Token = field.name;
+                    field_name: raw_ptr[Token] = field.name;
                     sb_push_str(g.output, c_type);
                     sb_push_str(g.output, " _");
                     sb_push_int(g.output, i);
@@ -150,7 +168,7 @@ generate_types: @unchecked proc(g: *Generator) {
                     todo("Need to think more about how attributes work for structs", #FILE, #LINE);
                 }
                 sb_push_str(g.output, "struct ");
-                struct_name: *Token = t.name;
+                struct_name: raw_ptr[Token] = t.name;
                 struct_name_str: string = struct_name.tok;
                 sb_push_str(g.output, struct_name_str);
                 sb_push_str(g.output, " {\n");
@@ -159,7 +177,7 @@ generate_types: @unchecked proc(g: *Generator) {
                     output_indentations(g);
                     field: Field = t.fields[i];
                     c_type: string = get_c_type(field.type_name, false);
-                    field_name: *Token = field.name;
+                    field_name: raw_ptr[Token] = field.name;
                     sb_push_str(g.output, c_type);
                     sb_push(g.output, ' ');
                     sb_push_str(g.output, field_name.tok);
@@ -178,7 +196,7 @@ generate_types: @unchecked proc(g: *Generator) {
     }
 }
 
-write_start: @unchecked proc(g: *Generator) {
+write_start: @unchecked proc(g: raw_ptr[Generator]) {
     sb_push_str(g.output, "typedef enum {\n");
     sb_push_str(g.output, "   false = 0,\n");
     sb_push_str(g.output, "   true = 1\n");
@@ -187,6 +205,10 @@ write_start: @unchecked proc(g: *Generator) {
     sb_push_str(g.output, "#define bool __Bool\n");
     sb_push_str(g.output, "#define false false\n");
     sb_push_str(g.output, "#define true true\n");
+    sb_push_str(g.output, "typedef struct {\n");
+    sb_push_str(g.output, "    unsigned long long data;\n");
+    sb_push_str(g.output, "    unsigned long long meta;\n");
+    sb_push_str(g.output, "} __lace_access;\n");
     sb_push_str(g.output, "void _start();\n");
     // TODO: remove once you can make your own structs
     // sb_push_str(g.output, "#define breakpoint(dummy) __asm__(\"int3\")");
@@ -196,11 +218,11 @@ write_start: @unchecked proc(g: *Generator) {
 
     // generating the headers
     for i: i32 = 0; i < array_size(g.procs); i = i + 1 {
-        procedure: *Proc_Header_Node = &g.procs[i];
+        procedure: raw_ptr[Proc_Header_Node] = &g.procs[i];
         if procedure.is_generic {
             continue;
         }
-        procedure_name: *Token = procedure.name;
+        procedure_name: raw_ptr[Token] = procedure.name;
         if strcmp(procedure_name.tok, "main") {
             sb_sig: String_Builder;
             sb_call: String_Builder;
@@ -208,8 +230,8 @@ write_start: @unchecked proc(g: *Generator) {
             sb_push_str(&sb_sig, "void _lace_main(");
             sb_push_str(&sb_call, "\t_lace_main(");
             for j: i32 = 0; j < arg_count; j = j + 1 {
-                main_arg: *Variable_Decl_Node = &procedure.args[j];
-                main_arg_sym: *Token = main_arg.symbol;
+                main_arg: raw_ptr[Variable_Decl_Node] = &procedure.args[j];
+                main_arg_sym: raw_ptr[Token] = main_arg.symbol;
                 main_arg_type: string = get_c_type(main_arg.var_type, false);
                 if strcmp(main_arg_sym.tok, "argv") {
                     main_arg_type = "char**";
@@ -245,7 +267,7 @@ write_start: @unchecked proc(g: *Generator) {
         sb_push(g.output, '(');
         // TODO: args
         for i: i32 = 0; i < array_size(procedure.args); i = i + 1 {
-            arg: *Variable_Decl_Node = &procedure.args[i];
+            arg: raw_ptr[Variable_Decl_Node] = &procedure.args[i];
             walk_variable_decl(g, arg);
             if i != array_size(procedure.args) - 1 {
                 sb_push_str(g.output, ", ");
@@ -255,8 +277,8 @@ write_start: @unchecked proc(g: *Generator) {
             if array_size(procedure.args) > 0 {
                 sb_push_str(g.output, ", ");
             }
-            v_choice: *Token = procedure.variadic_choice_name;
-            v_param: *Token = procedure.variadic_param;
+            v_choice: raw_ptr[Token] = procedure.variadic_choice_name;
+            v_param: raw_ptr[Token] = procedure.variadic_param;
             sb_push_str(g.output, v_choice.tok);
             sb_push_str(g.output, "* ");
             sb_push_str(g.output, v_param.tok);
@@ -299,7 +321,7 @@ write_start: @unchecked proc(g: *Generator) {
 
 compile: @unchecked proc(out_c: string, out_bin: string) {
     args_len: i32 = 7;
-    args: [8]*u8 = [ 
+    args: [8]raw_ptr[u8] = [ 
         "cc".ptr, 
         "-std=c99".ptr,
         "-fno-builtin".ptr,
@@ -312,14 +334,14 @@ compile: @unchecked proc(out_c: string, out_bin: string) {
     res: i32 = run_process("cc", args);
 }
 
-output_indentations: @unchecked proc(g: *Generator) {
+output_indentations: @unchecked proc(g: raw_ptr[Generator]) {
     for i: i32 = 0; i < g.indentation_level; i = i + 1 {
         sb_push_str(g.output, "    ");
     }
 }
 
 // Map an Attribute kind to its C representation.
-get_attribute_string: @unchecked proc(attribute: *Attribute) -> string {
+get_attribute_string: @unchecked proc(attribute: raw_ptr[Attribute]) -> string {
     if attribute.kind == ATTRIBUTE_EXTERN {
         return "extern";
     } else if attribute.kind == ATTRIBUTE_STATIC {
@@ -353,7 +375,7 @@ attributes_to_string: @unchecked proc(attributes: [+]Attribute) -> string {
 }
 
 
-write_runtime: @unchecked proc(g: *Generator) {
+write_runtime: @unchecked proc(g: raw_ptr[Generator]) {
     sb_push_str(g.output, "static void __lace_puts_err(const char* s) {\n");
     sb_push_str(g.output, "    unsigned long n = 0;\n");
     sb_push_str(g.output, "    while (s[n] != 0) { n = n + 1; }\n");
@@ -378,6 +400,220 @@ write_runtime: @unchecked proc(g: *Generator) {
     sb_push_str(g.output, "    __lace_puts_err(\"\\n\");\n");
     sb_push_str(g.output, "    exit(101);\n");
     sb_push_str(g.output, "    __builtin_unreachable();\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "#define __LACE_KIND_BORROW 1ULL\n");
+    sb_push_str(g.output, "#define __LACE_KIND_HEAP 2ULL\n");
+    sb_push_str(g.output, "#define __LACE_KIND_ARENA 3ULL\n");
+    sb_push_str(g.output, "#define __LACE_KIND_RAW 4ULL\n");
+    sb_push_str(g.output, "static unsigned long long __lace_scope_counter = 0;\n");
+    sb_push_str(g.output, "static unsigned char* __lace_scope_active = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_scope_cap = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_scope_enter(void) {\n");
+    sb_push_str(g.output, "    unsigned long long id = ++__lace_scope_counter;\n");
+    sb_push_str(g.output, "    if (id >= __lace_scope_cap) {\n");
+    sb_push_str(g.output, "        unsigned long long newcap = __lace_scope_cap == 0 ? 64 : __lace_scope_cap * 2;\n");
+    sb_push_str(g.output, "        if (newcap <= id) { newcap = id + 16; }\n");
+    sb_push_str(g.output, "        unsigned char* p = (unsigned char*)realloc(__lace_scope_active, (unsigned long)newcap);\n");
+    sb_push_str(g.output, "        if (p == 0) { __lace_panic(\"allocation failed\", \"<runtime>\", 0); }\n");
+    sb_push_str(g.output, "        memset(p + __lace_scope_cap, 0, (unsigned long)(newcap - __lace_scope_cap));\n");
+    sb_push_str(g.output, "        __lace_scope_active = p;\n");
+    sb_push_str(g.output, "        __lace_scope_cap = newcap;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    __lace_scope_active[id] = 1;\n");
+    sb_push_str(g.output, "    return id;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_scope_exit(unsigned long long id) {\n");
+    sb_push_str(g.output, "    if (id > 0 && id < __lace_scope_cap) { __lace_scope_active[id] = 0; }\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static int __lace_scope_is_active(unsigned long long id) {\n");
+    sb_push_str(g.output, "    if (id == 0) { return 1; }\n");
+    sb_push_str(g.output, "    return id < __lace_scope_cap && __lace_scope_active[id] != 0;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "typedef struct {\n");
+    sb_push_str(g.output, "    void* payload;\n");
+    sb_push_str(g.output, "    unsigned long long generation;\n");
+    sb_push_str(g.output, "    unsigned long long owner;\n");
+    sb_push_str(g.output, "    unsigned long long next_free;\n");
+    sb_push_str(g.output, "} __Lace_Slot;\n");
+    sb_push_str(g.output, "static __Lace_Slot* __lace_slots = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_slot_count = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_slot_cap = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_free_head = 0;\n");
+    sb_push_str(g.output, "typedef struct {\n");
+    sb_push_str(g.output, "    unsigned long long* slots;\n");
+    sb_push_str(g.output, "    unsigned long long count;\n");
+    sb_push_str(g.output, "    unsigned long long cap;\n");
+    sb_push_str(g.output, "    unsigned char active;\n");
+    sb_push_str(g.output, "} __Lace_Arena;\n");
+    sb_push_str(g.output, "static __Lace_Arena* __lace_arenas = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_arena_count = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_arena_cap = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_current_arena = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_arena_enter(void) {\n");
+    sb_push_str(g.output, "    unsigned long long id = __lace_arena_count + 1;\n");
+    sb_push_str(g.output, "    if (id >= __lace_arena_cap) {\n");
+    sb_push_str(g.output, "        unsigned long long newcap = __lace_arena_cap == 0 ? 16 : __lace_arena_cap * 2;\n");
+    sb_push_str(g.output, "        if (newcap <= id) { newcap = id + 8; }\n");
+    sb_push_str(g.output, "        __Lace_Arena* na = (__Lace_Arena*)realloc(__lace_arenas, (unsigned long)(newcap * sizeof(__Lace_Arena)));\n");
+    sb_push_str(g.output, "        if (na == 0) { __lace_panic(\"allocation failed\", \"<runtime>\", 0); }\n");
+    sb_push_str(g.output, "        memset(na + __lace_arena_cap, 0, (unsigned long)((newcap - __lace_arena_cap) * sizeof(__Lace_Arena)));\n");
+    sb_push_str(g.output, "        __lace_arenas = na;\n");
+    sb_push_str(g.output, "        __lace_arena_cap = newcap;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    __lace_arena_count = id;\n");
+    sb_push_str(g.output, "    __lace_arenas[id].slots = 0;\n");
+    sb_push_str(g.output, "    __lace_arenas[id].count = 0;\n");
+    sb_push_str(g.output, "    __lace_arenas[id].cap = 0;\n");
+    sb_push_str(g.output, "    __lace_arenas[id].active = 1;\n");
+    sb_push_str(g.output, "    __lace_current_arena = id;\n");
+    sb_push_str(g.output, "    return id;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_arena_exit(unsigned long long id, unsigned long long prev) {\n");
+    sb_push_str(g.output, "    if (id == 0 || id > __lace_arena_count || !__lace_arenas[id].active) {\n");
+    sb_push_str(g.output, "        __lace_panic(\"invalid arena release\", \"<runtime>\", 0);\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    __Lace_Arena* a = &__lace_arenas[id];\n");
+    sb_push_str(g.output, "    for (unsigned long long i = 0; i < a->count; i++) {\n");
+    sb_push_str(g.output, "        unsigned long long idx = a->slots[i];\n");
+    sb_push_str(g.output, "        if (idx > 0 && idx <= __lace_slot_count && __lace_slots[idx].owner == id) {\n");
+    sb_push_str(g.output, "            if (__lace_slots[idx].payload != 0) { free(__lace_slots[idx].payload); }\n");
+    sb_push_str(g.output, "            __lace_slots[idx].payload = 0;\n");
+    sb_push_str(g.output, "            __lace_slots[idx].generation = __lace_slots[idx].generation + 1;\n");
+    sb_push_str(g.output, "            __lace_slots[idx].next_free = __lace_free_head;\n");
+    sb_push_str(g.output, "            __lace_free_head = idx;\n");
+    sb_push_str(g.output, "        }\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    free(a->slots);\n");
+    sb_push_str(g.output, "    a->slots = 0;\n");
+    sb_push_str(g.output, "    a->count = 0;\n");
+    sb_push_str(g.output, "    a->cap = 0;\n");
+    sb_push_str(g.output, "    a->active = 0;\n");
+    sb_push_str(g.output, "    __lace_current_arena = prev;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static __lace_access __lace_heap_new(unsigned long long size, const char* file, int line) {\n");
+    sb_push_str(g.output, "    unsigned long long idx = 0;\n");
+    sb_push_str(g.output, "    if (__lace_free_head != 0) {\n");
+    sb_push_str(g.output, "        idx = __lace_free_head;\n");
+    sb_push_str(g.output, "        __lace_free_head = __lace_slots[idx].next_free;\n");
+    sb_push_str(g.output, "        __lace_slots[idx].next_free = 0;\n");
+    sb_push_str(g.output, "    } else {\n");
+    sb_push_str(g.output, "        idx = __lace_slot_count + 1;\n");
+    sb_push_str(g.output, "        if (idx >= __lace_slot_cap) {\n");
+    sb_push_str(g.output, "            unsigned long long newcap = __lace_slot_cap == 0 ? 64 : __lace_slot_cap * 2;\n");
+    sb_push_str(g.output, "            if (newcap <= idx) { newcap = idx + 16; }\n");
+    sb_push_str(g.output, "            __Lace_Slot* ns = (__Lace_Slot*)realloc(__lace_slots, (unsigned long)(newcap * sizeof(__Lace_Slot)));\n");
+    sb_push_str(g.output, "            if (ns == 0) { __lace_panic(\"allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "            memset(ns + __lace_slot_cap, 0, (unsigned long)((newcap - __lace_slot_cap) * sizeof(__Lace_Slot)));\n");
+    sb_push_str(g.output, "            __lace_slots = ns;\n");
+    sb_push_str(g.output, "            __lace_slot_cap = newcap;\n");
+    sb_push_str(g.output, "            __lace_slots[idx].generation = 1;\n");
+    sb_push_str(g.output, "        }\n");
+    sb_push_str(g.output, "        __lace_slot_count = idx;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    void* payload = calloc(1, (unsigned long)size);\n");
+    sb_push_str(g.output, "    if (payload == 0) { __lace_panic(\"allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "    __lace_slots[idx].payload = payload;\n");
+    sb_push_str(g.output, "    unsigned long long owner = 0;\n");
+    sb_push_str(g.output, "    unsigned long long kind = __LACE_KIND_HEAP;\n");
+    sb_push_str(g.output, "    if (__lace_current_arena != 0 && __lace_current_arena <= __lace_arena_count && __lace_arenas[__lace_current_arena].active) {\n");
+    sb_push_str(g.output, "        owner = __lace_current_arena;\n");
+    sb_push_str(g.output, "        kind = __LACE_KIND_ARENA;\n");
+    sb_push_str(g.output, "        __Lace_Arena* ar = &__lace_arenas[owner];\n");
+    sb_push_str(g.output, "        if (ar->count >= ar->cap) {\n");
+    sb_push_str(g.output, "            unsigned long long newcap = ar->cap == 0 ? 16 : ar->cap * 2;\n");
+    sb_push_str(g.output, "            if (newcap <= ar->count) { newcap = ar->count + 8; }\n");
+    sb_push_str(g.output, "            unsigned long long* ns = (unsigned long long*)realloc(ar->slots, (unsigned long)(newcap * sizeof(unsigned long long)));\n");
+    sb_push_str(g.output, "            if (ns == 0) { __lace_panic(\"allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "            ar->slots = ns;\n");
+    sb_push_str(g.output, "            ar->cap = newcap;\n");
+    sb_push_str(g.output, "        }\n");
+    sb_push_str(g.output, "        ar->slots[ar->count] = idx;\n");
+    sb_push_str(g.output, "        ar->count = ar->count + 1;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    __lace_slots[idx].owner = owner;\n");
+    sb_push_str(g.output, "    unsigned long long gen = __lace_slots[idx].generation;\n");
+    sb_push_str(g.output, "    __lace_access h;\n");
+    sb_push_str(g.output, "    h.data = idx;\n");
+    sb_push_str(g.output, "    h.meta = kind | (gen << 3);\n");
+    sb_push_str(g.output, "    return h;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void* __lace_heap_payload_for_init(__lace_access h) {\n");
+    sb_push_str(g.output, "    unsigned long long idx = h.data;\n");
+    sb_push_str(g.output, "    if (idx == 0 || idx > __lace_slot_count) { return 0; }\n");
+    sb_push_str(g.output, "    return __lace_slots[idx].payload;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static __lace_access __lace_make_borrow(void* addr, unsigned long long scope) {\n");
+    sb_push_str(g.output, "    __lace_access h;\n");
+    sb_push_str(g.output, "    h.data = (unsigned long long)(unsigned long)addr;\n");
+    sb_push_str(g.output, "    h.meta = __LACE_KIND_BORROW | (scope << 3);\n");
+    sb_push_str(g.output, "    return h;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static __lace_access __lace_make_raw(void* addr) {\n");
+    sb_push_str(g.output, "    __lace_access h;\n");
+    sb_push_str(g.output, "    h.data = (unsigned long long)(unsigned long)addr;\n");
+    sb_push_str(g.output, "    h.meta = __LACE_KIND_RAW;\n");
+    sb_push_str(g.output, "    return h;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static int __lace_ptr_is_nil(__lace_access h) {\n");
+    sb_push_str(g.output, "    return h.data == 0;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static int __lace_ptr_eq(__lace_access a, __lace_access b) {\n");
+    sb_push_str(g.output, "    return a.data == b.data && a.meta == b.meta;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void* __lace_access_raw_addr(__lace_access h) {\n");
+    sb_push_str(g.output, "    unsigned long long kind = h.meta & 7ULL;\n");
+    sb_push_str(g.output, "    if (kind == __LACE_KIND_HEAP || kind == __LACE_KIND_ARENA) {\n");
+    sb_push_str(g.output, "        unsigned long long idx = h.data;\n");
+    sb_push_str(g.output, "        if (idx == 0 || idx > __lace_slot_count) { return 0; }\n");
+    sb_push_str(g.output, "        __Lace_Slot* slot = &__lace_slots[idx];\n");
+    sb_push_str(g.output, "        if (kind == __LACE_KIND_ARENA) { unsigned long long ow = slot->owner; if (ow == 0 || ow > __lace_arena_count || !__lace_arenas[ow].active) { return 0; } }\n");
+    sb_push_str(g.output, "        unsigned long long gen = h.meta >> 3;\n");
+    sb_push_str(g.output, "        if (slot->payload == 0 || slot->generation != gen) { return 0; }\n");
+    sb_push_str(g.output, "        return slot->payload;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    return (void*)(unsigned long)h.data;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void* __lace_access_deref(__lace_access h, const char* file, int line) {\n");
+    sb_push_str(g.output, "    unsigned long long kind = h.meta & 7ULL;\n");
+    sb_push_str(g.output, "    if (h.data == 0) { __lace_panic(\"null pointer dereference\", file, line); }\n");
+    sb_push_str(g.output, "    if (kind == __LACE_KIND_BORROW) {\n");
+    sb_push_str(g.output, "        unsigned long long scope = h.meta >> 3;\n");
+    sb_push_str(g.output, "        if (!__lace_scope_is_active(scope)) { __lace_panic(\"stale borrow (scope expired)\", file, line); }\n");
+    sb_push_str(g.output, "        return (void*)(unsigned long)h.data;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    if (kind == __LACE_KIND_HEAP || kind == __LACE_KIND_ARENA) {\n");
+    sb_push_str(g.output, "        unsigned long long idx = h.data;\n");
+    sb_push_str(g.output, "        if (idx == 0 || idx > __lace_slot_count) { __lace_panic(\"stale handle\", file, line); }\n");
+    sb_push_str(g.output, "        __Lace_Slot* slot = &__lace_slots[idx];\n");
+    sb_push_str(g.output, "        if (kind == __LACE_KIND_ARENA) {\n");
+    sb_push_str(g.output, "            unsigned long long ow = slot->owner;\n");
+    sb_push_str(g.output, "            if (ow == 0 || ow > __lace_arena_count || !__lace_arenas[ow].active) { __lace_panic(\"arena released\", file, line); }\n");
+    sb_push_str(g.output, "        }\n");
+    sb_push_str(g.output, "        unsigned long long gen = h.meta >> 3;\n");
+    sb_push_str(g.output, "        if (slot->payload == 0 || slot->generation != gen) { __lace_panic(\"stale handle\", file, line); }\n");
+    sb_push_str(g.output, "        return slot->payload;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    if (kind == __LACE_KIND_RAW) { __lace_panic(\"raw pointer requires unchecked\", file, line); }\n");
+    sb_push_str(g.output, "    __lace_panic(\"invalid pointer\", file, line);\n");
+    sb_push_str(g.output, "    return 0;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_ptr_release(__lace_access h, const char* file, int line) {\n");
+    sb_push_str(g.output, "    unsigned long long kind = h.meta & 7ULL;\n");
+    sb_push_str(g.output, "    if (h.data == 0) { __lace_panic(\"invalid release\", file, line); }\n");
+    sb_push_str(g.output, "    if (kind == __LACE_KIND_BORROW) { __lace_panic(\"cannot release borrowed pointer\", file, line); }\n");
+    sb_push_str(g.output, "    if (kind == __LACE_KIND_RAW) { __lace_panic(\"cannot release raw pointer\", file, line); }\n");
+    sb_push_str(g.output, "    if (kind == __LACE_KIND_ARENA) { __lace_panic(\"cannot release arena object\", file, line); }\n");
+    sb_push_str(g.output, "    if (kind != __LACE_KIND_HEAP) { __lace_panic(\"cannot release this handle\", file, line); }\n");
+    sb_push_str(g.output, "    unsigned long long idx = h.data;\n");
+    sb_push_str(g.output, "    if (idx == 0 || idx > __lace_slot_count) { __lace_panic(\"stale handle\", file, line); }\n");
+    sb_push_str(g.output, "    __Lace_Slot* slot = &__lace_slots[idx];\n");
+    sb_push_str(g.output, "    unsigned long long gen = h.meta >> 3;\n");
+    sb_push_str(g.output, "    if (slot->payload == 0 || slot->generation != gen) { __lace_panic(\"stale handle\", file, line); }\n");
+    sb_push_str(g.output, "    free(slot->payload);\n");
+    sb_push_str(g.output, "    slot->payload = 0;\n");
+    sb_push_str(g.output, "    slot->generation = slot->generation + 1;\n");
+    sb_push_str(g.output, "    slot->next_free = __lace_free_head;\n");
+    sb_push_str(g.output, "    __lace_free_head = idx;\n");
     sb_push_str(g.output, "}\n");
     sb_push_str(g.output, "#define __lace_check_index(idx, len, file, line) ({ __typeof__(idx) __lace_i = (idx); __typeof__(len) __lace_n = (len); if ((unsigned long long)__lace_i >= (unsigned long long)__lace_n) __lace_panic(\"index out of bounds\", file, line); __lace_i; })\n");
     sb_push_str(g.output, "#define __lace_check_deref(p, file, line) ({ __typeof__(p) __lace_p = (p); if (__lace_p == 0) __lace_panic(\"null pointer dereference\", file, line); __lace_p; })\n");
@@ -436,8 +672,8 @@ write_runtime: @unchecked proc(g: *Generator) {
     sb_push_str(g.output, "}\n");
 }
 
-walk_proc: @unchecked proc(g: *Generator, proc_: *Type_Proc) {
-    name: *Token = proc_.name;
+walk_proc: @unchecked proc(g: raw_ptr[Generator], proc_: raw_ptr[Type_Proc]) {
+    name: raw_ptr[Token] = proc_.name;
     if proc_.is_generic && proc_.new_name == 0 {
         // TODO:
         // todo("Codegen for generic procedures", #FILE, #LINE);
@@ -448,8 +684,18 @@ walk_proc: @unchecked proc(g: *Generator, proc_: *Type_Proc) {
     }
     prev_in_variadic: bool = g.in_variadic_proc;
     prev_variadic_param: string = g.variadic_param_name;
+    prev_in_unchecked: bool = g.in_unchecked;
+    prev_has_return_type: bool = g.has_return_type;
+    prev_return_type: Type = g.return_type;
+    g.in_unchecked = proc_has_attribute(proc_.attributes, ATTRIBUTE_UNCHECKED);
+    if proc_.return_type != 0 {
+        g.has_return_type = true;
+        g.return_type = proc_.return_type[0];
+    } else {
+        g.has_return_type = false;
+    }
     if proc_.is_variadic {
-        vp_tok: *Token = proc_.variadic_param;
+        vp_tok: raw_ptr[Token] = proc_.variadic_param;
         g.in_variadic_proc = true;
         g.variadic_param_name = vp_tok.tok;
     } else {
@@ -471,7 +717,7 @@ walk_proc: @unchecked proc(g: *Generator, proc_: *Type_Proc) {
         sb_push_str(g.output, name.tok);
         sb_push_str(g.output, "(");
         for i: i32 = 0; i < array_size(proc_.args); i = i + 1 {
-            arg: *Variable_Decl_Node = &proc_.args[i];
+            arg: raw_ptr[Variable_Decl_Node] = &proc_.args[i];
             walk_variable_decl(g, arg);
             if i != array_size(proc_.args) - 1 {
                 sb_push_str(g.output, ", ");
@@ -481,8 +727,8 @@ walk_proc: @unchecked proc(g: *Generator, proc_: *Type_Proc) {
             if array_size(proc_.args) > 0 {
                 sb_push_str(g.output, ", ");
             }
-            v_choice: *Token = proc_.variadic_choice_name;
-            v_param: *Token = proc_.variadic_param;
+            v_choice: raw_ptr[Token] = proc_.variadic_choice_name;
+            v_param: raw_ptr[Token] = proc_.variadic_param;
             sb_push_str(g.output, v_choice.tok);
             sb_push_str(g.output, "* ");
             sb_push_str(g.output, v_param.tok);
@@ -503,6 +749,9 @@ walk_proc: @unchecked proc(g: *Generator, proc_: *Type_Proc) {
     }
     g.in_variadic_proc = prev_in_variadic;
     g.variadic_param_name = prev_variadic_param;
+    g.in_unchecked = prev_in_unchecked;
+    g.has_return_type = prev_has_return_type;
+    g.return_type = prev_return_type;
 }
 
 // converts int to an allocated string 
@@ -522,7 +771,7 @@ itostr: @unchecked proc(i: i64) -> string {
         i = i / 10;
     }
     
-    ptr: *u8 = calloc(index, sizeof(char));
+    ptr: raw_ptr[u8] = calloc(index, sizeof(char));
     j: i32 = 0;
     for i: i32 = index - 1; i >= 0; i = i - 1 {
         ptr[j] = buffer[i];
@@ -623,7 +872,7 @@ cast_min_literal: @unchecked proc(kind: i32, bits: i32) -> string {
     return "0";
 }
 
-const_number_value: @unchecked proc(expr: *Expression, out: *i64) -> bool {
+const_number_value: @unchecked proc(expr: raw_ptr[Expression], out: raw_ptr[i64]) -> bool {
     if expr == 0 {
         return false;
     }
@@ -644,7 +893,7 @@ const_number_value: @unchecked proc(expr: *Expression, out: *i64) -> bool {
     return false;
 }
 
-fold_const_i64_binary: @unchecked proc(op: i32, a: i64, b: i64, tok: *Token, out: *i64) -> bool {
+fold_const_i64_binary: @unchecked proc(op: i32, a: i64, b: i64, tok: raw_ptr[Token], out: raw_ptr[i64]) -> bool {
     maxv: i64 = 922337203685477580 * 10 + 7;
     if op == OP_ADD {
         if a > maxv - b {
@@ -710,7 +959,7 @@ fold_const_i64_binary: @unchecked proc(op: i32, a: i64, b: i64, tok: *Token, out
     return false;
 }
 
-eval_const_i64_expr: @unchecked proc(expr: *Expression, tok: *Token, out: *i64) -> bool {
+eval_const_i64_expr: @unchecked proc(expr: raw_ptr[Expression], tok: raw_ptr[Token], out: raw_ptr[i64]) -> bool {
     if expr == 0 {
         return false;
     }
@@ -745,7 +994,7 @@ eval_const_i64_expr: @unchecked proc(expr: *Expression, tok: *Token, out: *i64) 
     return false;
 }
 
-const_index_in_bounds: @unchecked proc(idx_expr: *Expression, bound_expr: *Expression) -> bool {
+const_index_in_bounds: @unchecked proc(idx_expr: raw_ptr[Expression], bound_expr: raw_ptr[Expression]) -> bool {
     if idx_expr == 0 || bound_expr == 0 {
         return false;
     }
@@ -775,7 +1024,7 @@ const_index_in_bounds: @unchecked proc(idx_expr: *Expression, bound_expr: *Expre
     return false;
 }
 
-const_int_literal_expr: @unchecked proc(expr: *Expression) -> bool {
+const_int_literal_expr: @unchecked proc(expr: raw_ptr[Expression]) -> bool {
     if expr == 0 {
         return false;
     }
@@ -820,7 +1069,7 @@ arith_c_type_name: @unchecked proc(kind: i32, bits: i32) -> string {
     return "";
 }
 
-walk_casted_operand: @unchecked proc(g: *Generator, expr: *Expression, c_type: string) {
+walk_casted_operand: @unchecked proc(g: raw_ptr[Generator], expr: raw_ptr[Expression], c_type: string) {
     sb_push(g.output, '(');
     sb_push_str(g.output, c_type);
     sb_push_str(g.output, ")(");
@@ -828,7 +1077,7 @@ walk_casted_operand: @unchecked proc(g: *Generator, expr: *Expression, c_type: s
     sb_push(g.output, ')');
 }
 
-emit_c_string: @unchecked proc(g: *Generator, str: string) {
+emit_c_string: @unchecked proc(g: raw_ptr[Generator], str: string) {
     sb_push(g.output, '"');
     for i: i32 = 0; i < str.length; i = i + 1 {
         c: u8 = str.ptr[i];
@@ -842,7 +1091,7 @@ emit_c_string: @unchecked proc(g: *Generator, str: string) {
     sb_push(g.output, '"');
 }
 
-emit_check_loc: @unchecked proc(g: *Generator, tok: *Token) {
+emit_check_loc: @unchecked proc(g: raw_ptr[Generator], tok: raw_ptr[Token]) {
     sb_push_str(g.output, ", ");
     if tok != 0 {
         file: string = tok.filename;
@@ -854,10 +1103,10 @@ emit_check_loc: @unchecked proc(g: *Generator, tok: *Token) {
     }
 }
 
-is_variadic_var_expr: @unchecked proc(g: *Generator, expr: *Expression) -> bool {
+is_variadic_var_expr: @unchecked proc(g: raw_ptr[Generator], expr: raw_ptr[Expression]) -> bool {
     match e := expr {
         Variable_Node => {
-            sym_tok: *Token = e.symbol;
+            sym_tok: raw_ptr[Token] = e.symbol;
             if g.in_variadic_proc && strcmp(sym_tok.tok, g.variadic_param_name) {
                 return true;
             }
@@ -873,13 +1122,13 @@ is_variadic_var_expr: @unchecked proc(g: *Generator, expr: *Expression) -> bool 
     return false;
 }
 
-is_choice_type_name: @unchecked proc(g: *Generator, name_tok: *Token) -> bool {
+is_choice_type_name: @unchecked proc(g: raw_ptr[Generator], name_tok: raw_ptr[Token]) -> bool {
     name: string = name_tok.tok;
     for i: i32 = 0; i < array_size(g.types); i = i + 1 {
-        tp: *Type = &g.types[i];
+        tp: raw_ptr[Type] = &g.types[i];
         match t := tp {
             Type_Choice => {
-                cn: *Token = t.name;
+                cn: raw_ptr[Token] = t.name;
                 if strcmp(cn.tok, name) {
                     return true;
                 }
@@ -897,16 +1146,16 @@ is_choice_type_name: @unchecked proc(g: *Generator, name_tok: *Token) -> bool {
     return false;
 }
 
-collect_access_steps: @unchecked proc(rhs: *Expression, deref: bool, checked: bool, tok: *Token, steps: [+]Access_Step) {
+collect_access_steps: @unchecked proc(rhs: raw_ptr[Expression], deref: bool, checked: bool, tok: raw_ptr[Token], pointee: raw_ptr[Type], raw: bool, steps: [+]Access_Step) {
     if rhs == 0 {
         return;
     }
     match r := rhs[0] {
         Binary_Node => {
             if r.op == OP_ACCESS {
-                step: Access_Step = Access_Step{ r.lhs, deref, checked, tok };
+                step: Access_Step = Access_Step{ r.lhs, deref, checked, tok, pointee, raw };
                 array_append(steps, step);
-                collect_access_steps(r.rhs, r.needs_ptr_deref, r.deref_checked, r.token, steps);
+                collect_access_steps(r.rhs, r.needs_ptr_deref, r.deref_checked, r.token, r.deref_pointee, r.deref_raw, steps);
                 return;
             }
         },
@@ -918,26 +1167,39 @@ collect_access_steps: @unchecked proc(rhs: *Expression, deref: bool, checked: bo
         Struct_Init_Node => {},
         Array_Literal => {}
     }
-    step: Access_Step = Access_Step{ rhs, deref, checked, tok };
+    step: Access_Step = Access_Step{ rhs, deref, checked, tok, pointee, raw };
     array_append(steps, step);
 }
 
-emit_access_prefix: @unchecked proc(g: *Generator, base: *Expression, steps: [+]Access_Step, count: i32) {
+emit_access_prefix: @unchecked proc(g: raw_ptr[Generator], base: raw_ptr[Expression], steps: [+]Access_Step, count: i32) {
     if count <= 0 {
         walk_expression(g, base);
         return;
     }
     step: Access_Step = steps[count - 1];
     if step.deref {
-        if step.checked {
-            sb_push_str(g.output, "(__lace_check_deref(");
-            emit_access_prefix(g, base, steps, count - 1);
-            emit_check_loc(g, step.token);
-            sb_push_str(g.output, "))->");
-        } else {
+        if step.raw {
             sb_push_str(g.output, "(");
             emit_access_prefix(g, base, steps, count - 1);
             sb_push_str(g.output, ")->");
+        } else {
+            pointee_c: string = "void";
+            if step.pointee != 0 {
+                pointee_c = get_c_type(step.pointee[0], false);
+            }
+            sb_push_str(g.output, "((");
+            sb_push_str(g.output, pointee_c);
+            sb_push_str(g.output, "*)");
+            if step.checked {
+                sb_push_str(g.output, "__lace_access_deref(");
+                emit_access_prefix(g, base, steps, count - 1);
+                emit_check_loc(g, step.token);
+                sb_push_str(g.output, "))->");
+            } else {
+                sb_push_str(g.output, "__lace_access_raw_addr(");
+                emit_access_prefix(g, base, steps, count - 1);
+                sb_push_str(g.output, "))->");
+            }
         }
     } else {
         sb_push_str(g.output, "(");
@@ -947,14 +1209,134 @@ emit_access_prefix: @unchecked proc(g: *Generator, base: *Expression, steps: [+]
     walk_expression(g, step.selector);
 }
 
-walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
-    expr: *Expression = expr_;
+is_target_raw_pointer_type: @unchecked proc(t: Type) -> bool {
+    match tt := t {
+        Type_Pointer => { return tt.is_raw; },
+        Type_Builtin => { return tt.kind == TYPE_VOID_PTR; },
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return false;
+}
+
+expr_is_zero_number: @unchecked proc(expr: raw_ptr[Expression]) -> bool {
+    if expr == 0 { return false; }
+    match e := expr[0] {
+        Number_Node => { return e.val == 0; },
+        Binary_Node => {},
+        Variable_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Unary_Node => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return false;
+}
+
+type_is_safe_pointer_cg: @unchecked proc(t: Type) -> bool {
+    match tt := t {
+        Type_Pointer => { return !tt.is_raw; },
+        Type_Builtin => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {
+            if tt.resolved {
+                return type_is_safe_pointer_cg(tt.type_[0]);
+            }
+        }
+    }
+    return false;
+}
+
+walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expression]) {
+    expr: raw_ptr[Expression] = expr_;
     match e := expr {
         Binary_Node => {
             if e.op == OP_ACCESS {
                 steps: [+]Access_Step = array_new(Access_Step);
-                collect_access_steps(e.rhs, e.needs_ptr_deref, e.deref_checked, e.token, steps);
+                collect_access_steps(e.rhs, e.needs_ptr_deref, e.deref_checked, e.token, e.deref_pointee, e.deref_raw, steps);
                 emit_access_prefix(g, e.lhs, steps, array_size(steps));
+                return;
+            }
+            if e.ptr_cmp != 0 && (e.op == OP_EQUAL || e.op == OP_NOT_EQUAL) {
+                not_neg: bool = e.op == OP_NOT_EQUAL;
+                if not_neg {
+                    sb_push_str(g.output, "(!");
+                }
+                if e.ptr_cmp == 1 {
+                    sb_push_str(g.output, "__lace_ptr_is_nil(");
+                    walk_expression(g, e.lhs);
+                    sb_push(g.output, ')');
+                } else if e.ptr_cmp == 2 {
+                    sb_push_str(g.output, "__lace_ptr_is_nil(");
+                    walk_expression(g, e.rhs);
+                    sb_push(g.output, ')');
+                } else {
+                    sb_push_str(g.output, "__lace_ptr_eq(");
+                    walk_expression(g, e.lhs);
+                    sb_push_str(g.output, ", ");
+                    walk_expression(g, e.rhs);
+                    sb_push(g.output, ')');
+                }
+                if not_neg {
+                    sb_push(g.output, ')');
+                }
+                return;
+            }
+            if e.ptr_nil {
+                sb_push_str(g.output, "(");
+                walk_expression(g, e.lhs);
+                sb_push_str(g.output, " = (__lace_access){0,0})");
+                return;
+            }
+            if e.ptr_arith != 0 {
+                ptr_c: string = "void";
+                if e.deref_pointee != 0 {
+                    ptr_c = get_c_type(e.deref_pointee[0], false);
+                }
+                if e.ptr_arith == 1 {
+                    sb_push_str(g.output, "__lace_make_raw((void*)(((");
+                    sb_push_str(g.output, ptr_c);
+                    sb_push_str(g.output, "*)__lace_access_raw_addr(");
+                    walk_expression(g, e.lhs);
+                    sb_push_str(g.output, ")) + (");
+                    walk_expression(g, e.rhs);
+                    sb_push_str(g.output, ")))");
+                } else if e.ptr_arith == 2 {
+                    sb_push_str(g.output, "__lace_make_raw((void*)(((");
+                    sb_push_str(g.output, ptr_c);
+                    sb_push_str(g.output, "*)__lace_access_raw_addr(");
+                    walk_expression(g, e.rhs);
+                    sb_push_str(g.output, ")) + (");
+                    walk_expression(g, e.lhs);
+                    sb_push_str(g.output, ")))");
+                } else if e.ptr_arith == 3 {
+                    sb_push_str(g.output, "__lace_make_raw((void*)(((");
+                    sb_push_str(g.output, ptr_c);
+                    sb_push_str(g.output, "*)__lace_access_raw_addr(");
+                    walk_expression(g, e.lhs);
+                    sb_push_str(g.output, ")) - (");
+                    walk_expression(g, e.rhs);
+                    sb_push_str(g.output, ")))");
+                } else {
+                    sb_push_str(g.output, "((long)(((char*)__lace_access_raw_addr(");
+                    walk_expression(g, e.lhs);
+                    sb_push_str(g.output, ") - (char*)__lace_access_raw_addr(");
+                    walk_expression(g, e.rhs);
+                    sb_push_str(g.output, ")) / (long)sizeof(");
+                    sb_push_str(g.output, ptr_c);
+                    sb_push_str(g.output, ")))");
+                }
                 return;
             }
             if e.arith_kind != 0 {
@@ -1093,21 +1475,21 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
             sb_push_str(g.output, itostr(e.val));
         },
         Variable_Node => {
-            token: *Token = e.symbol;
+            token: raw_ptr[Token] = e.symbol;
             str: string = token.tok; 
             sb_push_str(g.output, str);
         },
         Call_Node => {
-            token: *Token = e.name;
+            token: raw_ptr[Token] = e.name;
             str: string = token.tok; 
             if e.new_name != 0 {
                 str = e.new_name[0];
             }
             if g.in_variadic_proc && strcmp(str, "array_size") && array_size(e.args) == 1 {
-                first_arg: *Expression = &e.args[0];
+                first_arg: raw_ptr[Expression] = &e.args[0];
                 match fa := first_arg {
                     Variable_Node => {
-                        sym_tok: *Token = fa.symbol;
+                        sym_tok: raw_ptr[Token] = fa.symbol;
                         if strcmp(sym_tok.tok, g.variadic_param_name) {
                             sb_push_str(g.output, "__lace_count_");
                             sb_push_str(g.output, g.variadic_param_name);
@@ -1123,6 +1505,13 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
                     Array_Literal => {}
                 }
             }
+            if strcmp(str, "release") && array_size(e.args) == 1 {
+                sb_push_str(g.output, "__lace_ptr_release(");
+                walk_expression(g, &e.args[0]);
+                emit_check_loc(g, token);
+                sb_push(g.output, ')');
+                return;
+            }
             wrap_macro_args: bool = false;
             if strcmp(str, "array_append") || strcmp(str, "array_insert") {
                 wrap_macro_args = true;
@@ -1130,7 +1519,7 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
             sb_push_str(g.output, str);
             sb_push_str(g.output, "(");
             if e.variadic_choice_name != 0 {
-                choice_tok: *Token = e.variadic_choice_name;
+                choice_tok: raw_ptr[Token] = e.variadic_choice_name;
                 choice_name: string = choice_tok.tok;
                 fixed_count: i32 = e.variadic_fixed_count;
                 total_count: i32 = array_size(e.args);
@@ -1166,12 +1555,24 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
                 }
             } else {
                 for i: i32 = 0; i < array_size(e.args); i = i + 1 {
-                    if wrap_macro_args {
-                        sb_push(g.output, '(');
+                    conv: i32 = 0;
+                    if i < array_size(e.arg_conv) {
+                        conv = e.arg_conv[i];
                     }
-                    walk_expression(g, &e.args[i]);
-                    if wrap_macro_args {
+                    if conv == 1 {
+                        sb_push_str(g.output, "__lace_access_raw_addr(");
+                        walk_expression(g, &e.args[i]);
                         sb_push(g.output, ')');
+                    } else if conv == 2 {
+                        sb_push_str(g.output, "(__lace_access){0,0}");
+                    } else {
+                        if wrap_macro_args {
+                            sb_push(g.output, '(');
+                        }
+                        walk_expression(g, &e.args[i]);
+                        if wrap_macro_args {
+                            sb_push(g.output, ')');
+                        }
                     }
                     if i != array_size(e.args) - 1 {
                         sb_push_str(g.output, ", ");
@@ -1206,8 +1607,38 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
             } else if e.op == OP_BITWISE_NOT {
                 sb_push_str(g.output, "~");
             } else if e.op == OP_REFERENCE {
-                sb_push_str(g.output, "&");
+                if e.ref_raw {
+                    sb_push_str(g.output, "(&(");
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, "))");
+                } else {
+                    sb_push_str(g.output, "__lace_make_borrow((void*)&(");
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, "), ");
+                    if e.ref_scope_id == 0 {
+                        sb_push_str(g.output, "0");
+                    } else {
+                        sb_push_str(g.output, "__lace_scope_");
+                        sb_push_int(g.output, e.ref_scope_id);
+                    }
+                    sb_push_str(g.output, ")");
+                }
+                return;
             } else if e.op == OP_ARRAY_INDEX {
+                if e.index_check_kind == 3 && !e.deref_raw {
+                    ptr_c: string = "void";
+                    if e.deref_pointee != 0 {
+                        ptr_c = get_c_type(e.deref_pointee[0], false);
+                    }
+                    sb_push_str(g.output, "(((");
+                    sb_push_str(g.output, ptr_c);
+                    sb_push_str(g.output, "*)__lace_access_raw_addr(");
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, "))[");
+                    walk_expression(g, e.expr);
+                    sb_push_str(g.output, "])");
+                    return;
+                }
                 if e.index_check_kind == 1 && const_index_in_bounds(e.expr, e.index_bound_expr) {
                     // compile-time constant index known in bounds: omit runtime check
                 } else if e.index_check_kind == 2 && !is_variadic_var_expr(g, e.base) {
@@ -1252,30 +1683,47 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
             } else if e.op == OP_NEW {
                 target: Type = e.cast_to[0];
                 ctype: string = get_c_type(target, false);
-                sb_push_str(g.output, "({ ");
+                sb_push_str(g.output, "({ __lace_access __lace_h = __lace_heap_new(sizeof(");
                 sb_push_str(g.output, ctype);
-                sb_push_str(g.output, "* __lace_newp = (");
+                sb_push_str(g.output, "), ");
+                // emit file/line without leading comma: use custom location
+                if e.token != 0 {
+                    emit_c_string(g, e.token.filename);
+                    sb_push_str(g.output, ", ");
+                    sb_push_int(g.output, e.token.y);
+                } else {
+                    sb_push_str(g.output, "\"<unknown>\", 0");
+                }
+                sb_push_str(g.output, "); *(((");
                 sb_push_str(g.output, ctype);
-                sb_push_str(g.output, "*)calloc(1, sizeof(");
-                sb_push_str(g.output, ctype);
-                sb_push_str(g.output, ")); if (__lace_newp == 0) __lace_panic(\"allocation failed\"");
-                emit_check_loc(g, e.token);
-                sb_push_str(g.output, "); *__lace_newp = (");
+                sb_push_str(g.output, "*)__lace_heap_payload_for_init(__lace_h))) = (");
                 sb_push_str(g.output, ctype);
                 sb_push_str(g.output, ")");
                 append_zero_init_expr(g, target);
-                sb_push_str(g.output, "; __lace_newp; })");
+                sb_push_str(g.output, "; __lace_h; })");
                 return;
             } else if e.op == OP_DEREF {
-                if e.deref_checked {
-                    sb_push_str(g.output, "(*__lace_check_deref(");
+                ptr_c: string = "void";
+                if e.deref_pointee != 0 {
+                    ptr_c = get_c_type(e.deref_pointee[0], false);
+                }
+                if e.deref_raw {
+                    sb_push_str(g.output, "(*(");
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, "))");
+                } else if e.deref_checked {
+                    sb_push_str(g.output, "(*((");
+                    sb_push_str(g.output, ptr_c);
+                    sb_push_str(g.output, "*)__lace_access_deref(");
                     walk_expression(g, e.base);
                     emit_check_loc(g, e.token);
-                    sb_push_str(g.output, "))");
+                    sb_push_str(g.output, ")))");
                 } else {
-                    sb_push_str(g.output, "(*");
+                    sb_push_str(g.output, "(*((");
+                    sb_push_str(g.output, ptr_c);
+                    sb_push_str(g.output, "*)__lace_access_raw_addr(");
                     walk_expression(g, e.base);
-                    sb_push_str(g.output, ")");
+                    sb_push_str(g.output, ")))");
                 }
                 return;
             } else if e.op == OP_CAST {
@@ -1327,6 +1775,32 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
                     sb_push_str(g.output, "))");
                     return;
                 }
+                if e.index_check_kind == 1 {
+                    sb_push_str(g.output, "__lace_make_raw((void*)(unsigned long long)(");
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, "))");
+                    return;
+                } else if e.index_check_kind == 2 {
+                    sb_push_str(g.output, "__lace_make_raw(__lace_access_raw_addr(");
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, "))");
+                    return;
+                } else if e.index_check_kind == 3 {
+                    if is_target_raw_pointer_type(e.cast_to[0]) {
+                        sb_push_str(g.output, "(");
+                        sb_push_str(g.output, cast_to);
+                        sb_push_str(g.output, ")__lace_access_raw_addr(");
+                        walk_expression(g, e.base);
+                        sb_push(g.output, ')');
+                    } else {
+                        sb_push(g.output, '(');
+                        sb_push_str(g.output, cast_to);
+                        sb_push_str(g.output, ")(unsigned long long)__lace_access_raw_addr(");
+                        walk_expression(g, e.base);
+                        sb_push(g.output, ')');
+                    }
+                    return;
+                }
                 sb_push(g.output, '(');
                 sb_push_str(g.output, cast_to);
                 sb_push_str(g.output, ")(");
@@ -1340,7 +1814,7 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
             walk_expression(g, e.base);
         },
         Struct_Init_Node => {
-            init_name: *Token = e.name;
+            init_name: raw_ptr[Token] = e.name;
             sb_push(g.output, '(');
             sb_push_str(g.output, init_name.tok);
             sb_push(g.output, ')');
@@ -1359,7 +1833,7 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
             } else {
                 fields: [+]Field = array_new(Field);
                 have_fields: bool = false;
-                def: *Type = find_type_def_by_name(g, e.name);
+                def: raw_ptr[Type] = find_type_def_by_name(g, e.name);
                 if def != 0 {
                     match d := def[0] {
                         Type_Custom_Decl => {
@@ -1391,7 +1865,11 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
                 sb_push(g.output, '{');
                 for i: i32 = 0; i < total; i = i + 1 {
                     if i < given {
-                        walk_expression(g, &e.exprs[i]);
+                        if have_fields && i < array_size(fields) && type_is_safe_pointer_cg(fields[i].type_name) && expr_is_zero_number(&e.exprs[i]) {
+                            sb_push_str(g.output, "{0,0}");
+                        } else {
+                            walk_expression(g, &e.exprs[i]);
+                        }
                     } else {
                         f: Field = fields[i];
                         append_zero_init_expr(g, f.type_name);
@@ -1417,19 +1895,19 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
     }
 }
 
-find_type_def_by_name: @unchecked proc(g: *Generator, name_tok: *Token) -> *Type {
+find_type_def_by_name: @unchecked proc(g: raw_ptr[Generator], name_tok: raw_ptr[Token]) -> raw_ptr[Type] {
     name: string = name_tok.tok;
     for i: i32 = 0; i < array_size(g.types); i = i + 1 {
-        tp: *Type = &g.types[i];
+        tp: raw_ptr[Type] = &g.types[i];
         match t := tp[0] {
             Type_Custom_Decl => {
-                cn: *Token = t.name;
+                cn: raw_ptr[Token] = t.name;
                 if strcmp(cn.tok, name) {
                     return tp;
                 }
             },
             Type_Choice => {
-                cn: *Token = t.name;
+                cn: raw_ptr[Token] = t.name;
                 if strcmp(cn.tok, name) {
                     return tp;
                 }
@@ -1446,11 +1924,11 @@ find_type_def_by_name: @unchecked proc(g: *Generator, name_tok: *Token) -> *Type
     return 0;
 }
 
-type_contains_choice: @unchecked proc(g: *Generator, t: Type) -> bool {
+type_contains_choice: @unchecked proc(g: raw_ptr[Generator], t: Type) -> bool {
     match tt := t {
         Type_Choice => { return true; },
         Type_Custom => {
-            def: *Type = find_type_def_by_name(g, tt.name);
+            def: raw_ptr[Type] = find_type_def_by_name(g, tt.name);
             if def != 0 {
                 match d := def[0] {
                     Type_Choice => { return true; },
@@ -1490,7 +1968,7 @@ type_contains_choice: @unchecked proc(g: *Generator, t: Type) -> bool {
     return false;
 }
 
-append_zero_init_expr: @unchecked proc(g: *Generator, t: Type) {
+append_zero_init_expr: @unchecked proc(g: raw_ptr[Generator], t: Type) {
     match tt := t {
         Type_Builtin => {
             if tt.kind == TYPE_STRING {
@@ -1500,13 +1978,17 @@ append_zero_init_expr: @unchecked proc(g: *Generator, t: Type) {
             }
         },
         Type_Pointer => {
-            sb_push(g.output, '0');
+            if tt.is_raw {
+                sb_push(g.output, '0');
+            } else {
+                sb_push_str(g.output, "{0,0}");
+            }
         },
         Type_Choice => {
             sb_push_str(g.output, "{._tag = -1}");
         },
         Type_Custom => {
-            def: *Type = find_type_def_by_name(g, tt.name);
+            def: raw_ptr[Type] = find_type_def_by_name(g, tt.name);
             if def != 0 {
                 match d := def[0] {
                     Type_Choice => {
@@ -1523,7 +2005,7 @@ append_zero_init_expr: @unchecked proc(g: *Generator, t: Type) {
                                     if !first {
                                         sb_push_str(g.output, ", ");
                                     }
-                                    fname: *Token = f.name;
+                                    fname: raw_ptr[Token] = f.name;
                                     sb_push_str(g.output, ".");
                                     sb_push_str(g.output, fname.tok);
                                     sb_push_str(g.output, " = ");
@@ -1600,12 +2082,12 @@ append_zero_init_expr: @unchecked proc(g: *Generator, t: Type) {
     }
 }
 
-zero_init_type: @unchecked proc(g: *Generator, var_type: Type) {
+zero_init_type: @unchecked proc(g: raw_ptr[Generator], var_type: Type) {
     sb_push_str(g.output, " = ");
     append_zero_init_expr(g, var_type);
 }
 
-walk_variable_decl: @unchecked proc(g: *Generator, variable_decl: *Variable_Decl_Node) {
+walk_variable_decl: @unchecked proc(g: raw_ptr[Generator], variable_decl: raw_ptr[Variable_Decl_Node]) {
     var_type: Type = variable_decl.var_type;
     is_arg: bool = variable_decl.is_arg;
     skip: bool = false;
@@ -1614,8 +2096,8 @@ walk_variable_decl: @unchecked proc(g: *Generator, variable_decl: *Variable_Decl
     is_arr: bool = false;
     is_type_custom: bool = false;
     is_dyn_arr: bool = false;
-    dyn_inner_type: *Type = 0;
-    size_expr: *Expression = 0;
+    dyn_inner_type: raw_ptr[Type] = 0;
+    size_expr: raw_ptr[Expression] = 0;
 
     match t := var_type {
         Type_Builtin => {
@@ -1667,7 +2149,7 @@ walk_variable_decl: @unchecked proc(g: *Generator, variable_decl: *Variable_Decl
         }
     }
     if !skip {
-        name: *Token = variable_decl.symbol;
+        name: raw_ptr[Token] = variable_decl.symbol;
         sb_push_str(g.output, name.tok);
         if !is_arg {
             if is_arr {
@@ -1676,8 +2158,12 @@ walk_variable_decl: @unchecked proc(g: *Generator, variable_decl: *Variable_Decl
                 sb_push(g.output, ']');
             }
             if variable_decl.rhs != 0 {
-                sb_push_str(g.output, " = ");
-                walk_expression(g, variable_decl.rhs);
+                if type_is_safe_pointer_cg(var_type) && expr_is_zero_number(variable_decl.rhs) {
+                    sb_push_str(g.output, " = {0,0}");
+                } else {
+                    sb_push_str(g.output, " = ");
+                    walk_expression(g, variable_decl.rhs);
+                }
             } else {
                 if is_dyn_arr {
                     inner_type_str: string = get_c_type(dyn_inner_type[0], false);
@@ -1692,8 +2178,8 @@ walk_variable_decl: @unchecked proc(g: *Generator, variable_decl: *Variable_Decl
     }
 }
 
-walk_decl: @unchecked proc(g: *Generator, decl_: *Decl_Node) {
-    decl: *Decl_Node = decl_; // NOTE/TODO: this is because of bug lol
+walk_decl: @unchecked proc(g: raw_ptr[Generator], decl_: raw_ptr[Decl_Node]) {
+    decl: raw_ptr[Decl_Node] = decl_; // NOTE/TODO: this is because of bug lol
     match n := decl {
         Variable_Decl_Node => {
             walk_variable_decl(g, n);
@@ -1733,7 +2219,7 @@ walk_decl: @unchecked proc(g: *Generator, decl_: *Decl_Node) {
     }
 }
 
-walk_if_node: @unchecked proc(g: *Generator, if_node: *If_Node) {
+walk_if_node: @unchecked proc(g: raw_ptr[Generator], if_node: raw_ptr[If_Node]) {
     if if_node.is_else {
         output_indentations(g);
         sb_push_str(g.output, "else\n");
@@ -1752,7 +2238,7 @@ walk_if_node: @unchecked proc(g: *Generator, if_node: *If_Node) {
     }
 }
 
-walk_for_node: @unchecked proc(g: *Generator, for_node: *For_Node) {
+walk_for_node: @unchecked proc(g: raw_ptr[Generator], for_node: raw_ptr[For_Node]) {
     if for_node.is_classic_for {
         sb_push_str(g.output, "for(");
         assert(for_node.init != 0, "cannot have empty statements in for loops", #FILE, #LINE);
@@ -1780,24 +2266,37 @@ walk_for_node: @unchecked proc(g: *Generator, for_node: *For_Node) {
     }
 }
 
-walk_match_node: @unchecked proc(g: *Generator, m: *Match_Node) {
+walk_match_node: @unchecked proc(g: raw_ptr[Generator], m: raw_ptr[Match_Node]) {
     //todo("implement codegen for match blocks", #FILE, #LINE);
-    subject: *Variable_Decl_Node = m.subject;
-    subject_symbol: *Token = subject.symbol;
+    subject: raw_ptr[Variable_Decl_Node] = m.subject;
+    subject_symbol: raw_ptr[Token] = subject.symbol;
 
     sb_push_str(g.output, "switch(");
     if m.needs_deref {
-        sb_push_str(g.output, "__lace_check_deref(");
-        walk_expression(g, subject.rhs);
-        emit_check_loc(g, m.token);
-        sb_push_str(g.output, ")->_tag) {\n");
+        raw_match: bool = match_subject_pointer_raw(subject.var_type);
+        pointee_type: Type = resolve_match_pointee_type(subject.var_type);
+        pointee_c: string = get_c_type(pointee_type, false);
+        if raw_match {
+            sb_push_str(g.output, "((");
+            sb_push_str(g.output, pointee_c);
+            sb_push_str(g.output, "*)(");
+            walk_expression(g, subject.rhs);
+            sb_push_str(g.output, "))->_tag) {\n");
+        } else {
+            sb_push_str(g.output, "((");
+            sb_push_str(g.output, pointee_c);
+            sb_push_str(g.output, "*)__lace_access_deref(");
+            walk_expression(g, subject.rhs);
+            emit_check_loc(g, m.token);
+            sb_push_str(g.output, "))->_tag) {\n");
+        }
     } else {
         walk_expression(g, subject.rhs);
         sb_push_str(g.output, "._tag) {\n");
     }
     for i: i32 = 0; i < array_size(m.blocks); i = i + 1 {
-        field: *Field = &m.fields[i];
-        field_name: *Token = field.name;
+        field: raw_ptr[Field] = &m.fields[i];
+        field_name: raw_ptr[Token] = field.name;
         output_indentations(g);
         sb_push_str(g.output, "case ");
         sb_push_int(g.output, field.tag);
@@ -1827,8 +2326,8 @@ walk_match_node: @unchecked proc(g: *Generator, m: *Match_Node) {
     sb_push_str(g.output, "}\n");
 }
 
-walk_expression_with_block: @unchecked proc(g: *Generator, expr_block_: *Expression_Statement_With_Block) {
-    expr_block: *Expression_Statement_With_Block = expr_block_;
+walk_expression_with_block: @unchecked proc(g: raw_ptr[Generator], expr_block_: raw_ptr[Expression_Statement_With_Block]) {
+    expr_block: raw_ptr[Expression_Statement_With_Block] = expr_block_;
     match e_block := expr_block {
         If_Node => {
             walk_if_node(g, e_block);
@@ -1842,7 +2341,128 @@ walk_expression_with_block: @unchecked proc(g: *Generator, expr_block_: *Express
     }
 }
 
-has_active_defer_frame: @unchecked proc(g: *Generator) -> bool {
+has_active_arena_frame: @unchecked proc(g: raw_ptr[Generator]) -> bool {
+    return array_size(g.arena_stack) > 0;
+}
+
+emit_arena_exits_all: @unchecked proc(g: raw_ptr[Generator], inline_style: bool) {
+    for fi: i32 = array_size(g.arena_stack) - 1; fi >= 0; fi = fi - 1 {
+        frame: Arena_Frame = g.arena_stack[fi];
+        if !inline_style {
+            output_indentations(g);
+        }
+        sb_push_str(g.output, "__lace_arena_exit(__lace_arena_id_");
+        sb_push_int(g.output, frame.arena_id);
+        sb_push_str(g.output, ", __lace_arena_saved_");
+        sb_push_int(g.output, frame.arena_id);
+        sb_push_str(g.output, ");");
+        if inline_style {
+            sb_push_str(g.output, " ");
+        } else {
+            sb_push_str(g.output, "\n");
+        }
+    }
+}
+
+emit_arena_exits_loop_exit: @unchecked proc(g: raw_ptr[Generator]) {
+    loop_idx: i32 = 0 - 1;
+    for si: i32 = array_size(g.scope_stack) - 1; si >= 0; si = si - 1 {
+        sf: Scope_Frame = g.scope_stack[si];
+        if sf.is_loop {
+            loop_idx = si;
+            break;
+        }
+    }
+    if loop_idx < 0 {
+        return;
+    }
+    for fi: i32 = array_size(g.arena_stack) - 1; fi >= 0; fi = fi - 1 {
+        frame: Arena_Frame = g.arena_stack[fi];
+        if frame.scope_depth <= loop_idx {
+            break;
+        }
+        sb_push_str(g.output, "__lace_arena_exit(__lace_arena_id_");
+        sb_push_int(g.output, frame.arena_id);
+        sb_push_str(g.output, ", __lace_arena_saved_");
+        sb_push_int(g.output, frame.arena_id);
+        sb_push_str(g.output, "); ");
+    }
+}
+
+has_active_scope_frame: @unchecked proc(g: raw_ptr[Generator]) -> bool {
+    return array_size(g.scope_stack) > 0;
+}
+
+emit_scope_exits_all: @unchecked proc(g: raw_ptr[Generator], inline_style: bool) {
+    for fi: i32 = array_size(g.scope_stack) - 1; fi >= 0; fi = fi - 1 {
+        frame: Scope_Frame = g.scope_stack[fi];
+        if !inline_style {
+            output_indentations(g);
+        }
+        sb_push_str(g.output, "__lace_scope_exit(__lace_scope_");
+        sb_push_int(g.output, frame.scope_id);
+        sb_push_str(g.output, ");");
+        if inline_style {
+            sb_push_str(g.output, " ");
+        } else {
+            sb_push_str(g.output, "\n");
+        }
+    }
+}
+
+emit_scope_exits_loop_exit: @unchecked proc(g: raw_ptr[Generator]) {
+    for fi: i32 = array_size(g.scope_stack) - 1; fi >= 0; fi = fi - 1 {
+        frame: Scope_Frame = g.scope_stack[fi];
+        sb_push_str(g.output, "__lace_scope_exit(__lace_scope_");
+        sb_push_int(g.output, frame.scope_id);
+        sb_push_str(g.output, "); ");
+        if frame.is_loop {
+            break;
+        }
+    }
+}
+
+resolve_match_pointee_type: @unchecked proc(t: Type) -> Type {
+    match tt := t {
+        Type_Unknown => {
+            if tt.resolved {
+                return resolve_match_pointee_type(tt.type_[0]);
+            }
+        },
+        Type_Pointer => {
+            return tt.inner[0];
+        },
+        Type_Builtin => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {}
+    }
+    return t;
+}
+
+match_subject_pointer_raw: @unchecked proc(t: Type) -> bool {
+    match tt := t {
+        Type_Unknown => {
+            if tt.resolved {
+                return match_subject_pointer_raw(tt.type_[0]);
+            }
+        },
+        Type_Pointer => { return tt.is_raw; },
+        Type_Builtin => { return false; },
+        Type_Proc => { return false; },
+        Type_Array => { return false; },
+        Type_Dynamic_Array => { return false; },
+        Type_Choice => { return false; },
+        Type_Custom_Decl => { return false; },
+        Type_Custom => { return false; }
+    }
+    return false;
+}
+
+has_active_defer_frame: @unchecked proc(g: raw_ptr[Generator]) -> bool {
     for i: i32 = 0; i < array_size(g.defer_stack); i = i + 1 {
         frame: Defer_Frame = g.defer_stack[i];
         if frame.block_id > 0 {
@@ -1852,7 +2472,7 @@ has_active_defer_frame: @unchecked proc(g: *Generator) -> bool {
     return false;
 }
 
-emit_defer_flag_sets_at: @unchecked proc(g: *Generator, block: *Block_Node, pos: i32, block_id: i32) {
+emit_defer_flag_sets_at: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[Block_Node], pos: i32, block_id: i32) {
     positions: [+]i32 = block.defer_positions;
     for i: i32 = 0; i < array_size(positions); i = i + 1 {
         p_i: i32 = positions[i];
@@ -1867,7 +2487,7 @@ emit_defer_flag_sets_at: @unchecked proc(g: *Generator, block: *Block_Node, pos:
     }
 }
 
-emit_defer_cleanup_block: @unchecked proc(g: *Generator, block: *Block_Node, block_id: i32, inline_style: bool) {
+emit_defer_cleanup_block: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[Block_Node], block_id: i32, inline_style: bool) {
     defers: [+]Expression = block.defers;
     for i: i32 = array_size(defers) - 1; i >= 0; i = i - 1 {
         if !inline_style {
@@ -1878,7 +2498,7 @@ emit_defer_cleanup_block: @unchecked proc(g: *Generator, block: *Block_Node, blo
         sb_push_str(g.output, "_");
         sb_push_int(g.output, i);
         sb_push_str(g.output, ") { ");
-        defer_expr: *Expression = &defers[i];
+        defer_expr: raw_ptr[Expression] = &defers[i];
         walk_expression(g, defer_expr);
         sb_push_str(g.output, "; }");
         if inline_style {
@@ -1889,7 +2509,7 @@ emit_defer_cleanup_block: @unchecked proc(g: *Generator, block: *Block_Node, blo
     }
 }
 
-emit_defer_cleanup_all: @unchecked proc(g: *Generator, inline_style: bool) {
+emit_defer_cleanup_all: @unchecked proc(g: raw_ptr[Generator], inline_style: bool) {
     for fi: i32 = array_size(g.defer_stack) - 1; fi >= 0; fi = fi - 1 {
         frame: Defer_Frame = g.defer_stack[fi];
         if frame.block_id > 0 {
@@ -1898,7 +2518,7 @@ emit_defer_cleanup_all: @unchecked proc(g: *Generator, inline_style: bool) {
     }
 }
 
-emit_defer_cleanup_loop_exit: @unchecked proc(g: *Generator) {
+emit_defer_cleanup_loop_exit: @unchecked proc(g: raw_ptr[Generator]) {
     for fi: i32 = array_size(g.defer_stack) - 1; fi >= 0; fi = fi - 1 {
         frame: Defer_Frame = g.defer_stack[fi];
         if frame.block_id > 0 {
@@ -1910,11 +2530,11 @@ emit_defer_cleanup_loop_exit: @unchecked proc(g: *Generator) {
     }
 }
 
-walk_statement: @unchecked proc(g: *Generator, s: *Statement) {
-    statement: *Statement = s;
+walk_statement: @unchecked proc(g: raw_ptr[Generator], s: raw_ptr[Statement]) {
+    statement: raw_ptr[Statement] = s;
     match n := statement {
         Expression_Statement => {
-            es: *Expression_Statement = n;
+            es: raw_ptr[Expression_Statement] = n;
             match e := es {
                 Expression => {
                     walk_expression(g, e);
@@ -1931,23 +2551,41 @@ walk_statement: @unchecked proc(g: *Generator, s: *Statement) {
             //       its too troublesome to check if the decl_node is a proc or not
         },
         Return_Node => {
-            if has_active_defer_frame(g) {
+            nil_return: bool = false;
+            if n.expr != 0 && g.has_return_type && type_is_safe_pointer_cg(g.return_type) && expr_is_zero_number(n.expr) {
+                nil_return = true;
+            }
+            if has_active_defer_frame(g) || has_active_scope_frame(g) || has_active_arena_frame(g) {
                 if n.expr == 0 {
                     sb_push_str(g.output, "{ ");
-                    emit_defer_cleanup_all(g, true);
+                    if has_active_defer_frame(g) {
+                        emit_defer_cleanup_all(g, true);
+                    }
+                    emit_scope_exits_all(g, true);
+                    emit_arena_exits_all(g, true);
                     sb_push_str(g.output, "return; }\n");
                 } else {
-                    sb_push_str(g.output, "{ __typeof__(");
-                    walk_expression(g, n.expr);
-                    sb_push_str(g.output, ") __lace_ret = ");
-                    walk_expression(g, n.expr);
-                    sb_push_str(g.output, "; ");
-                    emit_defer_cleanup_all(g, true);
+                    if nil_return {
+                        sb_push_str(g.output, "{ __lace_access __lace_ret = (__lace_access){0,0}; ");
+                    } else {
+                        sb_push_str(g.output, "{ __typeof__(");
+                        walk_expression(g, n.expr);
+                        sb_push_str(g.output, ") __lace_ret = ");
+                        walk_expression(g, n.expr);
+                        sb_push_str(g.output, "; ");
+                    }
+                    if has_active_defer_frame(g) {
+                        emit_defer_cleanup_all(g, true);
+                    }
+                    emit_scope_exits_all(g, true);
+                    emit_arena_exits_all(g, true);
                     sb_push_str(g.output, "return __lace_ret; }\n");
                 }
             } else {
                 if n.expr == 0 {
                     sb_push_str(g.output, "return;");
+                } else if nil_return {
+                    sb_push_str(g.output, "return (__lace_access){0,0};\n");
                 } else {
                     sb_push_str(g.output, "return ");
                     walk_expression(g, n.expr);
@@ -1959,24 +2597,61 @@ walk_statement: @unchecked proc(g: *Generator, s: *Statement) {
             if has_active_defer_frame(g) {
                 emit_defer_cleanup_loop_exit(g);
             }
+            if has_active_scope_frame(g) {
+                emit_scope_exits_loop_exit(g);
+            }
+            if has_active_arena_frame(g) {
+                emit_arena_exits_loop_exit(g);
+            }
             sb_push_str(g.output, "continue;\n");
         },
         Break_Node => {
             if has_active_defer_frame(g) {
                 emit_defer_cleanup_loop_exit(g);
             }
+            if has_active_scope_frame(g) {
+                emit_scope_exits_loop_exit(g);
+            }
+            if has_active_arena_frame(g) {
+                emit_arena_exits_loop_exit(g);
+            }
             sb_push_str(g.output, "break;\n");
         },
         Reserve_Statement => {},
         Unchecked_Block_Node => {
+            prev_ub: bool = g.in_unchecked;
+            g.in_unchecked = true;
             walk_block(g, &n.block, false);
+            g.in_unchecked = prev_ub;
+        },
+        Arena_Block_Node => {
+            arena_id: i32 = g.next_arena_id + 1;
+            g.next_arena_id = arena_id;
+            sb_push_str(g.output, "unsigned long long __lace_arena_saved_");
+            sb_push_int(g.output, arena_id);
+            sb_push_str(g.output, " = __lace_current_arena;\n");
+            output_indentations(g);
+            sb_push_str(g.output, "unsigned long long __lace_arena_id_");
+            sb_push_int(g.output, arena_id);
+            sb_push_str(g.output, " = __lace_arena_enter();\n");
+            frame: Arena_Frame = Arena_Frame{ arena_id, array_size(g.scope_stack) };
+            array_append(g.arena_stack, frame);
+            walk_block(g, &n.block, false);
+            array_resize(g.arena_stack, array_size(g.arena_stack) - 1);
+            output_indentations(g);
+            sb_push_str(g.output, "__lace_arena_exit(__lace_arena_id_");
+            sb_push_int(g.output, arena_id);
+            sb_push_str(g.output, ", __lace_arena_saved_");
+            sb_push_int(g.output, arena_id);
+            sb_push_str(g.output, ");\n");
         }
     }
 }
 
-walk_block: @unchecked proc(g: *Generator, block: *Block_Node, skip_braces: bool) {
+walk_block: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[Block_Node], skip_braces: bool) {
     is_loop_block: bool = g.pending_loop_block;
     g.pending_loop_block = false;
+    emit_scope: bool = !g.in_unchecked && block.scope != 0;
     has_defers: bool = array_size(block.defers) > 0;
     block_id: i32 = 0;
     pushed_frame: bool = false;
@@ -1995,6 +2670,14 @@ walk_block: @unchecked proc(g: *Generator, block: *Block_Node, skip_braces: bool
     }
     save: u32 = g.current_scope;
     g.indentation_level = g.indentation_level + 1;
+    if emit_scope {
+        scope_fr: Scope_Frame = Scope_Frame{ block.scope, is_loop_block };
+        array_append(g.scope_stack, scope_fr);
+        output_indentations(g);
+        sb_push_str(g.output, "unsigned long long __lace_scope_");
+        sb_push_int(g.output, block.scope);
+        sb_push_str(g.output, " = __lace_scope_enter();\n");
+    }
 
     if has_defers {
         for i: i32 = 0; i < array_size(block.defers); i = i + 1 {
@@ -2026,6 +2709,13 @@ walk_block: @unchecked proc(g: *Generator, block: *Block_Node, skip_braces: bool
         emit_defer_flag_sets_at(g, block, array_size(block.statements), block_id);
         emit_defer_cleanup_block(g, block, block_id, false);
     }
+    if emit_scope {
+        output_indentations(g);
+        sb_push_str(g.output, "__lace_scope_exit(__lace_scope_");
+        sb_push_int(g.output, block.scope);
+        sb_push_str(g.output, ");\n");
+        array_resize(g.scope_stack, array_size(g.scope_stack) - 1);
+    }
 
     g.indentation_level = g.indentation_level - 1;
     if block.scope != 0 && !skip_braces {
@@ -2037,9 +2727,9 @@ walk_block: @unchecked proc(g: *Generator, block: *Block_Node, skip_braces: bool
     }
 }
 
-codegen_start: @unchecked proc(ast: *Ast, out_name: string) {
-    g: *Generator = calloc(1, sizeof(Generator));
-    sb: *String_Builder = calloc(1, sizeof(String_Builder));
+codegen_start: @unchecked proc(ast: raw_ptr[Ast], out_name: string) {
+    g: raw_ptr[Generator] = calloc(1, sizeof(Generator));
+    sb: raw_ptr[String_Builder] = calloc(1, sizeof(String_Builder));
     g.procs = ast.procs;
     g.output = sb;
     g.indentation_level = 0;
@@ -2047,6 +2737,10 @@ codegen_start: @unchecked proc(ast: *Ast, out_name: string) {
     g.types = ast.types;
     g.scopes = ast.scopes;
     g.defer_stack = array_new(Defer_Frame);
+    g.scope_stack = array_new(Scope_Frame);
+    g.arena_stack = array_new(Arena_Frame);
+    g.next_arena_id = 0;
+    g.in_unchecked = false;
     g.next_defer_block_id = 0;
     g.pending_loop_block = false;
     c_sb: String_Builder;

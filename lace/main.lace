@@ -13,7 +13,7 @@ print_usage: @unchecked proc(i: i32) {
     println("Usage: ", PROGRAM_NAME, " [-o OUTPUT] [-I DIR]... FILENAME");
 }
 
-main: @unchecked proc(argc: i32, argv: **u8) {
+main: @unchecked proc(argc: i32, argv: raw_ptr[raw_ptr[u8]]) {
     out_name: string = "out";
     filename: string = "";
     search_dirs: [+]string = array_new(string);
@@ -49,7 +49,7 @@ main: @unchecked proc(argc: i32, argv: **u8) {
         }
         i = i + 1;
     }
-    env_ptr: *u8 = getenv("LACE_PATH".ptr);
+    env_ptr: raw_ptr[u8] = getenv("LACE_PATH".ptr);
     if env_ptr != 0 {
         env_len: i32 = strlen(env_ptr);
         env_str: string = string{env_len, env_ptr};

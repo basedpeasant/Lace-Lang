@@ -1,0 +1,8 @@
+Node: type struct { value: i32 }
+main: proc() {
+    p: *Node = new Node;
+    p.value = 7;
+    q: *Node = p;
+    release(p);
+    println(q.value);
+}
