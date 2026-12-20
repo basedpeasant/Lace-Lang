@@ -1,0 +1,10 @@
+include "core.lace";
+
+count_args: proc(args: ...) -> i32 {
+    return array_size(args);
+}
+
+main: proc() {
+    printf("%d\n".ptr, count_args());
+    printf("%d\n".ptr, count_args(1, 2, 3));
+}

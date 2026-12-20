@@ -435,6 +435,9 @@ deep_copy_type: proc(t: *Type) -> *Type {
             p.name                 = tt.name;
             p.new_name             = 0;
             p.is_generic           = false;
+            p.is_variadic          = tt.is_variadic;
+            p.variadic_param       = tt.variadic_param;
+            p.variadic_choice_name = tt.variadic_choice_name;
             if tt.return_type != 0 {
                 p.return_type = deep_copy_type(tt.return_type);
             } else {
@@ -745,6 +748,9 @@ create_new_typed_proc: proc(
                     new_pt.attributes   = pt.attributes;
                     new_pt.default_vals = pt.default_vals;
                     new_pt.name         = pt.name;
+                    new_pt.is_variadic = pt.is_variadic;
+                    new_pt.variadic_param = pt.variadic_param;
+                    new_pt.variadic_choice_name = pt.variadic_choice_name;
 
                     new_proc_type = new_pt;
 
@@ -786,7 +792,7 @@ create_new_typed_proc: proc(
 
     // declare new header for this proc
     // TODO: change the name
-    new_proc_header: Proc_Header_Node = Proc_Header_Node{ new_proc_decl.symbol, new_proc_type.args, new_proc_type.return_type, new_proc_type.attributes, false };
+    new_proc_header: Proc_Header_Node = Proc_Header_Node{ new_proc_decl.symbol, new_proc_type.args, new_proc_type.return_type, new_proc_type.attributes, false, false, 0, 0 };
     array_append(ast.procs, new_proc_header);
 
     root_block: *Block_Node = &ast.root_block;
@@ -1170,6 +1176,21 @@ match_expression: proc(s: *State, _expr: *Expression) -> *Type {
                 printf("%s\n".ptr, name.ptr);
                 panic("Could not find proc (lookup_name)\n", #FILE, #LINE);
             }
+            proc_is_variadic: bool = false;
+            match vt := var_decl.var_type {
+                Type_Proc => { proc_is_variadic = vt.is_variadic; },
+                Type_Builtin => {},
+                Type_Pointer => {},
+                Type_Array => {},
+                Type_Dynamic_Array => {},
+                Type_Choice => {},
+                Type_Custom_Decl => {},
+                Type_Custom => {},
+                Type_Unknown => {}
+            }
+            if proc_is_variadic {
+                return sa_handle_variadic_call(s, e, var_decl, name_tok);
+            }
             is_generic: bool = handle_generic_procs(s, var_decl, e);
             if is_generic {
                 // todo("handle the generic call", #FILE, #LINE);
@@ -1325,7 +1346,7 @@ sa_walk_var_decl: proc(s: *State, v: *Variable_Decl_Node) {
         Type_Pointer => {},
         Type_Proc => {
             // TODO: I guess need to check default values here?
-            if t.block != 0 && !(t.is_generic) {
+            if t.block != 0 && !(t.is_generic) && !(t.is_variadic) {
                 sa_walk_block(s, t.block);
             }
         },
@@ -1561,7 +1582,7 @@ sa_check_custom_type_exists: proc(ast: *Ast, type_name: *Token) -> bool {
 }
 
 // Very hacky way of adding the variable declaration statement to each match block
-sa_create_match_statement_rhs: proc(var_decl: *Variable_Decl_Node, field: *Field, subject_rhs: *Expression, needs_deref: bool) {
+sa_create_match_statement_rhs: proc(var_decl: *Variable_Decl_Node, field: *Field, subject_rhs: *Expression, needs_deref: bool, by_value: bool) {
     // rhs: *Expression = 0;
     // &akldlasd._X;
 
@@ -1601,12 +1622,15 @@ sa_create_match_statement_rhs: proc(var_decl: *Variable_Decl_Node, field: *Field
     bin_expr: *Expression = calloc(1, sizeof(Expression));
     memcpy(bin_expr, &bin_expr_tmp, sizeof(Expression));
 
-    unary: Unary_Node = Unary_Node{ OP_REFERENCE, bin_expr, 0 };
-
-    final_expr: *Expression = calloc(1, sizeof(Expression));
-    final_expr_tmp: Expression = Expression{ unary };
-    memcpy(final_expr, &final_expr_tmp, sizeof(Expression));
-    var_decl.rhs = final_expr;
+    if by_value {
+        var_decl.rhs = bin_expr;
+    } else {
+        unary: Unary_Node = Unary_Node{ OP_REFERENCE, bin_expr, 0 };
+        final_expr: *Expression = calloc(1, sizeof(Expression));
+        final_expr_tmp: Expression = Expression{ unary };
+        memcpy(final_expr, &final_expr_tmp, sizeof(Expression));
+        var_decl.rhs = final_expr;
+    }
 }
 
 sa_add_statement_to_match_blocks: proc(ast: *Ast, m: *Match_Node, choice_type: *Type_Choice) {
@@ -1617,29 +1641,44 @@ sa_add_statement_to_match_blocks: proc(ast: *Ast, m: *Match_Node, choice_type: *
         field: Field = m.fields[i];
         current_block: *Block_Node = &m.blocks[i]; // TODO/NOTE: not sure if this should be i or tag
         current_scope_id: u32 = current_block.scope; // TODO: add the variable to the scope
-        // TODO: do we even need this check? It'll error earlier if the arm type doesn't exist
-        exists: bool = sa_check_custom_type_exists(ast, field.name);
-        if !exists {
-            compile_error(field.name, "Undefined Type in Match arm", #FILE, #LINE);
-        }
-        // -----
-        var_type_custom: Type_Custom = Type_Custom{ field.name, 0 };
         var_type: Type;
-        // the way in which we wrap this with a pointer feels very stupid
-        // var_type = Type{ var_type_custom };
-        inner: *Type = calloc(1, sizeof(Type));
-        inner_tmp: Type = Type{ var_type_custom };
-        memcpy(inner, &inner_tmp, sizeof(Type));
-        var_type_pointer: Type_Pointer = Type_Pointer{ inner };
-        // TODO: need to change this once switched to the cel compiler because
-        //       currently the rust compiler does not support struct initializers in 
-        //       expressions (lol)
-        tmp: Type = Type{ var_type_pointer };
-        var_type = tmp;
+        by_value: bool = false;
+        if choice_type.is_variadic {
+            by_value = true;
+            field_name_tok: *Token = field.name;
+            payload_type: *Type = 0;
+            for j: i32 = 0; j < array_size(choice_type.fields); j = j + 1 {
+                cf: *Field = &choice_type.fields[j];
+                cf_name: *Token = cf.name;
+                if strcmp(cf_name.tok, field_name_tok.tok) {
+                    payload_type = &cf.type_name;
+                }
+            }
+            if payload_type == 0 {
+                compile_error(field.name, "Undefined Type in Match arm", #FILE, #LINE);
+            }
+            var_type = payload_type[0];
+        } else {
+            // TODO: do we even need this check? It'll error earlier if the arm type doesn't exist
+            exists: bool = sa_check_custom_type_exists(ast, field.name);
+            if !exists {
+                compile_error(field.name, "Undefined Type in Match arm", #FILE, #LINE);
+            }
+            // -----
+            var_type_custom: Type_Custom = Type_Custom{ field.name, 0 };
+            // the way in which we wrap this with a pointer feels very stupid
+            // var_type = Type{ var_type_custom };
+            inner: *Type = calloc(1, sizeof(Type));
+            inner_tmp: Type = Type{ var_type_custom };
+            memcpy(inner, &inner_tmp, sizeof(Type));
+            var_type_pointer: Type_Pointer = Type_Pointer{ inner };
+            tmp: Type = Type{ var_type_pointer };
+            var_type = tmp;
+        }
 
-        // rhs: &subject._X;
+        // rhs: &subject._X (or subject._X for generated variadic choices);
         var_decl: Variable_Decl_Node = Variable_Decl_Node{ subject.symbol, 0, var_type, false };
-        sa_create_match_statement_rhs(&var_decl, &field, subject.rhs, m.needs_deref);
+        sa_create_match_statement_rhs(&var_decl, &field, subject.rhs, m.needs_deref, by_value);
         decl: Decl_Node = Decl_Node{ var_decl };
         stmt_tmp: Statement = Statement{ decl };
         stmt: *Statement = calloc(1, sizeof(Statement));
@@ -1767,7 +1806,33 @@ sa_walk_expression_statement_with_block: proc(s: *State, es: *Expression_Stateme
 
             // TODO: better error message probably (do we even need this?)
             assert(choice_type != 0 && subject_type_def != 0, "", #FILE, #LINE);
+            if choice_type.is_variadic {
+                for i: i32 = 0; i < array_size(eswb.fields); i = i + 1 {
+                    arm_field: *Field = &eswb.fields[i];
+                    arm_name: *Token = arm_field.name;
+                    found_arm: bool = false;
+                    for j: i32 = 0; j < array_size(choice_type.fields); j = j + 1 {
+                        cf: *Field = &choice_type.fields[j];
+                        cf_name: *Token = cf.name;
+                        if strcmp(cf_name.tok, arm_name.tok) {
+                            found_arm = true;
+                        }
+                    }
+                    if !found_arm {
+                        arm_type: *Type = variant_type_from_label(s, arm_name);
+                        if arm_type == 0 {
+                            compile_error(arm_name, "Match arm does not name a supported variadic argument type", #FILE, #LINE);
+                        }
+                        new_tag: i32 = array_size(choice_type.fields);
+                        new_field: Field = Field{ arm_name, arm_type[0], new_tag };
+                        array_append(choice_type.fields, new_field);
+                    }
+                }
+            }
             if array_size(eswb.blocks) != array_size(choice_type.fields) {
+                if choice_type.is_variadic {
+                    compile_error(eswb.token, "Match arms are not exhaustive for variadic arguments", #FILE, #LINE);
+                }
                 compile_error(eswb.token, "match arms do not match choice type fields", #FILE, #LINE);
             }
 
@@ -1907,7 +1972,285 @@ sa_walk_block: proc(s: *State, block: *Block_Node) {
 
 }
 
+// --- Variadic argument support ---
+
+normalize_variadic_type: proc(t: *Type) -> *Type {
+    if t == 0 {
+        return 0;
+    }
+    resolved_ret: *Type = 0;
+    match tt := t {
+        Type_Unknown => {
+            if tt.resolved {
+                resolved_ret = normalize_variadic_type(tt.type_);
+            }
+        },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {}
+    }
+    if resolved_ret != 0 {
+        return resolved_ret;
+    }
+    return t;
+}
+
+variant_label_from_type: proc(t: *Type) -> string {
+    nt: *Type = normalize_variadic_type(t);
+    if nt == 0 {
+        return "";
+    }
+    label: string = "";
+    match tt := nt {
+        Type_Builtin => {
+            kind: u8 = tt.kind;
+            if kind == TYPE_U8 {
+                label = "u8";
+            } else if kind == TYPE_U16 {
+                label = "u16";
+            } else if kind == TYPE_U32 {
+                label = "u32";
+            } else if kind == TYPE_U64 {
+                label = "u64";
+            } else if kind == TYPE_I8 {
+                label = "i8";
+            } else if kind == TYPE_I16 {
+                label = "i16";
+            } else if kind == TYPE_I32 {
+                label = "i32";
+            } else if kind == TYPE_I64 {
+                label = "i64";
+            } else if kind == TYPE_BOOL {
+                label = "bool";
+            } else if kind == TYPE_STRING {
+                label = "string";
+            } else if kind == TYPE_VOID_PTR {
+                label = "void_ptr";
+            }
+        },
+        Type_Custom => {
+            name_tok: *Token = tt.name;
+            label = name_tok.tok;
+        },
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Unknown => {}
+    }
+    return label;
+}
+
+variant_type_from_label: proc(s: *State, label: *Token) -> *Type {
+    name: string = label.tok;
+    if strcmp(name, "u8") {
+        return create_type_builtin(TYPE_U8);
+    } else if strcmp(name, "u16") {
+        return create_type_builtin(TYPE_U16);
+    } else if strcmp(name, "u32") {
+        return create_type_builtin(TYPE_U32);
+    } else if strcmp(name, "u64") {
+        return create_type_builtin(TYPE_U64);
+    } else if strcmp(name, "i8") {
+        return create_type_builtin(TYPE_I8);
+    } else if strcmp(name, "i16") {
+        return create_type_builtin(TYPE_I16);
+    } else if strcmp(name, "i32") {
+        return create_type_builtin(TYPE_I32);
+    } else if strcmp(name, "i64") {
+        return create_type_builtin(TYPE_I64);
+    } else if strcmp(name, "bool") {
+        return create_type_builtin(TYPE_BOOL);
+    } else if strcmp(name, "string") {
+        return create_type_builtin(TYPE_STRING);
+    } else if strcmp(name, "void_ptr") {
+        return create_type_builtin(TYPE_VOID_PTR);
+    }
+    decl: *Type = lookup_type(s, label);
+    if decl != 0 {
+        good: bool = false;
+        match d := decl {
+            Type_Custom_Decl => { good = true; },
+            Type_Choice => { good = true; },
+            Type_Builtin => {},
+            Type_Pointer => {},
+            Type_Proc => {},
+            Type_Array => {},
+            Type_Dynamic_Array => {},
+            Type_Custom => {},
+            Type_Unknown => {}
+        }
+        if good {
+            return construct_type_custom(label);
+        }
+    }
+    return 0;
+}
+
+get_or_add_variadic_variant: proc(s: *State, ct: *Type_Choice, arg_type: *Type, err_tok: *Token) -> i32 {
+    label: string = variant_label_from_type(arg_type);
+    if label.length == 0 {
+        compile_error(err_tok, "Unsupported variadic argument type", #FILE, #LINE);
+        return 0 - 1;
+    }
+    for i: i32 = 0; i < array_size(ct.fields); i = i + 1 {
+        f: *Field = &ct.fields[i];
+        fname: *Token = f.name;
+        if strcmp(fname.tok, label) {
+            return f.tag;
+        }
+    }
+    tok_tmp: Token = create_token(0 - 1, 0 - 1, label, "generated");
+    label_tok: *Token = calloc(1, sizeof(Token));
+    memcpy(label_tok, &tok_tmp, sizeof(Token));
+    new_tag: i32 = array_size(ct.fields);
+    norm_type: *Type = normalize_variadic_type(arg_type);
+    new_field: Field = Field{ label_tok, norm_type[0], new_tag };
+    array_append(ct.fields, new_field);
+    return new_tag;
+}
+
+sa_handle_variadic_call: proc(s: *State, e: *Call_Node, proc_decl: *Variable_Decl_Node, name_tok: *Token) -> *Type {
+    proc_type: *Type_Proc = 0;
+    match pt := proc_decl.var_type {
+        Type_Proc => { proc_type = pt; },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    if proc_type == 0 {
+        panic("variadic proc type missing", #FILE, #LINE);
+    }
+    proc_args: [+]Variable_Decl_Node = proc_type.args;
+    fixed_count: i32 = array_size(proc_args);
+    call_count: i32 = array_size(e.args);
+    if call_count < fixed_count {
+        compile_error(name_tok, "Too few arguments provided in this variadic function call", #FILE, #LINE);
+    }
+    choice_tok: *Token = proc_type.variadic_choice_name;
+    choice_def: *Type = lookup_type(s, choice_tok);
+    if choice_def == 0 {
+        panic("variadic generated choice type missing", #FILE, #LINE);
+    }
+    ct: *Type_Choice = get_type_choice_inner(choice_def);
+    e.variadic_choice_name = choice_tok;
+    e.variadic_fixed_count = fixed_count;
+    e.variadic_tags = array_new(int);
+    for i: i32 = 0; i < fixed_count; i = i + 1 {
+        fixed_arg: *Expression = &e.args[i];
+        match_expression(s, fixed_arg);
+    }
+    for i: i32 = fixed_count; i < call_count; i = i + 1 {
+        varg: *Expression = &e.args[i];
+        arg_type: *Type = match_expression(s, varg);
+        if arg_type == 0 {
+            compile_error(name_tok, "Could not infer variadic argument type", #FILE, #LINE);
+        }
+        tag: i32 = get_or_add_variadic_variant(s, ct, arg_type, name_tok);
+        array_append(e.variadic_tags, tag);
+    }
+    return get_proc_return_type(proc_decl);
+}
+
+register_variadic_proc_types: proc(s: *State) {
+    ast: *Ast = s.ast;
+    rb: *Block_Node = &ast.root_block;
+    for i: i32 = 0; i < array_size(rb.statements); i = i + 1 {
+        stmt: *Statement = &rb.statements[i];
+        match st := stmt {
+            Decl_Node => {
+                decl: *Decl_Node = st;
+                match d := decl {
+                    Variable_Decl_Node => {
+                        vtype: *Type = &d.var_type;
+                        match vt := vtype {
+                            Type_Proc => {
+                                if vt.is_variadic {
+                                    choice_tok: *Token = vt.variadic_choice_name;
+                                    existing: *Type = lookup_type(s, choice_tok);
+                                    if existing == 0 {
+                                        fields: [+]Field = array_new(Field);
+                                        attrs: [+]Attribute = array_new(Attribute);
+                                        choice_decl: Type_Choice = Type_Choice{ choice_tok, fields, attrs, true };
+                                        choice_wrapped: Type = Type{ choice_decl };
+                                        array_append(ast.types, choice_wrapped);
+                                    }
+                                }
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {}
+        }
+    }
+}
+
+walk_variadic_bodies: proc(s: *State) {
+    ast: *Ast = s.ast;
+    rb: *Block_Node = &ast.root_block;
+    for i: i32 = 0; i < array_size(rb.statements); i = i + 1 {
+        stmt: *Statement = &rb.statements[i];
+        match st := stmt {
+            Decl_Node => {
+                decl: *Decl_Node = st;
+                match d := decl {
+                    Variable_Decl_Node => {
+                        vtype: *Type = &d.var_type;
+                        match vt := vtype {
+                            Type_Proc => {
+                                if vt.is_variadic && vt.block != 0 {
+                                    sa_walk_block(s, vt.block);
+                                }
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {}
+        }
+    }
+}
+
 start_analysis: proc(ast: *Ast) {
     s: State = State { 0, ast };
+    register_variadic_proc_types(&s);
     sa_walk_block(&s, &ast.root_block);
+    walk_variadic_bodies(&s);
 }

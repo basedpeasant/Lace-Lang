@@ -68,6 +68,7 @@ TK_SUB_ASSIGN:    u8 = 57;
 TK_DEREF:         u8 = 58;
 TK_CONTINUE:      u8 = 59;
 TK_CAST:          u8 = 60;
+TK_ELLIPSIS:      u8 = 61;
 
 clone_string: proc(str: string) -> string {
 	ptr: *u8;
@@ -332,6 +333,9 @@ get_tt: proc(tok: string) -> u8 {
 		}
 	}
 
+	if strcmp(tok, "...") {
+		return TK_ELLIPSIS;
+	}
 	if is_number(tok) {
 		return TK_NUMBER;
 	} else if is_valid_utf8(tok) {
@@ -511,7 +515,17 @@ tokenize: proc(src: *string, filename: string) -> [+]Token {
 				}
 				continue;
 			}
-			if is_double_delim(c, p) {
+			if c == '.' && p == '.' && i + 2 < src.length && src.ptr[i + 2] == '.' {
+				token_start_x = x;
+				sb_push(&current_string, '.');
+				sb_push(&current_string, '.');
+				sb_push(&current_string, '.');
+				x = x + 3;
+				i = i + 2;
+				token: Token = create_token(token_start_x, y, sb_to_string(&current_string), filename);
+				array_append(ret, token);
+				sb_clear(&current_string);
+			} else if is_double_delim(c, p) {
 				token_start_x = x;
 				sb_push(&current_string, c);
 				sb_push(&current_string, p);
@@ -696,6 +710,8 @@ get_tt_string_repr: proc(tt: u8) -> string {
         return "TK_CONTINUE";
     } else if tt == TK_CAST {
         return "TK_CAST";
+    } else if tt == TK_ELLIPSIS {
+        return "TK_ELLIPSIS";
     } else if tt == TK_FAT_ARROW {
         return "TK_FAT_ARROW";
 	} else {

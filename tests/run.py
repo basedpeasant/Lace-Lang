@@ -46,7 +46,7 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path) -> t
     with tempfile.TemporaryDirectory(dir=scratch_root, prefix=f"{name}-") as tmp:
         workdir = Path(tmp)
         for item in case_dir.iterdir():
-            if item.is_file() and item.name not in ("expected.stdout", "expected.exit"):
+            if item.is_file() and item.name not in ("expected.stdout", "expected.exit", "expect_compile_error.txt"):
                 shutil.copy2(item, workdir / item.name)
         if CORE.exists() and not (workdir / "core.lace").exists():
             shutil.copy2(CORE, workdir / "core.lace")
@@ -61,6 +61,17 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path) -> t
             )
         except subprocess.TimeoutExpired:
             return False, "compiler timed out"
+
+        error_expect_path = case_dir / "expect_compile_error.txt"
+        if error_expect_path.exists():
+            if comp.returncode == 0:
+                return False, "expected compilation to fail, but it succeeded"
+            needle = error_expect_path.read_text().strip()
+            combined = comp.stdout + comp.stderr
+            if needle and needle not in combined:
+                tail = "\n".join(combined.splitlines()[-25:])
+                return False, f"compiler error did not contain {needle!r}:\n{tail}"
+            return True, ""
 
         if comp.returncode != 0:
             tail = "\n".join((comp.stdout + comp.stderr).splitlines()[-25:])

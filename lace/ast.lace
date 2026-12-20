@@ -54,7 +54,8 @@ Type_Builtin: type struct {
 Type_Choice: type struct {
     name: *Token,
     fields: [+]Field,
-	attributes: [+]Attribute
+	attributes: [+]Attribute,
+    is_variadic: bool
 }
 
 Return_Node: type struct {
@@ -76,7 +77,10 @@ Type_Proc: type struct {
     is_generic: bool,
     generic_type_symbols: [+]*Token,
     // for static analysis
-    new_name: *Token
+    new_name: *Token,
+    is_variadic: bool,
+    variadic_param: *Token,
+    variadic_choice_name: *Token
 }
 
 Type_Array: type struct {
@@ -87,7 +91,8 @@ Type_Array: type struct {
 
 Type_Dynamic_Array: type struct {
     array_type: *Type,	
-    attributes: [+]Attribute
+    attributes: [+]Attribute,
+    is_variadic: bool
 }
 
 Type_Pointer: type struct {
@@ -201,7 +206,10 @@ Binary_Node: type struct {
 Call_Node: type struct {
     name: *Token,
     args: [+]Expression,
-    new_name: *string // this is for if there is a name change required for generics
+    new_name: *string, // this is for if there is a name change required for generics
+    variadic_choice_name: *Token,
+    variadic_fixed_count: i32,
+    variadic_tags: [+]i32
 }
 
 Struct_Init_Node: type struct {
@@ -289,7 +297,10 @@ Proc_Header_Node: type struct {
 	args: [+]Variable_Decl_Node,
 	return_type: *Type,
 	attributes: [+]Attribute,
-    is_generic: bool
+    is_generic: bool,
+    is_variadic: bool,
+    variadic_param: *Token,
+    variadic_choice_name: *Token
 }
 
 Decl_Node: type choice {
@@ -646,6 +657,8 @@ extract_type: proc(ast: *Ast) -> Type {
 		attributes: [+]Attribute; //TODO: need to populate as well
         default_vals: [+]Expression;
 		args: [+]Variable_Decl_Node;
+        is_variadic: bool = false;
+        variadic_param: *Token = 0;
         for true {
             current_token = get_current_token(ast);
             if current_token.tt == TK_CLOSE_PAREN {
@@ -658,14 +671,25 @@ extract_type: proc(ast: *Ast) -> Type {
             advance(ast);
             ast_match(ast, TK_COLON, #FILE, #LINE);
             advance(ast);
-            var_decl: Variable_Decl_Node = Variable_Decl_Node{ symbol, 0, extract_type(ast), true };
             current_token = get_current_token(ast);
-            if current_token.tt == TK_ASSIGN {
+            if current_token.tt == TK_ELLIPSIS {
+                is_variadic = true;
+                variadic_param = symbol;
                 advance(ast);
-                default_val: Expression = ast_create_expr(ast, ast.current_scope, false);
-                array_append(default_vals, default_val);
+                current_token = get_current_token(ast);
+                if current_token.tt != TK_CLOSE_PAREN {
+                    compile_error(current_token, "variadic parameter must be the last parameter", #FILE, #LINE);
+                }
+            } else {
+                var_decl: Variable_Decl_Node = Variable_Decl_Node{ symbol, 0, extract_type(ast), true };
+                current_token = get_current_token(ast);
+                if current_token.tt == TK_ASSIGN {
+                    advance(ast);
+                    default_val: Expression = ast_create_expr(ast, ast.current_scope, false);
+                    array_append(default_vals, default_val);
+                }
+                array_append(args, var_decl);
             }
-            array_append(args, var_decl);
         }
 		ast_match(ast, TK_CLOSE_PAREN, #FILE, #LINE);
 		advance(ast);
@@ -713,6 +737,9 @@ extract_type: proc(ast: *Ast) -> Type {
             default_vals, 
             is_generic, 
             generic_type_symbols,
+            0,
+            is_variadic,
+            variadic_param,
             0
         };
 		ret: Type = Type { proc_type };
@@ -817,7 +844,7 @@ extract_type: proc(ast: *Ast) -> Type {
             }
 			ast_match(ast, TK_CLOSE_CURLY, #FILE, #LINE);
 			// TODO: Attributes
-			choice_type: Type_Choice = Type_Choice{ 0, fields, array_new(Attribute) };
+			choice_type: Type_Choice = Type_Choice{ 0, fields, array_new(Attribute), false };
 			ret: Type = Type{ choice_type }; // set the name later after extract_type
 			return ret;
         } else {
@@ -843,7 +870,7 @@ extract_type: proc(ast: *Ast) -> Type {
             array_type_tmp: Type = extract_type(ast);
             array_type: *Type = calloc(1, sizeof(Type));
             memcpy(array_type, &array_type_tmp, sizeof(Type));
-            array: Type_Dynamic_Array = Type_Dynamic_Array{ array_type, array_new(Attribute) };
+            array: Type_Dynamic_Array = Type_Dynamic_Array{ array_type, array_new(Attribute), false };
             ret: Type = Type{ array };
             return ret;
         } else if current_token.tt == TK_CLOSE_SQUARE {
@@ -1061,7 +1088,7 @@ parse_primary: proc(ast: *Ast, scope: u32, in_if: bool) -> Expression {
             }
             ast_match(ast, TK_CLOSE_PAREN, #FILE, #LINE);
             advance(ast);
-            call: Call_Node = Call_Node{ name, args, 0 };
+            call: Call_Node = Call_Node{ name, args, 0, 0, 0, 0 };
             ret: Expression = Expression{ call };
             return ret;
         } else if peek.tt == TK_OPEN_CURLY && !in_if {
@@ -1632,6 +1659,18 @@ add_current_directory: proc(ast: *Ast, filename: string) -> string {
     return ret;
 }
 
+make_variadic_choice_name: proc(proc_name: *Token) -> *Token {
+    sb: String_Builder;
+    sb_push_str(&sb, "__lace_variadic_");
+    sb_push_str(&sb, proc_name.tok);
+    name_str: string = sb_to_string(&sb);
+    sb_free(&sb);
+    tok_tmp: Token = create_token(0 - 1, 0 - 1, name_str, "generated");
+    ret: *Token = calloc(1, sizeof(Token));
+    memcpy(ret, &tok_tmp, sizeof(Token));
+    return ret;
+}
+
 // returns a malloc'd expression for prolonged use
 // TODO: need to figure out this memory situation (i.e. sort out allocs)
 allocate_expression: proc(expr: *Expression) -> *Expression {
@@ -1671,12 +1710,34 @@ create_statement: proc(ast: *Ast, scope: u32) -> *Statement {
                 },
                 Type_Proc => {
                     type_.name = name;
+                    if type_.is_variadic {
+                        if type_.block == 0 {
+                            compile_error(name, "variadic procedures must have a body", #FILE, #LINE);
+                        }
+                        choice_name_tok: *Token = make_variadic_choice_name(name);
+                        type_.variadic_choice_name = choice_name_tok;
+                        inner_custom: Type_Custom = Type_Custom{ choice_name_tok, array_new(Attribute) };
+                        inner_type: *Type = calloc(1, sizeof(Type));
+                        inner_tmp: Type = Type{ inner_custom };
+                        memcpy(inner_type, &inner_tmp, sizeof(Type));
+                        dyn: Type_Dynamic_Array = Type_Dynamic_Array{ inner_type, array_new(Attribute), true };
+                        dyn_type: Type = Type{ dyn };
+                        vp: *Token = type_.variadic_param;
+                        vp_decl: Variable_Decl_Node = Variable_Decl_Node{ vp, 0, dyn_type, true };
+                        blk: *Block_Node = type_.block;
+                        scopes_tmp: [+]Scope = ast.scopes;
+                        proc_scope: *Scope = &scopes_tmp[blk.scope];
+                        array_append(proc_scope.map, vp_decl);
+                    }
                     proc_header: Proc_Header_Node = Proc_Header_Node{ 
                         name, 
                         type_.args, 
                         type_.return_type,
                         type_.attributes,
-                        type_.is_generic
+                        type_.is_generic,
+                        type_.is_variadic,
+                        type_.variadic_param,
+                        type_.variadic_choice_name
                     };
                     array_append(ast.procs, proc_header);
                     rhs_check = false;

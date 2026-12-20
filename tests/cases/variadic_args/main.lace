@@ -1,0 +1,34 @@
+include "core.lace";
+
+Point: type struct {
+    x: i32,
+    y: i32
+}
+
+show: proc(tag: string, args: ...) {
+    printf("[%s]\n".ptr, tag.ptr);
+    for i: i32 = 0; i < array_size(args); i = i + 1 {
+        match v := args[i] {
+            i32 => {
+                printf("i32:%d\n".ptr, v);
+            },
+            i64 => {
+                printf("i64:%d\n".ptr, v);
+            },
+            string => {
+                printf("str:%s\n".ptr, v.ptr);
+            },
+            Point => {
+                printf("point:%d,%d\n".ptr, v.x, v.y);
+            }
+        }
+    }
+}
+
+main: proc() {
+    n: i32 = 34;
+    p: Point = Point{ 7, 9 };
+    show("mixed", n, "LOL");
+    show("point", p);
+    show("empty");
+}

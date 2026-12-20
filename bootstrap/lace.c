@@ -97,6 +97,7 @@ struct Type_Choice {
     Token* name;
     Field* fields;
     Attribute* attributes;
+    bool is_variadic;
 };
 struct Return_Node {
     Expression* expr;
@@ -115,6 +116,9 @@ struct Type_Proc {
     bool is_generic;
     Token** generic_type_symbols;
     Token* new_name;
+    bool is_variadic;
+    Token* variadic_param;
+    Token* variadic_choice_name;
 };
 struct Type_Array {
     Expression* size;
@@ -124,6 +128,7 @@ struct Type_Array {
 struct Type_Dynamic_Array {
     Type* array_type;
     Attribute* attributes;
+    bool is_variadic;
 };
 struct Type_Pointer {
     Type* inner;
@@ -190,6 +195,9 @@ struct Call_Node {
     Token* name;
     Expression* args;
     string* new_name;
+    Token* variadic_choice_name;
+    int variadic_fixed_count;
+    int* variadic_tags;
 };
 struct Struct_Init_Node {
     Token* name;
@@ -259,6 +267,9 @@ struct Proc_Header_Node {
     Type* return_type;
     Attribute* attributes;
     bool is_generic;
+    bool is_variadic;
+    Token* variadic_param;
+    Token* variadic_choice_name;
 };
 struct Decl_Node {
     int _tag;
@@ -317,6 +328,8 @@ struct Generator {
     Type* types;
     int indentation_level;
     string main_declaration;
+    bool in_variadic_proc;
+    string variadic_param_name;
 };
 extern int write(int fd, unsigned char* buf, int count);
 extern void exit(int code);
@@ -398,6 +411,7 @@ If_Node ast_create_if(Ast* ast, unsigned int scope);
 bool is_operator(Token* token);
 Statement* copy_statement(Statement stmt);
 string add_current_directory(Ast* ast, string filename);
+Token* make_variadic_choice_name(Token* proc_name);
 Expression* allocate_expression(Expression* expr);
 Statement* create_statement(Ast* ast, unsigned int scope);
 Block_Node create_block(Ast* ast, bool root, unsigned int parent_scope, unsigned int reserve);
@@ -459,13 +473,20 @@ Type_Choice* get_type_choice_inner(Type* type_choice);
 Type_Custom* get_custom_type_from_pointer_inner(Type_Pointer* type_pointer);
 Type_Choice* get_choice_type_from_pointer_inner(Type_Pointer* type_pointer);
 bool sa_check_custom_type_exists(Ast* ast, Token* type_name);
-void sa_create_match_statement_rhs(Variable_Decl_Node* var_decl, Field* field, Expression* subject_rhs, bool needs_deref);
+void sa_create_match_statement_rhs(Variable_Decl_Node* var_decl, Field* field, Expression* subject_rhs, bool needs_deref, bool by_value);
 void sa_add_statement_to_match_blocks(Ast* ast, Match_Node* m, Type_Choice* choice_type);
 void sa_walk_statement(State* s, Statement* statement_);
 void sa_walk_if_node(State* s, If_Node* if_node);
 void sa_walk_expression_statement_with_block(State* s, Expression_Statement_With_Block* es);
 void sa_check_call_result_is_used(State* s, Expression* expr);
 void sa_walk_block(State* s, Block_Node* block);
+Type* normalize_variadic_type(Type* t);
+string variant_label_from_type(Type* t);
+Type* variant_type_from_label(State* s, Token* label);
+int get_or_add_variadic_variant(State* s, Type_Choice* ct, Type* arg_type, Token* err_tok);
+Type* sa_handle_variadic_call(State* s, Call_Node* e, Variable_Decl_Node* proc_decl, Token* name_tok);
+void register_variadic_proc_types(State* s);
+void walk_variadic_bodies(State* s);
 void start_analysis(Ast* ast);
 void generate_types(Generator* g);
 void write_start(Generator* g);
@@ -527,431 +548,431 @@ static string s23 = {6, (char[6]){'c', 'h', 'o', 'i', 'c', 'e'}};
 static string s24 = {8, (char[8]){'c', 'o', 'n', 't', 'i', 'n', 'u', 'e'}};
 static string s25 = {4, (char[4]){'c', 'a', 's', 't'}};
 static string s26 = {5, (char[5]){'b', 'r', 'e', 'a', 'k'}};
-static string s27 = {31, (char[31]){'u', 'n', 'r', 'e', 'a', 'c', 'h', 'a', 'b', 'l', 'e', ' ', '(', 'i', 'n', ' ', 'd', 'i', 'r', 'e', 'c', 't', 'i', 'v', 'e', ' ', 'l', 'o', 'o', 'p', ')'}};
-static string s28 = {13, (char[13]){'t', 'o', 'k', 'e', 'n', 'i', 'z', 'e', '.', 'l', 'a', 'c', 'e'}};
-static string s29 = {4, (char[4]){'F', 'I', 'L', 'E'}};
-static string s30 = {4, (char[4]){'L', 'I', 'N', 'E'}};
-static string s31 = {2, (char[2]){'%', 'd'}};
-static string s32 = {2, (char[2]){'%', 's'}};
-static string s33 = {36, (char[36]){'N', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', 'd', 'i', 'r', 'e', 'c', 't', 'i', 'v', 'e', ' ', 'f', 'o', 'r', ' ', 't', 'h', 'i', 's', ':', ' '}};
-static string s34 = {13, (char[13]){'t', 'o', 'k', 'e', 'n', 'i', 'z', 'e', '.', 'l', 'a', 'c', 'e'}};
-static string s35 = {10, (char[10]){'T', 'K', '_', 'U', 'N', 'K', 'N', 'O', 'W', 'N'}};
-static string s36 = {5, (char[5]){'T', 'K', '_', 'A', 'T'}};
-static string s37 = {7, (char[7]){'T', 'K', '_', 'P', 'L', 'U', 'S'}};
-static string s38 = {6, (char[6]){'T', 'K', '_', 'S', 'U', 'B'}};
-static string s39 = {7, (char[7]){'T', 'K', '_', 'S', 'T', 'A', 'R'}};
-static string s40 = {8, (char[8]){'T', 'K', '_', 'S', 'L', 'A', 'S', 'H'}};
-static string s41 = {10, (char[10]){'T', 'K', '_', 'P', 'E', 'R', 'C', 'E', 'N', 'T'}};
-static string s42 = {12, (char[12]){'T', 'K', '_', 'S', 'E', 'M', 'I', 'C', 'O', 'L', 'O', 'N'}};
-static string s43 = {8, (char[8]){'T', 'K', '_', 'A', 'R', 'R', 'O', 'W'}};
-static string s44 = {8, (char[8]){'T', 'K', '_', 'C', 'O', 'L', 'O', 'N'}};
-static string s45 = {15, (char[15]){'T', 'K', '_', 'D', 'O', 'U', 'B', 'L', 'E', '_', 'C', 'O', 'L', 'O', 'N'}};
-static string s46 = {12, (char[12]){'T', 'K', '_', 'A', 'M', 'P', 'E', 'R', 'S', 'A', 'N', 'D'}};
-static string s47 = {15, (char[15]){'T', 'K', '_', 'D', 'O', 'U', 'B', 'L', 'E', '_', 'Q', 'U', 'O', 'T', 'E'}};
-static string s48 = {15, (char[15]){'T', 'K', '_', 'S', 'I', 'N', 'G', 'L', 'E', '_', 'Q', 'U', 'O', 'T', 'E'}};
-static string s49 = {6, (char[6]){'T', 'K', '_', 'D', 'O', 'T'}};
-static string s50 = {6, (char[6]){'T', 'K', '_', 'H', 'A', 'T'}};
-static string s51 = {8, (char[8]){'T', 'K', '_', 'C', 'O', 'M', 'M', 'A'}};
-static string s52 = {5, (char[5]){'T', 'K', '_', 'O', 'R'}};
-static string s53 = {13, (char[13]){'T', 'K', '_', 'L', 'O', 'G', 'I', 'C', 'A', 'L', '_', 'O', 'R'}};
-static string s54 = {14, (char[14]){'T', 'K', '_', 'L', 'O', 'G', 'I', 'C', 'A', 'L', '_', 'A', 'N', 'D'}};
-static string s55 = {8, (char[8]){'T', 'K', '_', 'E', 'Q', 'U', 'A', 'L'}};
-static string s56 = {12, (char[12]){'T', 'K', '_', 'N', 'O', 'T', '_', 'E', 'Q', 'U', 'A', 'L'}};
-static string s57 = {5, (char[5]){'T', 'K', '_', 'L', 'T'}};
-static string s58 = {6, (char[6]){'T', 'K', '_', 'L', 'T', 'E'}};
-static string s59 = {15, (char[15]){'T', 'K', '_', 'S', 'H', 'O', 'R', 'T', '_', 'A', 'S', 'S', 'I', 'G', 'N'}};
-static string s60 = {9, (char[9]){'T', 'K', '_', 'A', 'S', 'S', 'I', 'G', 'N'}};
-static string s61 = {5, (char[5]){'T', 'K', '_', 'G', 'T'}};
-static string s62 = {6, (char[6]){'T', 'K', '_', 'G', 'T', 'E'}};
-static string s63 = {6, (char[6]){'T', 'K', '_', 'N', 'O', 'T'}};
-static string s64 = {13, (char[13]){'T', 'K', '_', 'O', 'P', 'E', 'N', '_', 'P', 'A', 'R', 'E', 'N'}};
-static string s65 = {14, (char[14]){'T', 'K', '_', 'C', 'L', 'O', 'S', 'E', '_', 'P', 'A', 'R', 'E', 'N'}};
-static string s66 = {13, (char[13]){'T', 'K', '_', 'O', 'P', 'E', 'N', '_', 'C', 'U', 'R', 'L', 'Y'}};
-static string s67 = {14, (char[14]){'T', 'K', '_', 'C', 'L', 'O', 'S', 'E', '_', 'C', 'U', 'R', 'L', 'Y'}};
-static string s68 = {14, (char[14]){'T', 'K', '_', 'O', 'P', 'E', 'N', '_', 'S', 'Q', 'U', 'A', 'R', 'E'}};
-static string s69 = {15, (char[15]){'T', 'K', '_', 'C', 'L', 'O', 'S', 'E', '_', 'S', 'Q', 'U', 'A', 'R', 'E'}};
-static string s70 = {7, (char[7]){'T', 'K', '_', 'T', 'Y', 'P', 'E'}};
-static string s71 = {9, (char[9]){'T', 'K', '_', 'S', 'T', 'R', 'U', 'C', 'T'}};
-static string s72 = {9, (char[9]){'T', 'K', '_', 'I', 'M', 'P', 'O', 'R', 'T'}};
-static string s73 = {8, (char[8]){'T', 'K', '_', 'D', 'E', 'F', 'E', 'R'}};
-static string s74 = {6, (char[6]){'T', 'K', '_', 'F', 'O', 'R'}};
-static string s75 = {5, (char[5]){'T', 'K', '_', 'I', 'N'}};
-static string s76 = {5, (char[5]){'T', 'K', '_', 'I', 'F'}};
-static string s77 = {7, (char[7]){'T', 'K', '_', 'E', 'L', 'S', 'E'}};
-static string s78 = {7, (char[7]){'T', 'K', '_', 'P', 'R', 'O', 'C'}};
-static string s79 = {9, (char[9]){'T', 'K', '_', 'R', 'E', 'T', 'U', 'R', 'N'}};
-static string s80 = {10, (char[10]){'T', 'K', '_', 'I', 'N', 'C', 'L', 'U', 'D', 'E'}};
-static string s81 = {7, (char[7]){'T', 'K', '_', 'W', 'O', 'R', 'D'}};
-static string s82 = {9, (char[9]){'T', 'K', '_', 'N', 'U', 'M', 'B', 'E', 'R'}};
-static string s83 = {8, (char[8]){'T', 'K', '_', 'B', 'R', 'E', 'A', 'K'}};
-static string s84 = {9, (char[9]){'T', 'K', '_', 'C', 'H', 'O', 'I', 'C', 'E'}};
-static string s85 = {8, (char[8]){'T', 'K', '_', 'M', 'A', 'T', 'C', 'H'}};
-static string s86 = {13, (char[13]){'T', 'K', '_', 'L', 'E', 'F', 'T', '_', 'S', 'H', 'I', 'F', 'T'}};
-static string s87 = {14, (char[14]){'T', 'K', '_', 'R', 'I', 'G', 'H', 'T', '_', 'S', 'H', 'I', 'F', 'T'}};
-static string s88 = {8, (char[8]){'T', 'K', '_', 'T', 'I', 'L', 'D', 'E'}};
-static string s89 = {13, (char[13]){'T', 'K', '_', 'A', 'D', 'D', '_', 'A', 'S', 'S', 'I', 'G', 'N'}};
-static string s90 = {13, (char[13]){'T', 'K', '_', 'S', 'U', 'B', '_', 'A', 'S', 'S', 'I', 'G', 'N'}};
-static string s91 = {8, (char[8]){'T', 'K', '_', 'D', 'E', 'R', 'E', 'F'}};
-static string s92 = {11, (char[11]){'T', 'K', '_', 'C', 'O', 'N', 'T', 'I', 'N', 'U', 'E'}};
-static string s93 = {7, (char[7]){'T', 'K', '_', 'C', 'A', 'S', 'T'}};
-static string s94 = {12, (char[12]){'T', 'K', '_', 'F', 'A', 'T', '_', 'A', 'R', 'R', 'O', 'W'}};
-static string s95 = {4, (char[4]){'%', 'd', '\n'}};
-static string s96 = {32, (char[32]){'u', 'n', 'r', 'e', 'a', 'c', 'h', 'a', 'b', 'l', 'e', ' ', '(', 'g', 'e', 't', '_', 't', 't', '_', 's', 't', 'r', 'i', 'n', 'g', '_', 'r', 'e', 'p', 'r', ')'}};
-static string s97 = {13, (char[13]){'t', 'o', 'k', 'e', 'n', 'i', 'z', 'e', '.', 'l', 'a', 'c', 'e'}};
-static string s98 = {39, (char[39]){'[', 'D', 'E', 'B', 'U', 'G', ']', ':', ':', '=', '>', ' ', 'T', 'o', 'k', 'e', 'n', ':', ' ', '%', 's', ' ', '[', '%', 's', ']', '(', '%', 'd', ':', '%', 'd', ')', '(', '%', 's', ')', '\n'}};
-static string s99 = {27, (char[27]){'T', 'o', 'k', 'e', 'n', ':', ' ', '%', 's', ' ', '[', '%', 's', ']', '(', '%', 'd', ':', '%', 'd', ')', '(', '%', 's', ')', '\n'}};
-static string s100 = {9, (char[9]){'E', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' '}};
-static string s101 = {9, (char[9]){' ', 'b', 'u', 't', ' ', 'g', 'o', 't', ' '}};
-static string s102 = {3, (char[3]){' ', '(', '\''}};
-static string s103 = {2, (char[2]){'\'', ')'}};
-static string s104 = {14, (char[14]){'D', 'E', 'B', 'U', 'G', ':', ' ', '%', 's', ':', '%', 'd', '\n'}};
-static string s105 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s106 = {2, (char[2]){'u', '8'}};
-static string s107 = {3, (char[3]){'u', '1', '6'}};
-static string s108 = {3, (char[3]){'u', '3', '2'}};
-static string s109 = {3, (char[3]){'u', '6', '4'}};
-static string s110 = {2, (char[2]){'i', '8'}};
-static string s111 = {3, (char[3]){'i', '1', '6'}};
-static string s112 = {3, (char[3]){'i', '3', '2'}};
-static string s113 = {3, (char[3]){'i', '6', '4'}};
-static string s114 = {6, (char[6]){'s', 't', 'r', 'i', 'n', 'g'}};
-static string s115 = {4, (char[4]){'b', 'o', 'o', 'l'}};
-static string s116 = {5, (char[5]){'v', 'o', 'i', 'd', '*'}};
-static string s117 = {6, (char[6]){'\n', '%', 'd', '\n'}};
-static string s118 = {42, (char[42]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 's', 't', 'r', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n'}};
-static string s119 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s120 = {39, (char[39]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 's', 't', 'r', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'r', 'o', 'c'}};
+static string s27 = {3, (char[3]){'.', '.', '.'}};
+static string s28 = {31, (char[31]){'u', 'n', 'r', 'e', 'a', 'c', 'h', 'a', 'b', 'l', 'e', ' ', '(', 'i', 'n', ' ', 'd', 'i', 'r', 'e', 'c', 't', 'i', 'v', 'e', ' ', 'l', 'o', 'o', 'p', ')'}};
+static string s29 = {13, (char[13]){'t', 'o', 'k', 'e', 'n', 'i', 'z', 'e', '.', 'l', 'a', 'c', 'e'}};
+static string s30 = {4, (char[4]){'F', 'I', 'L', 'E'}};
+static string s31 = {4, (char[4]){'L', 'I', 'N', 'E'}};
+static string s32 = {2, (char[2]){'%', 'd'}};
+static string s33 = {2, (char[2]){'%', 's'}};
+static string s34 = {36, (char[36]){'N', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', 'd', 'i', 'r', 'e', 'c', 't', 'i', 'v', 'e', ' ', 'f', 'o', 'r', ' ', 't', 'h', 'i', 's', ':', ' '}};
+static string s35 = {13, (char[13]){'t', 'o', 'k', 'e', 'n', 'i', 'z', 'e', '.', 'l', 'a', 'c', 'e'}};
+static string s36 = {10, (char[10]){'T', 'K', '_', 'U', 'N', 'K', 'N', 'O', 'W', 'N'}};
+static string s37 = {5, (char[5]){'T', 'K', '_', 'A', 'T'}};
+static string s38 = {7, (char[7]){'T', 'K', '_', 'P', 'L', 'U', 'S'}};
+static string s39 = {6, (char[6]){'T', 'K', '_', 'S', 'U', 'B'}};
+static string s40 = {7, (char[7]){'T', 'K', '_', 'S', 'T', 'A', 'R'}};
+static string s41 = {8, (char[8]){'T', 'K', '_', 'S', 'L', 'A', 'S', 'H'}};
+static string s42 = {10, (char[10]){'T', 'K', '_', 'P', 'E', 'R', 'C', 'E', 'N', 'T'}};
+static string s43 = {12, (char[12]){'T', 'K', '_', 'S', 'E', 'M', 'I', 'C', 'O', 'L', 'O', 'N'}};
+static string s44 = {8, (char[8]){'T', 'K', '_', 'A', 'R', 'R', 'O', 'W'}};
+static string s45 = {8, (char[8]){'T', 'K', '_', 'C', 'O', 'L', 'O', 'N'}};
+static string s46 = {15, (char[15]){'T', 'K', '_', 'D', 'O', 'U', 'B', 'L', 'E', '_', 'C', 'O', 'L', 'O', 'N'}};
+static string s47 = {12, (char[12]){'T', 'K', '_', 'A', 'M', 'P', 'E', 'R', 'S', 'A', 'N', 'D'}};
+static string s48 = {15, (char[15]){'T', 'K', '_', 'D', 'O', 'U', 'B', 'L', 'E', '_', 'Q', 'U', 'O', 'T', 'E'}};
+static string s49 = {15, (char[15]){'T', 'K', '_', 'S', 'I', 'N', 'G', 'L', 'E', '_', 'Q', 'U', 'O', 'T', 'E'}};
+static string s50 = {6, (char[6]){'T', 'K', '_', 'D', 'O', 'T'}};
+static string s51 = {6, (char[6]){'T', 'K', '_', 'H', 'A', 'T'}};
+static string s52 = {8, (char[8]){'T', 'K', '_', 'C', 'O', 'M', 'M', 'A'}};
+static string s53 = {5, (char[5]){'T', 'K', '_', 'O', 'R'}};
+static string s54 = {13, (char[13]){'T', 'K', '_', 'L', 'O', 'G', 'I', 'C', 'A', 'L', '_', 'O', 'R'}};
+static string s55 = {14, (char[14]){'T', 'K', '_', 'L', 'O', 'G', 'I', 'C', 'A', 'L', '_', 'A', 'N', 'D'}};
+static string s56 = {8, (char[8]){'T', 'K', '_', 'E', 'Q', 'U', 'A', 'L'}};
+static string s57 = {12, (char[12]){'T', 'K', '_', 'N', 'O', 'T', '_', 'E', 'Q', 'U', 'A', 'L'}};
+static string s58 = {5, (char[5]){'T', 'K', '_', 'L', 'T'}};
+static string s59 = {6, (char[6]){'T', 'K', '_', 'L', 'T', 'E'}};
+static string s60 = {15, (char[15]){'T', 'K', '_', 'S', 'H', 'O', 'R', 'T', '_', 'A', 'S', 'S', 'I', 'G', 'N'}};
+static string s61 = {9, (char[9]){'T', 'K', '_', 'A', 'S', 'S', 'I', 'G', 'N'}};
+static string s62 = {5, (char[5]){'T', 'K', '_', 'G', 'T'}};
+static string s63 = {6, (char[6]){'T', 'K', '_', 'G', 'T', 'E'}};
+static string s64 = {6, (char[6]){'T', 'K', '_', 'N', 'O', 'T'}};
+static string s65 = {13, (char[13]){'T', 'K', '_', 'O', 'P', 'E', 'N', '_', 'P', 'A', 'R', 'E', 'N'}};
+static string s66 = {14, (char[14]){'T', 'K', '_', 'C', 'L', 'O', 'S', 'E', '_', 'P', 'A', 'R', 'E', 'N'}};
+static string s67 = {13, (char[13]){'T', 'K', '_', 'O', 'P', 'E', 'N', '_', 'C', 'U', 'R', 'L', 'Y'}};
+static string s68 = {14, (char[14]){'T', 'K', '_', 'C', 'L', 'O', 'S', 'E', '_', 'C', 'U', 'R', 'L', 'Y'}};
+static string s69 = {14, (char[14]){'T', 'K', '_', 'O', 'P', 'E', 'N', '_', 'S', 'Q', 'U', 'A', 'R', 'E'}};
+static string s70 = {15, (char[15]){'T', 'K', '_', 'C', 'L', 'O', 'S', 'E', '_', 'S', 'Q', 'U', 'A', 'R', 'E'}};
+static string s71 = {7, (char[7]){'T', 'K', '_', 'T', 'Y', 'P', 'E'}};
+static string s72 = {9, (char[9]){'T', 'K', '_', 'S', 'T', 'R', 'U', 'C', 'T'}};
+static string s73 = {9, (char[9]){'T', 'K', '_', 'I', 'M', 'P', 'O', 'R', 'T'}};
+static string s74 = {8, (char[8]){'T', 'K', '_', 'D', 'E', 'F', 'E', 'R'}};
+static string s75 = {6, (char[6]){'T', 'K', '_', 'F', 'O', 'R'}};
+static string s76 = {5, (char[5]){'T', 'K', '_', 'I', 'N'}};
+static string s77 = {5, (char[5]){'T', 'K', '_', 'I', 'F'}};
+static string s78 = {7, (char[7]){'T', 'K', '_', 'E', 'L', 'S', 'E'}};
+static string s79 = {7, (char[7]){'T', 'K', '_', 'P', 'R', 'O', 'C'}};
+static string s80 = {9, (char[9]){'T', 'K', '_', 'R', 'E', 'T', 'U', 'R', 'N'}};
+static string s81 = {10, (char[10]){'T', 'K', '_', 'I', 'N', 'C', 'L', 'U', 'D', 'E'}};
+static string s82 = {7, (char[7]){'T', 'K', '_', 'W', 'O', 'R', 'D'}};
+static string s83 = {9, (char[9]){'T', 'K', '_', 'N', 'U', 'M', 'B', 'E', 'R'}};
+static string s84 = {8, (char[8]){'T', 'K', '_', 'B', 'R', 'E', 'A', 'K'}};
+static string s85 = {9, (char[9]){'T', 'K', '_', 'C', 'H', 'O', 'I', 'C', 'E'}};
+static string s86 = {8, (char[8]){'T', 'K', '_', 'M', 'A', 'T', 'C', 'H'}};
+static string s87 = {13, (char[13]){'T', 'K', '_', 'L', 'E', 'F', 'T', '_', 'S', 'H', 'I', 'F', 'T'}};
+static string s88 = {14, (char[14]){'T', 'K', '_', 'R', 'I', 'G', 'H', 'T', '_', 'S', 'H', 'I', 'F', 'T'}};
+static string s89 = {8, (char[8]){'T', 'K', '_', 'T', 'I', 'L', 'D', 'E'}};
+static string s90 = {13, (char[13]){'T', 'K', '_', 'A', 'D', 'D', '_', 'A', 'S', 'S', 'I', 'G', 'N'}};
+static string s91 = {13, (char[13]){'T', 'K', '_', 'S', 'U', 'B', '_', 'A', 'S', 'S', 'I', 'G', 'N'}};
+static string s92 = {8, (char[8]){'T', 'K', '_', 'D', 'E', 'R', 'E', 'F'}};
+static string s93 = {11, (char[11]){'T', 'K', '_', 'C', 'O', 'N', 'T', 'I', 'N', 'U', 'E'}};
+static string s94 = {7, (char[7]){'T', 'K', '_', 'C', 'A', 'S', 'T'}};
+static string s95 = {11, (char[11]){'T', 'K', '_', 'E', 'L', 'L', 'I', 'P', 'S', 'I', 'S'}};
+static string s96 = {12, (char[12]){'T', 'K', '_', 'F', 'A', 'T', '_', 'A', 'R', 'R', 'O', 'W'}};
+static string s97 = {4, (char[4]){'%', 'd', '\n'}};
+static string s98 = {32, (char[32]){'u', 'n', 'r', 'e', 'a', 'c', 'h', 'a', 'b', 'l', 'e', ' ', '(', 'g', 'e', 't', '_', 't', 't', '_', 's', 't', 'r', 'i', 'n', 'g', '_', 'r', 'e', 'p', 'r', ')'}};
+static string s99 = {13, (char[13]){'t', 'o', 'k', 'e', 'n', 'i', 'z', 'e', '.', 'l', 'a', 'c', 'e'}};
+static string s100 = {39, (char[39]){'[', 'D', 'E', 'B', 'U', 'G', ']', ':', ':', '=', '>', ' ', 'T', 'o', 'k', 'e', 'n', ':', ' ', '%', 's', ' ', '[', '%', 's', ']', '(', '%', 'd', ':', '%', 'd', ')', '(', '%', 's', ')', '\n'}};
+static string s101 = {27, (char[27]){'T', 'o', 'k', 'e', 'n', ':', ' ', '%', 's', ' ', '[', '%', 's', ']', '(', '%', 'd', ':', '%', 'd', ')', '(', '%', 's', ')', '\n'}};
+static string s102 = {9, (char[9]){'E', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' '}};
+static string s103 = {9, (char[9]){' ', 'b', 'u', 't', ' ', 'g', 'o', 't', ' '}};
+static string s104 = {3, (char[3]){' ', '(', '\''}};
+static string s105 = {2, (char[2]){'\'', ')'}};
+static string s106 = {14, (char[14]){'D', 'E', 'B', 'U', 'G', ':', ' ', '%', 's', ':', '%', 'd', '\n'}};
+static string s107 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s108 = {2, (char[2]){'u', '8'}};
+static string s109 = {3, (char[3]){'u', '1', '6'}};
+static string s110 = {3, (char[3]){'u', '3', '2'}};
+static string s111 = {3, (char[3]){'u', '6', '4'}};
+static string s112 = {2, (char[2]){'i', '8'}};
+static string s113 = {3, (char[3]){'i', '1', '6'}};
+static string s114 = {3, (char[3]){'i', '3', '2'}};
+static string s115 = {3, (char[3]){'i', '6', '4'}};
+static string s116 = {6, (char[6]){'s', 't', 'r', 'i', 'n', 'g'}};
+static string s117 = {4, (char[4]){'b', 'o', 'o', 'l'}};
+static string s118 = {5, (char[5]){'v', 'o', 'i', 'd', '*'}};
+static string s119 = {6, (char[6]){'\n', '%', 'd', '\n'}};
+static string s120 = {42, (char[42]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 's', 't', 'r', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n'}};
 static string s121 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s122 = {40, (char[40]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 's', 't', 'r', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y'}};
+static string s122 = {39, (char[39]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 's', 't', 'r', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'r', 'o', 'c'}};
 static string s123 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s124 = {41, (char[41]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 's', 't', 'r', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
+static string s124 = {40, (char[40]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 's', 't', 'r', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y'}};
 static string s125 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s126 = {46, (char[46]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 's', 't', 'r', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l'}};
+static string s126 = {41, (char[41]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 's', 't', 'r', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
 static string s127 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s128 = {7, (char[7]){'U', 'N', 'K', 'N', 'O', 'W', 'N'}};
-static string s129 = {2, (char[2]){'u', '8'}};
-static string s130 = {3, (char[3]){'u', '1', '6'}};
-static string s131 = {3, (char[3]){'u', '3', '2'}};
-static string s132 = {3, (char[3]){'u', '6', '4'}};
-static string s133 = {2, (char[2]){'i', '8'}};
-static string s134 = {3, (char[3]){'i', '1', '6'}};
-static string s135 = {3, (char[3]){'i', '3', '2'}};
-static string s136 = {3, (char[3]){'i', '6', '4'}};
-static string s137 = {4, (char[4]){'b', 'o', 'o', 'l'}};
-static string s138 = {8, (char[8]){'v', 'o', 'i', 'd', '_', 'p', 't', 'r'}};
-static string s139 = {6, (char[6]){'s', 't', 'r', 'i', 'n', 'g'}};
-static string s140 = {4, (char[4]){'p', 'r', 'o', 'c'}};
-static string s141 = {27, (char[27]){'P', 'r', 'o', 'c', 's', ' ', 'a', 'r', 'e', ' ', 'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 'e', 'l', 's', 'e', 'w', 'h', 'e', 'r', 'e'}};
-static string s142 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s143 = {49, (char[49]){'E', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'a', ' ', 'k', 'e', 'y', 'w', 'o', 'r', 'd', ' ', 'a', 'f', 't', 'e', 'r', ' ', '@', ' ', 'b', 'u', 't', ' ', 'g', 'o', 't', ' ', 's', 'o', 'm', 'e', 't', 'h', 'i', 'n', 'g', ' ', 'e', 'l', 's', 'e'}};
+static string s128 = {46, (char[46]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 's', 't', 'r', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l'}};
+static string s129 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s130 = {7, (char[7]){'U', 'N', 'K', 'N', 'O', 'W', 'N'}};
+static string s131 = {2, (char[2]){'u', '8'}};
+static string s132 = {3, (char[3]){'u', '1', '6'}};
+static string s133 = {3, (char[3]){'u', '3', '2'}};
+static string s134 = {3, (char[3]){'u', '6', '4'}};
+static string s135 = {2, (char[2]){'i', '8'}};
+static string s136 = {3, (char[3]){'i', '1', '6'}};
+static string s137 = {3, (char[3]){'i', '3', '2'}};
+static string s138 = {3, (char[3]){'i', '6', '4'}};
+static string s139 = {4, (char[4]){'b', 'o', 'o', 'l'}};
+static string s140 = {8, (char[8]){'v', 'o', 'i', 'd', '_', 'p', 't', 'r'}};
+static string s141 = {6, (char[6]){'s', 't', 'r', 'i', 'n', 'g'}};
+static string s142 = {4, (char[4]){'p', 'r', 'o', 'c'}};
+static string s143 = {27, (char[27]){'P', 'r', 'o', 'c', 's', ' ', 'a', 'r', 'e', ' ', 'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 'e', 'l', 's', 'e', 'w', 'h', 'e', 'r', 'e'}};
 static string s144 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s145 = {6, (char[6]){'e', 'x', 't', 'e', 'r', 'n'}};
-static string s146 = {6, (char[6]){'s', 't', 'a', 't', 'i', 'c'}};
-static string s147 = {5, (char[5]){'c', 'o', 'n', 's', 't'}};
-static string s148 = {27, (char[27]){'A', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', ' ', 'i', 's', ' ', 'n', 'o', 't', ' ', 'r', 'e', 'c', 'o', 'g', 'n', 'i', 'z', 'e', 'd'}};
-static string s149 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s150 = {25, (char[25]){'h', 'a', 'n', 'd', 'l', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r'}};
+static string s145 = {49, (char[49]){'E', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'a', ' ', 'k', 'e', 'y', 'w', 'o', 'r', 'd', ' ', 'a', 'f', 't', 'e', 'r', ' ', '@', ' ', 'b', 'u', 't', ' ', 'g', 'o', 't', ' ', 's', 'o', 'm', 'e', 't', 'h', 'i', 'n', 'g', ' ', 'e', 'l', 's', 'e'}};
+static string s146 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s147 = {6, (char[6]){'e', 'x', 't', 'e', 'r', 'n'}};
+static string s148 = {6, (char[6]){'s', 't', 'a', 't', 'i', 'c'}};
+static string s149 = {5, (char[5]){'c', 'o', 'n', 's', 't'}};
+static string s150 = {27, (char[27]){'A', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', ' ', 'i', 's', ' ', 'n', 'o', 't', ' ', 'r', 'e', 'c', 'o', 'g', 'n', 'i', 'z', 'e', 'd'}};
 static string s151 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s152 = {54, (char[54]){'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 'e', 'l', 's', 'e', ' ', 'w', 'h', 'e', 'r', 'e', ' ', 's', 'i', 'n', 'c', 'e', ' ', '\'', 'p', 'r', 'o', 'c', '\'', ' ', 'c', 'a', 'n', ' ', 'n', 'e', 'v', 'e', 'r', ' ', 'b', 'e', ' ', 'a', ' ', 'T', 'K', '_', 'W', 'O', 'R', 'D'}};
+static string s152 = {25, (char[25]){'h', 'a', 'n', 'd', 'l', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r'}};
 static string s153 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s154 = {23, (char[23]){'h', 'a', 'n', 'd', 'l', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y'}};
+static string s154 = {54, (char[54]){'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 'e', 'l', 's', 'e', ' ', 'w', 'h', 'e', 'r', 'e', ' ', 's', 'i', 'n', 'c', 'e', ' ', '\'', 'p', 'r', 'o', 'c', '\'', ' ', 'c', 'a', 'n', ' ', 'n', 'e', 'v', 'e', 'r', ' ', 'b', 'e', ' ', 'a', ' ', 'T', 'K', '_', 'W', 'O', 'R', 'D'}};
 static string s155 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s156 = {31, (char[31]){'h', 'a', 'n', 'd', 'l', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y'}};
+static string s156 = {23, (char[23]){'h', 'a', 'n', 'd', 'l', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y'}};
 static string s157 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s158 = {24, (char[24]){'h', 'a', 'n', 'd', 'l', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
+static string s158 = {31, (char[31]){'h', 'a', 'n', 'd', 'l', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y'}};
 static string s159 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s160 = {54, (char[54]){'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 'e', 'l', 's', 'e', ' ', 'w', 'h', 'e', 'r', 'e', ' ', 's', 'i', 'n', 'c', 'e', ' ', '\'', 't', 'y', 'p', 'e', '\'', ' ', 'c', 'a', 'n', ' ', 'n', 'e', 'v', 'e', 'r', ' ', 'b', 'e', ' ', 'a', ' ', 'T', 'K', '_', 'W', 'O', 'R', 'D'}};
+static string s160 = {24, (char[24]){'h', 'a', 'n', 'd', 'l', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
 static string s161 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s162 = {50, (char[50]){'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 'e', 'l', 's', 'e', ' ', 'w', 'h', 'e', 'r', 'e', ',', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'e', 'n', 'c', 'o', 'u', 'n', 't', 'e', 'r', ' ', 't', 'h', 'i', 's', ' ', 'c', 'a', 's', 'e'}};
+static string s162 = {54, (char[54]){'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 'e', 'l', 's', 'e', ' ', 'w', 'h', 'e', 'r', 'e', ' ', 's', 'i', 'n', 'c', 'e', ' ', '\'', 't', 'y', 'p', 'e', '\'', ' ', 'c', 'a', 'n', ' ', 'n', 'e', 'v', 'e', 'r', ' ', 'b', 'e', ' ', 'a', ' ', 'T', 'K', '_', 'W', 'O', 'R', 'D'}};
 static string s163 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s164 = {59, (char[59]){'N', 'o', ' ', 's', 'y', 'm', 'b', 'o', 'l', 's', ' ', 'p', 'r', 'e', 's', 'e', 'n', 't', ' ', 'w', 'h', 'e', 'r', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'i', 'c', ' ', 't', 'y', 'p', 'e', ' ', 's', 'y', 'm', 'b', 'o', 'l', 's', ' ', 'w', 'e', 'r', 'e', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd'}};
+static string s164 = {50, (char[50]){'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 'e', 'l', 's', 'e', ' ', 'w', 'h', 'e', 'r', 'e', ',', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'e', 'n', 'c', 'o', 'u', 'n', 't', 'e', 'r', ' ', 't', 'h', 'i', 's', ' ', 'c', 'a', 's', 'e'}};
 static string s165 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s166 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s167 = {23, (char[23]){'E', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'a', ' ', '\'', ',', '\'', ' ', 'o', 'r', ' ', 'a', ' ', '\'', ']', '\''}};
+static string s166 = {59, (char[59]){'N', 'o', ' ', 's', 'y', 'm', 'b', 'o', 'l', 's', ' ', 'p', 'r', 'e', 's', 'e', 'n', 't', ' ', 'w', 'h', 'e', 'r', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'i', 'c', ' ', 't', 'y', 'p', 'e', ' ', 's', 'y', 'm', 'b', 'o', 'l', 's', ' ', 'w', 'e', 'r', 'e', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd'}};
+static string s167 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s168 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s169 = {9, (char[9]){'k', 'e', 'l', 'r', 'k', 'r', ';', 'q', 'r'}};
+static string s169 = {23, (char[23]){'E', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'a', ' ', '\'', ',', '\'', ' ', 'o', 'r', ' ', 'a', ' ', '\'', ']', '\''}};
 static string s170 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s171 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s171 = {9, (char[9]){'k', 'e', 'l', 'r', 'k', 'r', ';', 'q', 'r'}};
 static string s172 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s173 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s174 = {42, (char[42]){'E', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', '\'', '}', '\'', ' ', 'o', 'r', ' ', '\'', ';', '\'', ' ', 'b', 'u', 't', ' ', 'g', 'o', 't', ' ', 's', 'o', 'm', 'e', 't', 'h', 'i', 'n', 'g', ' ', 'e', 'l', 's', 'e'}};
+static string s174 = {45, (char[45]){'v', 'a', 'r', 'i', 'a', 'd', 'i', 'c', ' ', 'p', 'a', 'r', 'a', 'm', 'e', 't', 'e', 'r', ' ', 'm', 'u', 's', 't', ' ', 'b', 'e', ' ', 't', 'h', 'e', ' ', 'l', 'a', 's', 't', ' ', 'p', 'a', 'r', 'a', 'm', 'e', 't', 'e', 'r'}};
 static string s175 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s176 = {59, (char[59]){'N', 'o', ' ', 's', 'y', 'm', 'b', 'o', 'l', 's', ' ', 'p', 'r', 'e', 's', 'e', 'n', 't', ' ', 'w', 'h', 'e', 'r', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'i', 'c', ' ', 't', 'y', 'p', 'e', ' ', 's', 'y', 'm', 'b', 'o', 'l', 's', ' ', 'w', 'e', 'r', 'e', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd'}};
+static string s176 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s177 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s178 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s179 = {23, (char[23]){'E', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'a', ' ', '\'', ',', '\'', ' ', 'o', 'r', ' ', 'a', ' ', '\'', ']', '\''}};
-static string s180 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s178 = {42, (char[42]){'E', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', '\'', '}', '\'', ' ', 'o', 'r', ' ', '\'', ';', '\'', ' ', 'b', 'u', 't', ' ', 'g', 'o', 't', ' ', 's', 'o', 'm', 'e', 't', 'h', 'i', 'n', 'g', ' ', 'e', 'l', 's', 'e'}};
+static string s179 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s180 = {59, (char[59]){'N', 'o', ' ', 's', 'y', 'm', 'b', 'o', 'l', 's', ' ', 'p', 'r', 'e', 's', 'e', 'n', 't', ' ', 'w', 'h', 'e', 'r', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'i', 'c', ' ', 't', 'y', 'p', 'e', ' ', 's', 'y', 'm', 'b', 'o', 'l', 's', ' ', 'w', 'e', 'r', 'e', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd'}};
 static string s181 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s182 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s183 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s184 = {4, (char[4]){'%', 's', '\n'}};
-static string s185 = {30, (char[30]){'S', 'e', 'e', 'm', 's', ' ', 'y', 'o', 'u', ' ', 'h', 'a', 'v', 'e', ' ', 'm', 'i', 's', 's', 'e', 'd', ' ', 'a', ' ', 'c', 'o', 'm', 'm', 'a', '!'}};
+static string s183 = {23, (char[23]){'E', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'a', ' ', '\'', ',', '\'', ' ', 'o', 'r', ' ', 'a', ' ', '\'', ']', '\''}};
+static string s184 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s185 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s186 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s187 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s188 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s189 = {4, (char[4]){'%', 's', '\n'}};
-static string s190 = {30, (char[30]){'S', 'e', 'e', 'm', 's', ' ', 'y', 'o', 'u', ' ', 'h', 'a', 'v', 'e', ' ', 'm', 'i', 's', 's', 'e', 'd', ' ', 'a', ' ', 'c', 'o', 'm', 'm', 'a', '!'}};
+static string s188 = {4, (char[4]){'%', 's', '\n'}};
+static string s189 = {30, (char[30]){'S', 'e', 'e', 'm', 's', ' ', 'y', 'o', 'u', ' ', 'h', 'a', 'v', 'e', ' ', 'm', 'i', 's', 's', 'e', 'd', ' ', 'a', ' ', 'c', 'o', 'm', 'm', 'a', '!'}};
+static string s190 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s191 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s192 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s193 = {21, (char[21]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'c', 'l', 'a', 's', 's'}};
-static string s194 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s193 = {4, (char[4]){'%', 's', '\n'}};
+static string s194 = {30, (char[30]){'S', 'e', 'e', 'm', 's', ' ', 'y', 'o', 'u', ' ', 'h', 'a', 'v', 'e', ' ', 'm', 'i', 's', 's', 'e', 'd', ' ', 'a', ' ', 'c', 'o', 'm', 'm', 'a', '!'}};
 static string s195 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s196 = {16, (char[16]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 's', 'l', 'i', 'c', 'e', 's'}};
-static string s197 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s196 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s197 = {21, (char[21]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'c', 'l', 'a', 's', 's'}};
 static string s198 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s199 = {61, (char[61]){'(', 'C', 'h', 'o', 'i', 'c', 'e', ')', ' ', 'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'f', 'o', 'r', ' ', 't', 'y', 'p', 'e', 's', ' ', 'o', 'u', 't', 's', 'i', 'd', 'e', ' ', 'o', 'f', ' ', 'p', 'r', 'o', 'c'}};
-static string s200 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s201 = {66, (char[66]){'(', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l', ')', ' ', 'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'f', 'o', 'r', ' ', 't', 'y', 'p', 'e', 's', ' ', 'o', 'u', 't', 's', 'i', 'd', 'e', ' ', 'o', 'f', ' ', 'p', 'r', 'o', 'c'}};
+static string s199 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s200 = {16, (char[16]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 's', 'l', 'i', 'c', 'e', 's'}};
+static string s201 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s202 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s203 = {62, (char[62]){'(', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ')', ' ', 'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'f', 'o', 'r', ' ', 't', 'y', 'p', 'e', 's', ' ', 'o', 'u', 't', 's', 'i', 'd', 'e', ' ', 'o', 'f', ' ', 'p', 'r', 'o', 'c'}};
+static string s203 = {61, (char[61]){'(', 'C', 'h', 'o', 'i', 'c', 'e', ')', ' ', 'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'f', 'o', 'r', ' ', 't', 'y', 'p', 'e', 's', ' ', 'o', 'u', 't', 's', 'i', 'd', 'e', ' ', 'o', 'f', ' ', 'p', 'r', 'o', 'c'}};
 static string s204 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s205 = {4, (char[4]){'%', 's', '\n'}};
-static string s206 = {16, (char[16]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'T', 'o', 'k', 'e', 'n'}};
-static string s207 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s208 = {25, (char[25]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n'}};
-static string s209 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s210 = {25, (char[25]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r'}};
+static string s205 = {66, (char[66]){'(', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l', ')', ' ', 'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'f', 'o', 'r', ' ', 't', 'y', 'p', 'e', 's', ' ', 'o', 'u', 't', 's', 'i', 'd', 'e', ' ', 'o', 'f', ' ', 'p', 'r', 'o', 'c'}};
+static string s206 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s207 = {62, (char[62]){'(', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ')', ' ', 'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'f', 'o', 'r', ' ', 't', 'y', 'p', 'e', 's', ' ', 'o', 'u', 't', 's', 'i', 'd', 'e', ' ', 'o', 'f', ' ', 'p', 'r', 'o', 'c'}};
+static string s208 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s209 = {4, (char[4]){'%', 's', '\n'}};
+static string s210 = {16, (char[16]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'T', 'o', 'k', 'e', 'n'}};
 static string s211 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s212 = {12, (char[12]){'T', 'y', 'p', 'e', ':', ' ', 'P', 'r', 'o', 'c', '\n'}};
-static string s213 = {23, (char[23]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y'}};
-static string s214 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s215 = {31, (char[31]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y'}};
-static string s216 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s217 = {24, (char[24]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
+static string s212 = {25, (char[25]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n'}};
+static string s213 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s214 = {25, (char[25]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r'}};
+static string s215 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s216 = {12, (char[12]){'T', 'y', 'p', 'e', ':', ' ', 'P', 'r', 'o', 'c', '\n'}};
+static string s217 = {23, (char[23]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y'}};
 static string s218 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s219 = {29, (char[29]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l'}};
+static string s219 = {31, (char[31]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y'}};
 static string s220 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s221 = {24, (char[24]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm'}};
+static string s221 = {24, (char[24]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
 static string s222 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s223 = {25, (char[25]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n'}};
+static string s223 = {29, (char[29]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l'}};
 static string s224 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s225 = {49, (char[49]){'L', 'a', 'n', 'g', 'u', 'a', 'g', 'e', ' ', 'd', 'o', 'e', 's', 'n', '\'', 't', ' ', 's', 'u', 'p', 'p', 'o', 'r', 't', ' ', 'n', 'e', 'g', 'a', 't', 'i', 'v', 'e', ' ', 'n', 'u', 'm', 'b', 'e', 'r', 's', ' ', 'y', 'e', 't', ' ', 'l', 'o', 'l'}};
+static string s225 = {24, (char[24]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm'}};
 static string s226 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s227 = {4, (char[4]){'%', 'c', '\n'}};
-static string s228 = {65, (char[65]){'S', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e', ' ', 'b', 'e', 'c', 'a', 'u', 's', 'e', ' ', 't', 'h', 'i', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'g', 'e', 't', ' ', 'c', 'a', 'u', 'g', 'h', 't', ' ', 'i', 'n', ' ', 't', 'o', 'k', 'e', 'n', 'i', 'z', 'a', 't', 'i', 'o', 'n'}};
-static string s229 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s230 = {5, (char[5]){'%', 'z', 'u', '\n'}};
-static string s231 = {27, (char[27]){'i', 'n', 'v', 'a', 'l', 'i', 'd', ' ', 'd', 'i', 'g', 'i', 't', ' ', 'd', 'u', 'r', 'i', 'n', 'g', ' ', 's', 't', 'r', 't', 'o', 'i'}};
-static string s232 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s233 = {24, (char[24]){'I', 'n', 'v', 'a', 'l', 'i', 'd', ' ', 'c', 'h', 'a', 'r', 'a', 'c', 't', 'e', 'r', ' ', 'l', 'e', 'n', 'g', 't', 'h'}};
-static string s234 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s235 = {29, (char[29]){'U', 'n', 'r', 'e', 'c', 'o', 'g', 'n', 'i', 'z', 'e', 'd', ' ', 'e', 's', 'c', 'a', 'p', 'e', ':', ' ', '\'', '\\', '%', 'c', '\'', '\n'}};
-static string s236 = {28, (char[28]){'U', 'n', 'r', 'e', 'c', 'o', 'g', 'n', 'i', 'z', 'e', 'd', ' ', 'e', 's', 'c', 'a', 'p', 'e', ' ', 's', 'e', 'q', 'u', 'e', 'n', 'c', 'e'}};
-static string s237 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s238 = {30, (char[30]){'U', 'n', 'r', 'e', 'c', 'o', 'g', 'n', 'i', 'z', 'e', 'd', ' ', 'c', 'h', 'a', 'r', 'a', 'c', 't', 'e', 'r', ':', ' ', '\'', '%', 's', '\'', '\n'}};
-static string s239 = {28, (char[28]){'U', 'n', 'r', 'e', 'c', 'o', 'g', 'n', 'i', 'z', 'e', 'd', ' ', 'e', 's', 'c', 'a', 'p', 'e', ' ', 's', 'e', 'q', 'u', 'e', 'n', 'c', 'e'}};
-static string s240 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s227 = {25, (char[25]){'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n'}};
+static string s228 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s229 = {49, (char[49]){'L', 'a', 'n', 'g', 'u', 'a', 'g', 'e', ' ', 'd', 'o', 'e', 's', 'n', '\'', 't', ' ', 's', 'u', 'p', 'p', 'o', 'r', 't', ' ', 'n', 'e', 'g', 'a', 't', 'i', 'v', 'e', ' ', 'n', 'u', 'm', 'b', 'e', 'r', 's', ' ', 'y', 'e', 't', ' ', 'l', 'o', 'l'}};
+static string s230 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s231 = {4, (char[4]){'%', 'c', '\n'}};
+static string s232 = {65, (char[65]){'S', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e', ' ', 'b', 'e', 'c', 'a', 'u', 's', 'e', ' ', 't', 'h', 'i', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'g', 'e', 't', ' ', 'c', 'a', 'u', 'g', 'h', 't', ' ', 'i', 'n', ' ', 't', 'o', 'k', 'e', 'n', 'i', 'z', 'a', 't', 'i', 'o', 'n'}};
+static string s233 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s234 = {5, (char[5]){'%', 'z', 'u', '\n'}};
+static string s235 = {27, (char[27]){'i', 'n', 'v', 'a', 'l', 'i', 'd', ' ', 'd', 'i', 'g', 'i', 't', ' ', 'd', 'u', 'r', 'i', 'n', 'g', ' ', 's', 't', 'r', 't', 'o', 'i'}};
+static string s236 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s237 = {24, (char[24]){'I', 'n', 'v', 'a', 'l', 'i', 'd', ' ', 'c', 'h', 'a', 'r', 'a', 'c', 't', 'e', 'r', ' ', 'l', 'e', 'n', 'g', 't', 'h'}};
+static string s238 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s239 = {29, (char[29]){'U', 'n', 'r', 'e', 'c', 'o', 'g', 'n', 'i', 'z', 'e', 'd', ' ', 'e', 's', 'c', 'a', 'p', 'e', ':', ' ', '\'', '\\', '%', 'c', '\'', '\n'}};
+static string s240 = {28, (char[28]){'U', 'n', 'r', 'e', 'c', 'o', 'g', 'n', 'i', 'z', 'e', 'd', ' ', 'e', 's', 'c', 'a', 'p', 'e', ' ', 's', 'e', 'q', 'u', 'e', 'n', 'c', 'e'}};
 static string s241 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s242 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s243 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s242 = {30, (char[30]){'U', 'n', 'r', 'e', 'c', 'o', 'g', 'n', 'i', 'z', 'e', 'd', ' ', 'c', 'h', 'a', 'r', 'a', 'c', 't', 'e', 'r', ':', ' ', '\'', '%', 's', '\'', '\n'}};
+static string s243 = {28, (char[28]){'U', 'n', 'r', 'e', 'c', 'o', 'g', 'n', 'i', 'z', 'e', 'd', ' ', 'e', 's', 'c', 'a', 'p', 'e', ' ', 's', 'e', 'q', 'u', 'e', 'n', 'c', 'e'}};
 static string s244 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s245 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s246 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s247 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s248 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s249 = {32, (char[32]){'(', 'P', 'a', 'r', 's', 'e', ' ', 'P', 'r', 'i', 'm', 'a', 'r', 'y', ')', ' ', 'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'T', 'o', 'k', 'e', 'n'}};
+static string s249 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s250 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s251 = {1, (char[1]){'+'}};
-static string s252 = {1, (char[1]){'-'}};
-static string s253 = {1, (char[1]){'*'}};
-static string s254 = {1, (char[1]){'/'}};
-static string s255 = {1, (char[1]){'|'}};
-static string s256 = {2, (char[2]){'|', '|'}};
-static string s257 = {2, (char[2]){'&', '&'}};
-static string s258 = {1, (char[1]){'>'}};
-static string s259 = {2, (char[2]){'>', '='}};
-static string s260 = {1, (char[1]){'<'}};
-static string s261 = {2, (char[2]){'<', '='}};
-static string s262 = {2, (char[2]){'=', '='}};
-static string s263 = {2, (char[2]){'!', '='}};
-static string s264 = {1, (char[1]){'&'}};
-static string s265 = {1, (char[1]){'='}};
-static string s266 = {2, (char[2]){'[', ']'}};
-static string s267 = {1, (char[1]){'.'}};
-static string s268 = {1, (char[1]){'!'}};
-static string s269 = {1, (char[1]){'&'}};
-static string s270 = {2, (char[2]){'<', '<'}};
-static string s271 = {2, (char[2]){'>', '>'}};
-static string s272 = {1, (char[1]){'^'}};
-static string s273 = {1, (char[1]){'~'}};
-static string s274 = {2, (char[2]){'+', '='}};
-static string s275 = {2, (char[2]){'-', '='}};
-static string s276 = {2, (char[2]){'.', '*'}};
-static string s277 = {1, (char[1]){'%'}};
-static string s278 = {23, (char[23]){'p', 'r', 'i', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'g', 'e', 't', '_', 'o', 'p', '_', 's', 't', 'r', 'i', 'n', 'g'}};
-static string s279 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s280 = {4, (char[4]){'%', 's', '\n'}};
-static string s281 = {16, (char[16]){'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'O', 'p', 'e', 'r', 'a', 't', 'o', 'r'}};
-static string s282 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s283 = {23, (char[23]){'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'O', 'p', 'e', 'r', 'a', 't', 'o', 'r', ' ', '\'', '%', 's', '\'', '\n'}};
-static string s284 = {0, (char[0]){}};
-static string s285 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s251 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s252 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s253 = {32, (char[32]){'(', 'P', 'a', 'r', 's', 'e', ' ', 'P', 'r', 'i', 'm', 'a', 'r', 'y', ')', ' ', 'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'T', 'o', 'k', 'e', 'n'}};
+static string s254 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s255 = {1, (char[1]){'+'}};
+static string s256 = {1, (char[1]){'-'}};
+static string s257 = {1, (char[1]){'*'}};
+static string s258 = {1, (char[1]){'/'}};
+static string s259 = {1, (char[1]){'|'}};
+static string s260 = {2, (char[2]){'|', '|'}};
+static string s261 = {2, (char[2]){'&', '&'}};
+static string s262 = {1, (char[1]){'>'}};
+static string s263 = {2, (char[2]){'>', '='}};
+static string s264 = {1, (char[1]){'<'}};
+static string s265 = {2, (char[2]){'<', '='}};
+static string s266 = {2, (char[2]){'=', '='}};
+static string s267 = {2, (char[2]){'!', '='}};
+static string s268 = {1, (char[1]){'&'}};
+static string s269 = {1, (char[1]){'='}};
+static string s270 = {2, (char[2]){'[', ']'}};
+static string s271 = {1, (char[1]){'.'}};
+static string s272 = {1, (char[1]){'!'}};
+static string s273 = {1, (char[1]){'&'}};
+static string s274 = {2, (char[2]){'<', '<'}};
+static string s275 = {2, (char[2]){'>', '>'}};
+static string s276 = {1, (char[1]){'^'}};
+static string s277 = {1, (char[1]){'~'}};
+static string s278 = {2, (char[2]){'+', '='}};
+static string s279 = {2, (char[2]){'-', '='}};
+static string s280 = {2, (char[2]){'.', '*'}};
+static string s281 = {1, (char[1]){'%'}};
+static string s282 = {23, (char[23]){'p', 'r', 'i', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'g', 'e', 't', '_', 'o', 'p', '_', 's', 't', 'r', 'i', 'n', 'g'}};
+static string s283 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s284 = {4, (char[4]){'%', 's', '\n'}};
+static string s285 = {16, (char[16]){'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'O', 'p', 'e', 'r', 'a', 't', 'o', 'r'}};
 static string s286 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s287 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s288 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s287 = {23, (char[23]){'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'O', 'p', 'e', 'r', 'a', 't', 'o', 'r', ' ', '\'', '%', 's', '\'', '\n'}};
+static string s288 = {0, (char[0]){}};
 static string s289 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s290 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s291 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s292 = {35, (char[35]){'W', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'e', 'v', 'e', 'r', ' ', 'e', 'n', 'c', 'o', 'u', 'n', 't', 'e', 'r', ' ', 't', 'h', 'i', 's', ' ', 'h', 'e', 'r', 'e'}};
+static string s292 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s293 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s294 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s295 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s296 = {50, (char[50]){'E', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'a', 'r', 'e', ' ', 'n', 'o', 't', ' ', 'a', 'l', 'l', 'o', 'w', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 't', 'o', 'p', ' ', 'l', 'e', 'v', 'e', 'l', ' ', 's', 'c', 'o', 'p', 'e'}};
-static string s297 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s298 = {50, (char[50]){'E', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'a', 'r', 'e', ' ', 'n', 'o', 't', ' ', 'a', 'l', 'l', 'o', 'w', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 't', 'o', 'p', ' ', 'l', 'e', 'v', 'e', 'l', ' ', 's', 'c', 'o', 'p', 'e'}};
+static string s296 = {16, (char[16]){'_', '_', 'l', 'a', 'c', 'e', '_', 'v', 'a', 'r', 'i', 'a', 'd', 'i', 'c', '_'}};
+static string s297 = {9, (char[9]){'g', 'e', 'n', 'e', 'r', 'a', 't', 'e', 'd'}};
+static string s298 = {36, (char[36]){'v', 'a', 'r', 'i', 'a', 'd', 'i', 'c', ' ', 'p', 'r', 'o', 'c', 'e', 'd', 'u', 'r', 'e', 's', ' ', 'm', 'u', 's', 't', ' ', 'h', 'a', 'v', 'e', ' ', 'a', ' ', 'b', 'o', 'd', 'y'}};
 static string s299 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s300 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s301 = {24, (char[24]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'T', 'o', 'k', 'e', 'n', ':', ' ', '\'', '%', 's', '\'', '\n'}};
-static string s302 = {0, (char[0]){}};
+static string s300 = {35, (char[35]){'W', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'e', 'v', 'e', 'r', ' ', 'e', 'n', 'c', 'o', 'u', 'n', 't', 'e', 'r', ' ', 't', 'h', 'i', 's', ' ', 'h', 'e', 'r', 'e'}};
+static string s301 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s302 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s303 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s304 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s304 = {50, (char[50]){'E', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'a', 'r', 'e', ' ', 'n', 'o', 't', ' ', 'a', 'l', 'l', 'o', 'w', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 't', 'o', 'p', ' ', 'l', 'e', 'v', 'e', 'l', ' ', 's', 'c', 'o', 'p', 'e'}};
 static string s305 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s306 = {50, (char[50]){'E', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'a', 'r', 'e', ' ', 'n', 'o', 't', ' ', 'a', 'l', 'l', 'o', 'w', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 't', 'o', 'p', ' ', 'l', 'e', 'v', 'e', 'l', ' ', 's', 'c', 'o', 'p', 'e'}};
 static string s307 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s308 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s309 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s310 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s309 = {24, (char[24]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'T', 'o', 'k', 'e', 'n', ':', ' ', '\'', '%', 's', '\'', '\n'}};
+static string s310 = {0, (char[0]){}};
 static string s311 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s312 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s313 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s314 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s314 = {50, (char[50]){'E', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'a', 'r', 'e', ' ', 'n', 'o', 't', ' ', 'a', 'l', 'l', 'o', 'w', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 't', 'o', 'p', ' ', 'l', 'e', 'v', 'e', 'l', ' ', 's', 'c', 'o', 'p', 'e'}};
 static string s315 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s316 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s317 = {21, (char[21]){'E', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'a', ' ', 'c', 'o', 'm', 'm', 'a', ' ', 'h', 'e', 'r', 'e'}};
+static string s317 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s318 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s319 = {41, (char[41]){'h', 'a', 'n', 'd', 'l', 'e', ' ', 't', 'h', 'e', ' ', 'o', 't', 'h', 'e', 'r', ' ', 'k', 'i', 'n', 'd', 's', ' ', 'o', 'f', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
+static string s319 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s320 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s321 = {24, (char[24]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'T', 'o', 'k', 'e', 'n', ':', ' ', '\'', '%', 's', '\'', '\n'}};
-static string s322 = {0, (char[0]){}};
+static string s321 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s322 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
 static string s323 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s324 = {64, (char[64]){'[', 'E', 'R', 'R', 'O', 'R', ']', ':', ' ', 'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'C', 'l', 'o', 's', 'e', ' ', 'C', 'u', 'r', 'l', 'y', ' ', 'B', 'r', 'a', 'c', 'k', 'e', 't', ' ', 'f', 'o', 'u', 'n', 'd', ' ', 'i', 'n', ' ', 't', 'o', 'p', ' ', 'l', 'e', 'v', 'e', 'l', ' ', 's', 'c', 'o', 'p', 'e'}};
-static string s325 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s326 = {2, (char[2]){'%', 's'}};
-static string s327 = {14, (char[14]){'B', 'i', 'n', 'a', 'r', 'y', 'O', 'p', ':', ' ', '%', 's', '\n'}};
-static string s328 = {6, (char[6]){'l', 'h', 's', ':', '\n'}};
-static string s329 = {6, (char[6]){'r', 'h', 's', ':', '\n'}};
-static string s330 = {13, (char[13]){'N', 'u', 'm', 'b', 'e', 'r', ':', ' ', '%', 'z', 'u', '\n'}};
-static string s331 = {11, (char[11]){'N', 'u', 'm', 'b', 'e', 'r', ':', ' ', '%', '\n'}};
-static string s332 = {10, (char[10]){'C', 'a', 'l', 'l', ':', ' ', '%', 's', '\n'}};
-static string s333 = {12, (char[12]){'S', 't', 'r', 'i', 'n', 'g', ':', ' ', '%', 's', '\n'}};
-static string s334 = {13, (char[13]){'U', 'n', 'a', 'r', 'y', 'O', 'p', ':', ' ', '%', 's', '\n'}};
-static string s335 = {7, (char[7]){'e', 'x', 'p', 'r', ':', '\n'}};
-static string s336 = {21, (char[21]){'S', 't', 'r', 'u', 'c', 't', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ':', '\n'}};
-static string s337 = {29, (char[29]){'S', 't', 'r', 'u', 'c', 't', ' ', 'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'a', 't', 'i', 'o', 'n', ' ', '\'', '%', 's', '\'', ':', '\n'}};
-static string s338 = {17, (char[17]){'A', 'r', 'r', 'a', 'y', 'L', 'i', 't', 'e', 'r', 'a', 'l', ':', ' ', '[', '\n'}};
-static string s339 = {3, (char[3]){']', '\n'}};
-static string s340 = {23, (char[23]){'V', 'a', 'r', 'i', 'a', 'b', 'l', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ':', '\n'}};
-static string s341 = {12, (char[12]){'n', 'a', 'm', 'e', ':', ' ', '\'', '%', 's', '\'', '\n'}};
-static string s342 = {14, (char[14]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', '\n'}};
-static string s343 = {21, (char[21]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', ' ', '(', 'n', 'o', 'n', 'e', ')', '\n'}};
-static string s344 = {23, (char[23]){'V', 'a', 'r', 'i', 'a', 'b', 'l', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ':', '\n'}};
-static string s345 = {12, (char[12]){'n', 'a', 'm', 'e', ':', ' ', '\'', '%', 's', '\'', '\n'}};
-static string s346 = {14, (char[14]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', '\n'}};
-static string s347 = {21, (char[21]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', ' ', '(', 'n', 'o', 'n', 'e', ')', '\n'}};
-static string s348 = {19, (char[19]){'P', 'r', 'o', 'c', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ':', '\n'}};
+static string s324 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s325 = {21, (char[21]){'E', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'a', ' ', 'c', 'o', 'm', 'm', 'a', ' ', 'h', 'e', 'r', 'e'}};
+static string s326 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s327 = {41, (char[41]){'h', 'a', 'n', 'd', 'l', 'e', ' ', 't', 'h', 'e', ' ', 'o', 't', 'h', 'e', 'r', ' ', 'k', 'i', 'n', 'd', 's', ' ', 'o', 'f', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
+static string s328 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s329 = {24, (char[24]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'T', 'o', 'k', 'e', 'n', ':', ' ', '\'', '%', 's', '\'', '\n'}};
+static string s330 = {0, (char[0]){}};
+static string s331 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s332 = {64, (char[64]){'[', 'E', 'R', 'R', 'O', 'R', ']', ':', ' ', 'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'C', 'l', 'o', 's', 'e', ' ', 'C', 'u', 'r', 'l', 'y', ' ', 'B', 'r', 'a', 'c', 'k', 'e', 't', ' ', 'f', 'o', 'u', 'n', 'd', ' ', 'i', 'n', ' ', 't', 'o', 'p', ' ', 'l', 'e', 'v', 'e', 'l', ' ', 's', 'c', 'o', 'p', 'e'}};
+static string s333 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s334 = {2, (char[2]){'%', 's'}};
+static string s335 = {14, (char[14]){'B', 'i', 'n', 'a', 'r', 'y', 'O', 'p', ':', ' ', '%', 's', '\n'}};
+static string s336 = {6, (char[6]){'l', 'h', 's', ':', '\n'}};
+static string s337 = {6, (char[6]){'r', 'h', 's', ':', '\n'}};
+static string s338 = {13, (char[13]){'N', 'u', 'm', 'b', 'e', 'r', ':', ' ', '%', 'z', 'u', '\n'}};
+static string s339 = {11, (char[11]){'N', 'u', 'm', 'b', 'e', 'r', ':', ' ', '%', '\n'}};
+static string s340 = {10, (char[10]){'C', 'a', 'l', 'l', ':', ' ', '%', 's', '\n'}};
+static string s341 = {12, (char[12]){'S', 't', 'r', 'i', 'n', 'g', ':', ' ', '%', 's', '\n'}};
+static string s342 = {13, (char[13]){'U', 'n', 'a', 'r', 'y', 'O', 'p', ':', ' ', '%', 's', '\n'}};
+static string s343 = {7, (char[7]){'e', 'x', 'p', 'r', ':', '\n'}};
+static string s344 = {21, (char[21]){'S', 't', 'r', 'u', 'c', 't', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ':', '\n'}};
+static string s345 = {29, (char[29]){'S', 't', 'r', 'u', 'c', 't', ' ', 'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'a', 't', 'i', 'o', 'n', ' ', '\'', '%', 's', '\'', ':', '\n'}};
+static string s346 = {17, (char[17]){'A', 'r', 'r', 'a', 'y', 'L', 'i', 't', 'e', 'r', 'a', 'l', ':', ' ', '[', '\n'}};
+static string s347 = {3, (char[3]){']', '\n'}};
+static string s348 = {23, (char[23]){'V', 'a', 'r', 'i', 'a', 'b', 'l', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ':', '\n'}};
 static string s349 = {12, (char[12]){'n', 'a', 'm', 'e', ':', ' ', '\'', '%', 's', '\'', '\n'}};
-static string s350 = {17, (char[17]){'r', 'e', 't', 'u', 'r', 'n', ' ', 't', 'y', 'p', 'e', ':', ' ', '%', 's', '\n'}};
-static string s351 = {20, (char[20]){'r', 'e', 't', 'u', 'r', 'n', ' ', 't', 'y', 'p', 'e', ':', ' ', '(', 'n', 'i', 'l', ')', '\n'}};
-static string s352 = {7, (char[7]){'b', 'o', 'd', 'y', ':', '\n'}};
-static string s353 = {8, (char[8]){'(', 'N', 'u', 'l', 'l', ')', '\n'}};
-static string s354 = {23, (char[23]){'V', 'a', 'r', 'i', 'a', 'b', 'l', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ':', '\n'}};
-static string s355 = {12, (char[12]){'n', 'a', 'm', 'e', ':', ' ', '\'', '%', 's', '\'', '\n'}};
-static string s356 = {14, (char[14]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', '\n'}};
-static string s357 = {21, (char[21]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', ' ', '(', 'n', 'o', 'n', 'e', ')', '\n'}};
-static string s358 = {38, (char[38]){'V', 'a', 'r', 'i', 'a', 'b', 'l', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ' ', '(', 'D', 'y', 'n', 'a', 'm', 'i', 'c', 'A', 'r', 'r', 'a', 'y', ')', ':', '\n'}};
-static string s359 = {12, (char[12]){'n', 'a', 'm', 'e', ':', ' ', '\'', '%', 's', '\'', '\n'}};
-static string s360 = {14, (char[14]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', '\n'}};
-static string s361 = {21, (char[21]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', ' ', '(', 'n', 'o', 'n', 'e', ')', '\n'}};
-static string s362 = {40, (char[40]){'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e', ' ', 'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', '(', 'p', 'r', 'i', 'n', 't', '_', 'd', 'e', 'c', 'l', ')'}};
-static string s363 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s364 = {22, (char[22]){'T', 'y', 'p', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ':', ' ', '%', 's', '\n'}};
-static string s365 = {8, (char[8]){'%', 's', ':', ' ', '%', 's', '\n'}};
-static string s366 = {43, (char[43]){'S', 'h', 'o', 'u', 'l', 'd', 'n', '\'', 't', ' ', 'h', 'a', 'v', 'e', ' ', 'a', 'n', 'y', ' ', 's', 't', 'r', 'u', 'c', 't', ' ', 'd', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', 's', ' ', 'h', 'e', 'r', 'e'}};
-static string s367 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s368 = {12, (char[12]){'n', 'a', 'm', 'e', ':', ' ', '\'', '%', 's', '\'', '\n'}};
-static string s369 = {17, (char[17]){'C', 'u', 's', 't', 'o', 'm', ' ', 'T', 'y', 'p', 'e', ':', ' ', '%', 's', '\n'}};
-static string s370 = {14, (char[14]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', '\n'}};
-static string s371 = {21, (char[21]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', ' ', '(', 'n', 'o', 'n', 'e', ')', '\n'}};
-static string s372 = {38, (char[38]){'V', 'a', 'r', 'i', 'a', 'b', 'l', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ' ', '(', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ')', ':', '\n'}};
-static string s373 = {12, (char[12]){'n', 'a', 'm', 'e', ':', ' ', '\'', '%', 's', '\'', '\n'}};
-static string s374 = {14, (char[14]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', '\n'}};
-static string s375 = {21, (char[21]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', ' ', '(', 'n', 'o', 'n', 'e', ')', '\n'}};
-static string s376 = {15, (char[15]){'I', 'f', ' ', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', ':', '\n'}};
-static string s377 = {12, (char[12]){'C', 'o', 'n', 'd', 'i', 't', 'i', 'o', 'n', ':', '\n'}};
-static string s378 = {7, (char[7]){'E', 'l', 's', 'e', ':', '\n'}};
-static string s379 = {23, (char[23]){'F', 'o', 'r', ' ', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', ' ', '(', 'T', 'O', 'D', 'O', ')', ':', '\n'}};
-static string s380 = {12, (char[12]){'C', 'o', 'n', 'd', 'i', 't', 'i', 'o', 'n', ':', '\n'}};
-static string s381 = {8, (char[8]){'(', 'n', 'o', 'n', 'e', ')', '\n'}};
-static string s382 = {37, (char[37]){'E', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', ' ', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', ' ', '(', 'w', 'i', 't', 'h', ' ', 'b', 'l', 'o', 'c', 'k', ')', ':', ' ', '\n'}};
-static string s383 = {34, (char[34]){'M', 'a', 't', 'c', 'h', ' ', '(', 'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ')', '\n'}};
-static string s384 = {9, (char[9]){'B', 'l', 'o', 'c', 'k', ' ', '{', '\n'}};
-static string s385 = {6, (char[6]){'[', '%', 'd', ']', '\n'}};
-static string s386 = {23, (char[23]){'E', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', ' ', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', ':', '\n'}};
-static string s387 = {10, (char[10]){'R', 'e', 't', 'u', 'r', 'n', ':', ' ', '\n'}};
-static string s388 = {8, (char[8]){'(', 'n', 'o', 'n', 'e', ')', '\n'}};
-static string s389 = {10, (char[10]){'C', 'o', 'n', 't', 'i', 'n', 'u', 'e', '\n'}};
-static string s390 = {7, (char[7]){'B', 'r', 'e', 'a', 'k', '\n'}};
-static string s391 = {3, (char[3]){'}', '\n'}};
-static string s392 = {27, (char[27]){'=', '=', '=', '=', '=', ' ', 'P', 'R', 'I', 'N', 'T', 'I', 'N', 'G', ' ', 'A', 'S', 'T', ' ', '=', '=', '=', '=', '=', '=', '\n'}};
+static string s350 = {14, (char[14]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', '\n'}};
+static string s351 = {21, (char[21]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', ' ', '(', 'n', 'o', 'n', 'e', ')', '\n'}};
+static string s352 = {23, (char[23]){'V', 'a', 'r', 'i', 'a', 'b', 'l', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ':', '\n'}};
+static string s353 = {12, (char[12]){'n', 'a', 'm', 'e', ':', ' ', '\'', '%', 's', '\'', '\n'}};
+static string s354 = {14, (char[14]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', '\n'}};
+static string s355 = {21, (char[21]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', ' ', '(', 'n', 'o', 'n', 'e', ')', '\n'}};
+static string s356 = {19, (char[19]){'P', 'r', 'o', 'c', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ':', '\n'}};
+static string s357 = {12, (char[12]){'n', 'a', 'm', 'e', ':', ' ', '\'', '%', 's', '\'', '\n'}};
+static string s358 = {17, (char[17]){'r', 'e', 't', 'u', 'r', 'n', ' ', 't', 'y', 'p', 'e', ':', ' ', '%', 's', '\n'}};
+static string s359 = {20, (char[20]){'r', 'e', 't', 'u', 'r', 'n', ' ', 't', 'y', 'p', 'e', ':', ' ', '(', 'n', 'i', 'l', ')', '\n'}};
+static string s360 = {7, (char[7]){'b', 'o', 'd', 'y', ':', '\n'}};
+static string s361 = {8, (char[8]){'(', 'N', 'u', 'l', 'l', ')', '\n'}};
+static string s362 = {23, (char[23]){'V', 'a', 'r', 'i', 'a', 'b', 'l', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ':', '\n'}};
+static string s363 = {12, (char[12]){'n', 'a', 'm', 'e', ':', ' ', '\'', '%', 's', '\'', '\n'}};
+static string s364 = {14, (char[14]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', '\n'}};
+static string s365 = {21, (char[21]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', ' ', '(', 'n', 'o', 'n', 'e', ')', '\n'}};
+static string s366 = {38, (char[38]){'V', 'a', 'r', 'i', 'a', 'b', 'l', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ' ', '(', 'D', 'y', 'n', 'a', 'm', 'i', 'c', 'A', 'r', 'r', 'a', 'y', ')', ':', '\n'}};
+static string s367 = {12, (char[12]){'n', 'a', 'm', 'e', ':', ' ', '\'', '%', 's', '\'', '\n'}};
+static string s368 = {14, (char[14]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', '\n'}};
+static string s369 = {21, (char[21]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', ' ', '(', 'n', 'o', 'n', 'e', ')', '\n'}};
+static string s370 = {40, (char[40]){'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e', ' ', 'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', '(', 'p', 'r', 'i', 'n', 't', '_', 'd', 'e', 'c', 'l', ')'}};
+static string s371 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s372 = {22, (char[22]){'T', 'y', 'p', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ':', ' ', '%', 's', '\n'}};
+static string s373 = {8, (char[8]){'%', 's', ':', ' ', '%', 's', '\n'}};
+static string s374 = {43, (char[43]){'S', 'h', 'o', 'u', 'l', 'd', 'n', '\'', 't', ' ', 'h', 'a', 'v', 'e', ' ', 'a', 'n', 'y', ' ', 's', 't', 'r', 'u', 'c', 't', ' ', 'd', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', 's', ' ', 'h', 'e', 'r', 'e'}};
+static string s375 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s376 = {12, (char[12]){'n', 'a', 'm', 'e', ':', ' ', '\'', '%', 's', '\'', '\n'}};
+static string s377 = {17, (char[17]){'C', 'u', 's', 't', 'o', 'm', ' ', 'T', 'y', 'p', 'e', ':', ' ', '%', 's', '\n'}};
+static string s378 = {14, (char[14]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', '\n'}};
+static string s379 = {21, (char[21]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', ' ', '(', 'n', 'o', 'n', 'e', ')', '\n'}};
+static string s380 = {38, (char[38]){'V', 'a', 'r', 'i', 'a', 'b', 'l', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ' ', '(', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ')', ':', '\n'}};
+static string s381 = {12, (char[12]){'n', 'a', 'm', 'e', ':', ' ', '\'', '%', 's', '\'', '\n'}};
+static string s382 = {14, (char[14]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', '\n'}};
+static string s383 = {21, (char[21]){'I', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ':', ' ', '(', 'n', 'o', 'n', 'e', ')', '\n'}};
+static string s384 = {15, (char[15]){'I', 'f', ' ', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', ':', '\n'}};
+static string s385 = {12, (char[12]){'C', 'o', 'n', 'd', 'i', 't', 'i', 'o', 'n', ':', '\n'}};
+static string s386 = {7, (char[7]){'E', 'l', 's', 'e', ':', '\n'}};
+static string s387 = {23, (char[23]){'F', 'o', 'r', ' ', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', ' ', '(', 'T', 'O', 'D', 'O', ')', ':', '\n'}};
+static string s388 = {12, (char[12]){'C', 'o', 'n', 'd', 'i', 't', 'i', 'o', 'n', ':', '\n'}};
+static string s389 = {8, (char[8]){'(', 'n', 'o', 'n', 'e', ')', '\n'}};
+static string s390 = {37, (char[37]){'E', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', ' ', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', ' ', '(', 'w', 'i', 't', 'h', ' ', 'b', 'l', 'o', 'c', 'k', ')', ':', ' ', '\n'}};
+static string s391 = {34, (char[34]){'M', 'a', 't', 'c', 'h', ' ', '(', 'p', 'r', 'i', 'n', 't', 'i', 'n', 'g', ' ', 'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ')', '\n'}};
+static string s392 = {9, (char[9]){'B', 'l', 'o', 'c', 'k', ' ', '{', '\n'}};
 static string s393 = {6, (char[6]){'[', '%', 'd', ']', '\n'}};
-static string s394 = {34, (char[34]){'p', 'r', 'i', 'n', 't', '_', 'a', 's', 't', ' ', 'f', 'o', 'r', ' ', 'E', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', '_', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
-static string s395 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s396 = {50, (char[50]){'T', 'h', 'e', 'r', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'r', 'e', 't', 'u', 'r', 'n', 's', ' ', 'a', 't', ' ', 't', 'h', 'e', ' ', 't', 'o', 'p', ' ', 'l', 'e', 'v', 'e', 'l', ' ', 's', 'c', 'o', 'p', 'e'}};
-static string s397 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s398 = {27, (char[27]){'=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '\n'}};
-static string s399 = {27, (char[27]){'m', 'a', 'l', 'f', 'o', 'r', 'm', 'e', 'd', ' ', 'i', 'n', 'c', 'l', 'u', 'd', 'e', ' ', 'd', 'i', 'r', 'e', 'c', 't', 'i', 'v', 'e'}};
-static string s400 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s401 = {26, (char[26]){'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', '\'', ';', '\'', ' ', 'a', 'f', 't', 'e', 'r', ' ', 'i', 'n', 'c', 'l', 'u', 'd', 'e'}};
-static string s402 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s403 = {13, (char[13]){'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'c', 'h', 'a', 'r'}};
-static string s404 = {14, (char[14]){'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 's', 'h', 'o', 'r', 't'}};
-static string s405 = {12, (char[12]){'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'i', 'n', 't'}};
-static string s406 = {13, (char[13]){'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g'}};
-static string s407 = {4, (char[4]){'c', 'h', 'a', 'r'}};
-static string s408 = {5, (char[5]){'s', 'h', 'o', 'r', 't'}};
-static string s409 = {3, (char[3]){'i', 'n', 't'}};
-static string s410 = {4, (char[4]){'l', 'o', 'n', 'g'}};
-static string s411 = {4, (char[4]){'b', 'o', 'o', 'l'}};
-static string s412 = {6, (char[6]){'s', 't', 'r', 'i', 'n', 'g'}};
-static string s413 = {9, (char[9]){'v', 'o', 'i', 'd', '_', 'p', 't', 'r', '_'}};
-static string s414 = {5, (char[5]){'v', 'o', 'i', 'd', '*'}};
-static string s415 = {17, (char[17]){'U', 'N', 'K', 'N', 'O', 'W', 'N', ' ', 'T', 'Y', 'P', 'E', ' ', '%', 'd', '\n'}};
-static string s416 = {14, (char[14]){'U', 'n', 'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 'T', 'Y', 'P', 'E'}};
-static string s417 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s418 = {5, (char[5]){'_', 'p', 't', 'r', '_'}};
-static string s419 = {1, (char[1]){'*'}};
-static string s420 = {4, (char[4]){'v', 'o', 'i', 'd'}};
-static string s421 = {6, (char[6]){'_', 'd', 'a', 'r', 'r', '_'}};
-static string s422 = {24, (char[24]){'g', 'e', 't', '_', 'c', '_', 't', 'y', 'p', 'e', ' ', '(', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e', ')'}};
-static string s423 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s424 = {29, (char[29]){'g', 'e', 't', '_', 'c', '_', 't', 'y', 'p', 'e', ' ', '(', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l', ')'}};
+static string s394 = {23, (char[23]){'E', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', ' ', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', ':', '\n'}};
+static string s395 = {10, (char[10]){'R', 'e', 't', 'u', 'r', 'n', ':', ' ', '\n'}};
+static string s396 = {8, (char[8]){'(', 'n', 'o', 'n', 'e', ')', '\n'}};
+static string s397 = {10, (char[10]){'C', 'o', 'n', 't', 'i', 'n', 'u', 'e', '\n'}};
+static string s398 = {7, (char[7]){'B', 'r', 'e', 'a', 'k', '\n'}};
+static string s399 = {3, (char[3]){'}', '\n'}};
+static string s400 = {27, (char[27]){'=', '=', '=', '=', '=', ' ', 'P', 'R', 'I', 'N', 'T', 'I', 'N', 'G', ' ', 'A', 'S', 'T', ' ', '=', '=', '=', '=', '=', '=', '\n'}};
+static string s401 = {6, (char[6]){'[', '%', 'd', ']', '\n'}};
+static string s402 = {34, (char[34]){'p', 'r', 'i', 'n', 't', '_', 'a', 's', 't', ' ', 'f', 'o', 'r', ' ', 'E', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', '_', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
+static string s403 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s404 = {50, (char[50]){'T', 'h', 'e', 'r', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'r', 'e', 't', 'u', 'r', 'n', 's', ' ', 'a', 't', ' ', 't', 'h', 'e', ' ', 't', 'o', 'p', ' ', 'l', 'e', 'v', 'e', 'l', ' ', 's', 'c', 'o', 'p', 'e'}};
+static string s405 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s406 = {27, (char[27]){'=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '=', '\n'}};
+static string s407 = {27, (char[27]){'m', 'a', 'l', 'f', 'o', 'r', 'm', 'e', 'd', ' ', 'i', 'n', 'c', 'l', 'u', 'd', 'e', ' ', 'd', 'i', 'r', 'e', 'c', 't', 'i', 'v', 'e'}};
+static string s408 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s409 = {26, (char[26]){'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', '\'', ';', '\'', ' ', 'a', 'f', 't', 'e', 'r', ' ', 'i', 'n', 'c', 'l', 'u', 'd', 'e'}};
+static string s410 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s411 = {13, (char[13]){'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'c', 'h', 'a', 'r'}};
+static string s412 = {14, (char[14]){'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 's', 'h', 'o', 'r', 't'}};
+static string s413 = {12, (char[12]){'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'i', 'n', 't'}};
+static string s414 = {13, (char[13]){'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g'}};
+static string s415 = {4, (char[4]){'c', 'h', 'a', 'r'}};
+static string s416 = {5, (char[5]){'s', 'h', 'o', 'r', 't'}};
+static string s417 = {3, (char[3]){'i', 'n', 't'}};
+static string s418 = {4, (char[4]){'l', 'o', 'n', 'g'}};
+static string s419 = {4, (char[4]){'b', 'o', 'o', 'l'}};
+static string s420 = {6, (char[6]){'s', 't', 'r', 'i', 'n', 'g'}};
+static string s421 = {9, (char[9]){'v', 'o', 'i', 'd', '_', 'p', 't', 'r', '_'}};
+static string s422 = {5, (char[5]){'v', 'o', 'i', 'd', '*'}};
+static string s423 = {17, (char[17]){'U', 'N', 'K', 'N', 'O', 'W', 'N', ' ', 'T', 'Y', 'P', 'E', ' ', '%', 'd', '\n'}};
+static string s424 = {14, (char[14]){'U', 'n', 'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 'T', 'Y', 'P', 'E'}};
 static string s425 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s426 = {45, (char[45]){'a', 'n', ' ', 'u', 'n', 'r', 'e', 's', 'o', 'l', 'v', 'e', 'd', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'r', 'e', 'a', 'c', 'h', 'e', 'd', ' ', 'g', 'e', 't', '_', 'c', '_', 't', 'y', 'p', 'e'}};
-static string s427 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
-static string s428 = {19, (char[19]){'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 't', 'y', 'p', 'e', ' ', 'n', 'a', 'm', 'e', ' ', '\''}};
-static string s429 = {1, (char[1]){'\''}};
-static string s430 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s431 = {6, (char[6]){'p', 'r', 'i', 'n', 't', 'f'}};
-static string s432 = {6, (char[6]){'c', 'a', 'l', 'l', 'o', 'c'}};
-static string s433 = {6, (char[6]){'m', 'a', 'l', 'l', 'o', 'c'}};
-static string s434 = {6, (char[6]){'s', 'i', 'z', 'e', 'o', 'f'}};
-static string s435 = {7, (char[7]){'s', 'p', 'r', 'i', 'n', 't', 'f'}};
-static string s436 = {12, (char[12]){'a', 'r', 'r', 'a', 'y', '_', 'a', 'p', 'p', 'e', 'n', 'd'}};
-static string s437 = {10, (char[10]){'a', 'r', 'r', 'a', 'y', '_', 'f', 'r', 'e', 'e'}};
-static string s438 = {12, (char[12]){'a', 'r', 'r', 'a', 'y', '_', 'r', 'e', 's', 'i', 'z', 'e'}};
-static string s439 = {12, (char[12]){'a', 'r', 'r', 'a', 'y', '_', 'i', 'n', 's', 'e', 'r', 't'}};
-static string s440 = {9, (char[9]){'a', 'r', 'r', 'a', 'y', '_', 'n', 'e', 'w'}};
-static string s441 = {10, (char[10]){'a', 'r', 'r', 'a', 'y', '_', 's', 'i', 'z', 'e'}};
-static string s442 = {15, (char[15]){'a', 'r', 'r', 'a', 'y', '_', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e'}};
-static string s443 = {56, (char[56]){'H', 'a', 'n', 'd', 'l', 'e', ' ', 'o', 't', 'h', 'e', 'r', ' ', 't', 'y', 'p', 'e', 's', ' ', '(', 'm', 'a', 'y', 'b', 'e', '?', ')', '(', 't', 'h', 'i', 's', ' ', 'c', 'o', 'u', 'l', 'd', ' ', 'a', 'l', 's', 'o', ' ', 'b', 'e', ' ', 'a', 'n', ' ', 'e', 'r', 'r', 'o', 'r', ')'}};
-static string s444 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s445 = {46, (char[46]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'u', 's', 'e', ' ', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', 't', 'i', 'a', 'l', 'i', 'z', 'a', 't', 'i', 'o', 'n'}};
-static string s446 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s447 = {46, (char[46]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'u', 's', 'e', ' ', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', 't', 'i', 'a', 'l', 'i', 'z', 'a', 't', 'i', 'o', 'n'}};
-static string s448 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s449 = {46, (char[46]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'u', 's', 'e', ' ', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', 't', 'i', 'a', 'l', 'i', 'z', 'a', 't', 'i', 'o', 'n'}};
-static string s450 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s451 = {46, (char[46]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'u', 's', 'e', ' ', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', 't', 'i', 'a', 'l', 'i', 'z', 'a', 't', 'i', 'o', 'n'}};
+static string s426 = {5, (char[5]){'_', 'p', 't', 'r', '_'}};
+static string s427 = {1, (char[1]){'*'}};
+static string s428 = {4, (char[4]){'v', 'o', 'i', 'd'}};
+static string s429 = {6, (char[6]){'_', 'd', 'a', 'r', 'r', '_'}};
+static string s430 = {24, (char[24]){'g', 'e', 't', '_', 'c', '_', 't', 'y', 'p', 'e', ' ', '(', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e', ')'}};
+static string s431 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s432 = {29, (char[29]){'g', 'e', 't', '_', 'c', '_', 't', 'y', 'p', 'e', ' ', '(', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l', ')'}};
+static string s433 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s434 = {45, (char[45]){'a', 'n', ' ', 'u', 'n', 'r', 'e', 's', 'o', 'l', 'v', 'e', 'd', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'r', 'e', 'a', 'c', 'h', 'e', 'd', ' ', 'g', 'e', 't', '_', 'c', '_', 't', 'y', 'p', 'e'}};
+static string s435 = {8, (char[8]){'a', 's', 't', '.', 'l', 'a', 'c', 'e'}};
+static string s436 = {19, (char[19]){'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 't', 'y', 'p', 'e', ' ', 'n', 'a', 'm', 'e', ' ', '\''}};
+static string s437 = {1, (char[1]){'\''}};
+static string s438 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s439 = {6, (char[6]){'p', 'r', 'i', 'n', 't', 'f'}};
+static string s440 = {6, (char[6]){'c', 'a', 'l', 'l', 'o', 'c'}};
+static string s441 = {6, (char[6]){'m', 'a', 'l', 'l', 'o', 'c'}};
+static string s442 = {6, (char[6]){'s', 'i', 'z', 'e', 'o', 'f'}};
+static string s443 = {7, (char[7]){'s', 'p', 'r', 'i', 'n', 't', 'f'}};
+static string s444 = {12, (char[12]){'a', 'r', 'r', 'a', 'y', '_', 'a', 'p', 'p', 'e', 'n', 'd'}};
+static string s445 = {10, (char[10]){'a', 'r', 'r', 'a', 'y', '_', 'f', 'r', 'e', 'e'}};
+static string s446 = {12, (char[12]){'a', 'r', 'r', 'a', 'y', '_', 'r', 'e', 's', 'i', 'z', 'e'}};
+static string s447 = {12, (char[12]){'a', 'r', 'r', 'a', 'y', '_', 'i', 'n', 's', 'e', 'r', 't'}};
+static string s448 = {9, (char[9]){'a', 'r', 'r', 'a', 'y', '_', 'n', 'e', 'w'}};
+static string s449 = {10, (char[10]){'a', 'r', 'r', 'a', 'y', '_', 's', 'i', 'z', 'e'}};
+static string s450 = {15, (char[15]){'a', 'r', 'r', 'a', 'y', '_', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e'}};
+static string s451 = {56, (char[56]){'H', 'a', 'n', 'd', 'l', 'e', ' ', 'o', 't', 'h', 'e', 'r', ' ', 't', 'y', 'p', 'e', 's', ' ', '(', 'm', 'a', 'y', 'b', 'e', '?', ')', '(', 't', 'h', 'i', 's', ' ', 'c', 'o', 'u', 'l', 'd', ' ', 'a', 'l', 's', 'o', ' ', 'b', 'e', ' ', 'a', 'n', ' ', 'e', 'r', 'r', 'o', 'r', ')'}};
 static string s452 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s453 = {46, (char[46]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'u', 's', 'e', ' ', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', 't', 'i', 'a', 'l', 'i', 'z', 'a', 't', 'i', 'o', 'n'}};
 static string s454 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
@@ -959,77 +980,77 @@ static string s455 = {46, (char[46]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'u', 's'
 static string s456 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s457 = {46, (char[46]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'u', 's', 'e', ' ', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', 't', 'i', 'a', 'l', 'i', 'z', 'a', 't', 'i', 'o', 'n'}};
 static string s458 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s459 = {68, (char[68]){'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'h', 'a', 's', ' ', 'a', 'p', 'p', 'e', 'a', 'r', 'e', 'd', ' ', 'w', 'i', 't', 'h', 'o', 'u', 't', ' ', 'b', 'e', 'i', 'n', 'g', ' ', 'r', 'e', 's', 'o', 'l', 'v', 'e', 'd', ',', ' ', 's', 'o', 'm', 'e', 't', 'h', 'i', 'n', 'g', ' ', 'i', 's', ' ', 'w', 'r', 'o', 'n', 'g'}};
+static string s459 = {46, (char[46]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'u', 's', 'e', ' ', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', 't', 'i', 'a', 'l', 'i', 'z', 'a', 't', 'i', 'o', 'n'}};
 static string s460 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s461 = {80, (char[80]){'T', 'h', 'e', ' ', 's', 't', 'r', 'u', 'c', 't', ' ', 'i', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ' ', 'M', 'U', 'S', 'T', ' ', 'b', 'e', ' ', 'm', 'a', 'r', 'k', 'e', 'd', ' ', 'a', 's', ' ', 'a', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'b', 'e', 'f', 'o', 'r', 'e', ' ', 'e', 'n', 't', 'e', 'r', 'i', 'n', 'g', ' ', 't', 'h', 'i', 's', ' ', 'p', 'r', 'o', 'c', 'e', 'd', 'u', 'r', 'e'}};
+static string s461 = {46, (char[46]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'u', 's', 'e', ' ', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', 't', 'i', 'a', 'l', 'i', 'z', 'a', 't', 'i', 'o', 'n'}};
 static string s462 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s463 = {48, (char[48]){'C', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ' ', 'M', 'U', 'S', 'T', ' ', 'h', 'a', 'v', 'e', ' ', 'o', 'n', 'l', 'y', ' ', 'o', 'n', 'e', ' ', 'v', 'a', 'l', 'u', 'e'}};
+static string s463 = {46, (char[46]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'u', 's', 'e', ' ', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', 't', 'i', 'a', 'l', 'i', 'z', 'a', 't', 'i', 'o', 'n'}};
 static string s464 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s465 = {73, (char[73]){'C', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'f', 'i', 'n', 'd', ' ', 't', 'y', 'p', 'e', ' ', 's', 'p', 'e', 'c', 'i', 'f', 'i', 'e', 'd', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'd', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n'}};
+static string s465 = {46, (char[46]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'u', 's', 'e', ' ', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', 't', 'i', 'a', 'l', 'i', 'z', 'a', 't', 'i', 'o', 'n'}};
 static string s466 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s467 = {26, (char[26]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n'}};
+static string s467 = {68, (char[68]){'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'h', 'a', 's', ' ', 'a', 'p', 'p', 'e', 'a', 'r', 'e', 'd', ' ', 'w', 'i', 't', 'h', 'o', 'u', 't', ' ', 'b', 'e', 'i', 'n', 'g', ' ', 'r', 'e', 's', 'o', 'l', 'v', 'e', 'd', ',', ' ', 's', 'o', 'm', 'e', 't', 'h', 'i', 'n', 'g', ' ', 'i', 's', ' ', 'w', 'r', 'o', 'n', 'g'}};
 static string s468 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s469 = {26, (char[26]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r'}};
+static string s469 = {80, (char[80]){'T', 'h', 'e', ' ', 's', 't', 'r', 'u', 'c', 't', ' ', 'i', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ' ', 'M', 'U', 'S', 'T', ' ', 'b', 'e', ' ', 'm', 'a', 'r', 'k', 'e', 'd', ' ', 'a', 's', ' ', 'a', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'b', 'e', 'f', 'o', 'r', 'e', ' ', 'e', 'n', 't', 'e', 'r', 'i', 'n', 'g', ' ', 't', 'h', 'i', 's', ' ', 'p', 'r', 'o', 'c', 'e', 'd', 'u', 'r', 'e'}};
 static string s470 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s471 = {24, (char[24]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y'}};
+static string s471 = {48, (char[48]){'C', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ' ', 'M', 'U', 'S', 'T', ' ', 'h', 'a', 'v', 'e', ' ', 'o', 'n', 'l', 'y', ' ', 'o', 'n', 'e', ' ', 'v', 'a', 'l', 'u', 'e'}};
 static string s472 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s473 = {32, (char[32]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y'}};
+static string s473 = {73, (char[73]){'C', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'f', 'i', 'n', 'd', ' ', 't', 'y', 'p', 'e', ' ', 's', 'p', 'e', 'c', 'i', 'f', 'i', 'e', 'd', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'd', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n'}};
 static string s474 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s475 = {25, (char[25]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
+static string s475 = {26, (char[26]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n'}};
 static string s476 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s477 = {30, (char[30]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l'}};
+static string s477 = {26, (char[26]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r'}};
 static string s478 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s479 = {25, (char[25]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm'}};
+static string s479 = {24, (char[24]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y'}};
 static string s480 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s481 = {18, (char[18]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'U', 'n', 'k', 'n', 'o', 'w', 'n'}};
+static string s481 = {32, (char[32]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y'}};
 static string s482 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s483 = {26, (char[26]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n'}};
+static string s483 = {25, (char[25]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
 static string s484 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s485 = {26, (char[26]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r'}};
+static string s485 = {30, (char[30]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l'}};
 static string s486 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s487 = {24, (char[24]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y'}};
+static string s487 = {25, (char[25]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm'}};
 static string s488 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s489 = {32, (char[32]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y'}};
+static string s489 = {18, (char[18]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'U', 'n', 'k', 'n', 'o', 'w', 'n'}};
 static string s490 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s491 = {25, (char[25]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
+static string s491 = {26, (char[26]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n'}};
 static string s492 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s493 = {30, (char[30]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l'}};
+static string s493 = {26, (char[26]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r'}};
 static string s494 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s495 = {25, (char[25]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm'}};
+static string s495 = {24, (char[24]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y'}};
 static string s496 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s497 = {18, (char[18]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'U', 'n', 'k', 'n', 'o', 'w', 'n'}};
+static string s497 = {32, (char[32]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y'}};
 static string s498 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s499 = {26, (char[26]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n'}};
+static string s499 = {25, (char[25]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
 static string s500 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s501 = {26, (char[26]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r'}};
+static string s501 = {30, (char[30]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l'}};
 static string s502 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s503 = {24, (char[24]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y'}};
+static string s503 = {25, (char[25]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm'}};
 static string s504 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s505 = {32, (char[32]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y'}};
+static string s505 = {18, (char[18]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'U', 'n', 'k', 'n', 'o', 'w', 'n'}};
 static string s506 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s507 = {25, (char[25]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
+static string s507 = {26, (char[26]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n'}};
 static string s508 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s509 = {30, (char[30]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l'}};
+static string s509 = {26, (char[26]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r'}};
 static string s510 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s511 = {25, (char[25]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm'}};
+static string s511 = {24, (char[24]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y'}};
 static string s512 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s513 = {18, (char[18]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'U', 'n', 'k', 'n', 'o', 'w', 'n'}};
+static string s513 = {32, (char[32]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y'}};
 static string s514 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s515 = {41, (char[41]){'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'i', 'n', ' ', 'c', 'h', 'e', 'c', 'k', '_', 't', 'y', 'p', 'e', 's'}};
+static string s515 = {25, (char[25]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
 static string s516 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s517 = {29, (char[29]){'u', 'n', 'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'h', 'e', 'c', 'k', '_', 't', 'y', 'p', 'e', 's'}};
+static string s517 = {30, (char[30]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l'}};
 static string s518 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s519 = {40, (char[40]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'r', 'o', 'v', 'i', 'd', 'e', ' ', 'a', ' ', 'n', 'u', 'l', 'l', ' ', 'a', 'r', 'r', 'a', 'y', ' ', 't', 'o', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'g', 'e', 't'}};
+static string s519 = {25, (char[25]){'N', 'o', 't', ' ', 'e', 'x', 'p', 'e', 'c', 't', 'i', 'n', 'g', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm'}};
 static string s520 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s521 = {27, (char[27]){'i', 'n', 'v', 'a', 'l', 'i', 'd', ' ', 'i', 'n', 'd', 'e', 'x', ' ', 'f', 'o', 'r', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'g', 'e', 't'}};
+static string s521 = {18, (char[18]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'U', 'n', 'k', 'n', 'o', 'w', 'n'}};
 static string s522 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s523 = {0, (char[0]){}};
+static string s523 = {41, (char[41]){'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'i', 'n', ' ', 'c', 'h', 'e', 'c', 'k', '_', 't', 'y', 'p', 'e', 's'}};
 static string s524 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s525 = {0, (char[0]){}};
+static string s525 = {29, (char[29]){'u', 'n', 'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'h', 'e', 'c', 'k', '_', 't', 'y', 'p', 'e', 's'}};
 static string s526 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s527 = {0, (char[0]){}};
+static string s527 = {40, (char[40]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'r', 'o', 'v', 'i', 'd', 'e', ' ', 'a', ' ', 'n', 'u', 'l', 'l', ' ', 'a', 'r', 'r', 'a', 'y', ' ', 't', 'o', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'g', 'e', 't'}};
 static string s528 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s529 = {0, (char[0]){}};
+static string s529 = {27, (char[27]){'i', 'n', 'v', 'a', 'l', 'i', 'd', ' ', 'i', 'n', 'd', 'e', 'x', ' ', 'f', 'o', 'r', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'g', 'e', 't'}};
 static string s530 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s531 = {0, (char[0]){}};
 static string s532 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
@@ -1049,7 +1070,7 @@ static string s545 = {0, (char[0]){}};
 static string s546 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s547 = {0, (char[0]){}};
 static string s548 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s549 = {38, (char[38]){'C', 'a', 'n', ' ', 'o', 'n', 'l', 'y', ' ', 's', 'u', 'p', 'p', 'l', 'y', ' ', 'g', 'e', 'n', 'e', 'r', 'i', 'c', ' ', 'f', 'u', 'n', 'c', 't', 'i', 'o', 'n', 's', ' ', 'h', 'e', 'r', 'e'}};
+static string s549 = {0, (char[0]){}};
 static string s550 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s551 = {0, (char[0]){}};
 static string s552 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
@@ -1057,7 +1078,7 @@ static string s553 = {0, (char[0]){}};
 static string s554 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s555 = {0, (char[0]){}};
 static string s556 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s557 = {0, (char[0]){}};
+static string s557 = {38, (char[38]){'C', 'a', 'n', ' ', 'o', 'n', 'l', 'y', ' ', 's', 'u', 'p', 'p', 'l', 'y', ' ', 'g', 'e', 'n', 'e', 'r', 'i', 'c', ' ', 'f', 'u', 'n', 'c', 't', 'i', 'o', 'n', 's', ' ', 'h', 'e', 'r', 'e'}};
 static string s558 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s559 = {0, (char[0]){}};
 static string s560 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
@@ -1083,23 +1104,23 @@ static string s579 = {0, (char[0]){}};
 static string s580 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s581 = {0, (char[0]){}};
 static string s582 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s583 = {69, (char[69]){'T', 'O', 'D', 'O', ':', ' ', 'N', 'e', 'e', 'd', ' ', 't', 'o', ' ', 's', 'o', 'r', 't', ' ', 'o', 'u', 't', ' ', 'g', 'e', 'n', 'e', 'r', 'i', 'c', 's', ' ', 'w', 'h', 'e', 'n', ' ', 't', 'h', 'e', ' ', 'p', 'r', 'o', 'c', ' ', 'd', 'e', 'c', 'l', ' ', 'h', 'a', 's', ' ', 'd', 'e', 'f', 'a', 'u', 'l', 't', ' ', 'v', 'a', 'l', 'u', 'e', 's'}};
+static string s583 = {0, (char[0]){}};
 static string s584 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s585 = {0, (char[0]){}};
 static string s586 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s587 = {17, (char[17]){'R', 'e', 's', 'e', 'r', 'v', 'e', '_', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
+static string s587 = {0, (char[0]){}};
 static string s588 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s589 = {0, (char[0]){}};
 static string s590 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s591 = {0, (char[0]){}};
+static string s591 = {69, (char[69]){'T', 'O', 'D', 'O', ':', ' ', 'N', 'e', 'e', 'd', ' ', 't', 'o', ' ', 's', 'o', 'r', 't', ' ', 'o', 'u', 't', ' ', 'g', 'e', 'n', 'e', 'r', 'i', 'c', 's', ' ', 'w', 'h', 'e', 'n', ' ', 't', 'h', 'e', ' ', 'p', 'r', 'o', 'c', ' ', 'd', 'e', 'c', 'l', ' ', 'h', 'a', 's', ' ', 'd', 'e', 'f', 'a', 'u', 'l', 't', ' ', 'v', 'a', 'l', 'u', 'e', 's'}};
 static string s592 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s593 = {0, (char[0]){}};
 static string s594 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s595 = {0, (char[0]){}};
+static string s595 = {17, (char[17]){'R', 'e', 's', 'e', 'r', 'v', 'e', '_', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
 static string s596 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s597 = {0, (char[0]){}};
 static string s598 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s599 = {51, (char[51]){'t', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'm', 'u', 's', 't', ' ', 'a', 'l', 'r', 'e', 'a', 'd', 'y', ' ', 'b', 'e', ' ', 'r', 'e', 's', 'o', 'l', 'v', 'e', 'd', ' ', 'b', 'y', ' ', 't', 'h', 'i', 's', ' ', 'p', 'o', 'i', 'n', 't'}};
+static string s599 = {0, (char[0]){}};
 static string s600 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s601 = {0, (char[0]){}};
 static string s602 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
@@ -1107,7 +1128,7 @@ static string s603 = {0, (char[0]){}};
 static string s604 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s605 = {0, (char[0]){}};
 static string s606 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s607 = {0, (char[0]){}};
+static string s607 = {51, (char[51]){'t', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'm', 'u', 's', 't', ' ', 'a', 'l', 'r', 'e', 'a', 'd', 'y', ' ', 'b', 'e', ' ', 'r', 'e', 's', 'o', 'l', 'v', 'e', 'd', ' ', 'b', 'y', ' ', 't', 'h', 'i', 's', ' ', 'p', 'o', 'i', 'n', 't'}};
 static string s608 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s609 = {0, (char[0]){}};
 static string s610 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
@@ -1123,44 +1144,44 @@ static string s619 = {0, (char[0]){}};
 static string s620 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s621 = {0, (char[0]){}};
 static string s622 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s623 = {40, (char[40]){'S', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'c', 'a', 'l', 'l', 'e', 'd', ' ', 'w', 'i', 't', 'h', ' ', 'n', 'o', 'n', ' ', 'P', 'r', 'o', 'c', ' ', 't', 'y', 'p', 'e', 's'}};
+static string s623 = {0, (char[0]){}};
 static string s624 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s625 = {4, (char[4]){'%', 's', '\n'}};
-static string s626 = {35, (char[35]){'C', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'f', 'i', 'n', 'd', ' ', 'p', 'r', 'o', 'c', ' ', '(', 'l', 'o', 'o', 'k', 'u', 'p', '_', 'n', 'a', 'm', 'e', ')', '\n'}};
-static string s627 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s628 = {48, (char[48]){'T', 'o', 'o', ' ', 'f', 'e', 'w', ' ', 'a', 'r', 'g', 'u', 'm', 'e', 'n', 't', 's', ' ', 'p', 'r', 'o', 'v', 'i', 'd', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'i', 's', ' ', 'f', 'u', 'n', 'c', 't', 'i', 'o', 'n', ' ', 'c', 'a', 'l', 'l'}};
-static string s629 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s630 = {49, (char[49]){'T', 'o', 'o', ' ', 'm', 'a', 'n', 'y', ' ', 'a', 'r', 'g', 'u', 'm', 'e', 'n', 't', 's', ' ', 'p', 'r', 'o', 'v', 'i', 'd', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'i', 's', ' ', 'f', 'u', 'n', 'c', 't', 'i', 'o', 'n', ' ', 'c', 'a', 'l', 'l'}};
-static string s631 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s632 = {42, (char[42]){'t', 'o', 'o', ' ', 'm', 'a', 'n', 'y', ' ', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 's', 't', 'r', 'u', 'c', 't', ' ', 'i', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r'}};
-static string s633 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s634 = {22, (char[22]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'p', 'o', 'i', 'n', 't', 'e', 'r', 's'}};
+static string s625 = {0, (char[0]){}};
+static string s626 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s627 = {0, (char[0]){}};
+static string s628 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s629 = {0, (char[0]){}};
+static string s630 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s631 = {40, (char[40]){'S', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'c', 'a', 'l', 'l', 'e', 'd', ' ', 'w', 'i', 't', 'h', ' ', 'n', 'o', 'n', ' ', 'P', 'r', 'o', 'c', ' ', 't', 'y', 'p', 'e', 's'}};
+static string s632 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s633 = {4, (char[4]){'%', 's', '\n'}};
+static string s634 = {35, (char[35]){'C', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'f', 'i', 'n', 'd', ' ', 'p', 'r', 'o', 'c', ' ', '(', 'l', 'o', 'o', 'k', 'u', 'p', '_', 'n', 'a', 'm', 'e', ')', '\n'}};
 static string s635 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s636 = {18, (char[18]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'p', 'r', 'o', 'c'}};
+static string s636 = {48, (char[48]){'T', 'o', 'o', ' ', 'f', 'e', 'w', ' ', 'a', 'r', 'g', 'u', 'm', 'e', 'n', 't', 's', ' ', 'p', 'r', 'o', 'v', 'i', 'd', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'i', 's', ' ', 'f', 'u', 'n', 'c', 't', 'i', 'o', 'n', ' ', 'c', 'a', 'l', 'l'}};
 static string s637 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s638 = {19, (char[19]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'a', 'r', 'r', 'a', 'y'}};
+static string s638 = {49, (char[49]){'T', 'o', 'o', ' ', 'm', 'a', 'n', 'y', ' ', 'a', 'r', 'g', 'u', 'm', 'e', 'n', 't', 's', ' ', 'p', 'r', 'o', 'v', 'i', 'd', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'i', 's', ' ', 'f', 'u', 'n', 'c', 't', 'i', 'o', 'n', ' ', 'c', 'a', 'l', 'l'}};
 static string s639 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s640 = {28, (char[28]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'd', 'y', 'n', 'a', 'm', 'i', 'c', ' ', 'a', 'r', 'r', 'a', 'y', 's'}};
+static string s640 = {42, (char[42]){'t', 'o', 'o', ' ', 'm', 'a', 'n', 'y', ' ', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 's', 't', 'r', 'u', 'c', 't', ' ', 'i', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r'}};
 static string s641 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s642 = {20, (char[20]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'c', 'h', 'o', 'i', 'c', 'e'}};
+static string s642 = {22, (char[22]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'p', 'o', 'i', 'n', 't', 'e', 'r', 's'}};
 static string s643 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s644 = {27, (char[27]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l'}};
+static string s644 = {18, (char[18]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'p', 'r', 'o', 'c'}};
 static string s645 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s646 = {20, (char[20]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'c', 'u', 's', 't', 'o', 'm'}};
+static string s646 = {19, (char[19]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'a', 'r', 'r', 'a', 'y'}};
 static string s647 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s648 = {23, (char[23]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n'}};
+static string s648 = {28, (char[28]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'd', 'y', 'n', 'a', 'm', 'i', 'c', ' ', 'a', 'r', 'r', 'a', 'y', 's'}};
 static string s649 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s650 = {69, (char[69]){'C', 'u', 's', 't', 'o', 'm', ' ', 'T', 'y', 'p', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'f', 'o', 'u', 'n', 'd', ' ', 'i', 'n', ' ', 'v', 'a', 'r', 'i', 'a', 'b', 'l', 'e', ' ', 'd', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', 's'}};
+static string s650 = {20, (char[20]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'c', 'h', 'o', 'i', 'c', 'e'}};
 static string s651 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s652 = {21, (char[21]){'T', 'y', 'p', 'e', ' ', 'i', 'n', 'f', 'e', 'r', 'e', 'n', 'c', 'e', ' ', 'f', 'a', 'i', 'l', 'e', 'd'}};
+static string s652 = {27, (char[27]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l'}};
 static string s653 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s654 = {16, (char[16]){'u', 'n', 's', 'u', 'p', 'p', 'o', 'r', 't', 'e', 'd', ' ', 'h', 'e', 'r', 'e'}};
+static string s654 = {20, (char[20]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'f', 'o', 'r', ' ', 'c', 'u', 's', 't', 'o', 'm'}};
 static string s655 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s656 = {16, (char[16]){'u', 'n', 's', 'u', 'p', 'p', 'o', 'r', 't', 'e', 'd', ' ', 'h', 'e', 'r', 'e'}};
+static string s656 = {23, (char[23]){'U', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n'}};
 static string s657 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s658 = {16, (char[16]){'u', 'n', 's', 'u', 'p', 'p', 'o', 'r', 't', 'e', 'd', ' ', 'h', 'e', 'r', 'e'}};
+static string s658 = {69, (char[69]){'C', 'u', 's', 't', 'o', 'm', ' ', 'T', 'y', 'p', 'e', ' ', 'D', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'f', 'o', 'u', 'n', 'd', ' ', 'i', 'n', ' ', 'v', 'a', 'r', 'i', 'a', 'b', 'l', 'e', ' ', 'd', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', 's'}};
 static string s659 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s660 = {16, (char[16]){'u', 'n', 's', 'u', 'p', 'p', 'o', 'r', 't', 'e', 'd', ' ', 'h', 'e', 'r', 'e'}};
+static string s660 = {21, (char[21]){'T', 'y', 'p', 'e', ' ', 'i', 'n', 'f', 'e', 'r', 'e', 'n', 'c', 'e', ' ', 'f', 'a', 'i', 'l', 'e', 'd'}};
 static string s661 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s662 = {16, (char[16]){'u', 'n', 's', 'u', 'p', 'p', 'o', 'r', 't', 'e', 'd', ' ', 'h', 'e', 'r', 'e'}};
 static string s663 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
@@ -1170,79 +1191,79 @@ static string s666 = {16, (char[16]){'u', 'n', 's', 'u', 'p', 'p', 'o', 'r', 't'
 static string s667 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s668 = {16, (char[16]){'u', 'n', 's', 'u', 'p', 'p', 'o', 'r', 't', 'e', 'd', ' ', 'h', 'e', 'r', 'e'}};
 static string s669 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s670 = {73, (char[73]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n', ' '}};
+static string s670 = {16, (char[16]){'u', 'n', 's', 'u', 'p', 'p', 'o', 'r', 't', 'e', 'd', ' ', 'h', 'e', 'r', 'e'}};
 static string s671 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s672 = {73, (char[73]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r', ' '}};
+static string s672 = {16, (char[16]){'u', 'n', 's', 'u', 'p', 'p', 'o', 'r', 't', 'e', 'd', ' ', 'h', 'e', 'r', 'e'}};
 static string s673 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s674 = {70, (char[70]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'r', 'o', 'c', ' '}};
+static string s674 = {16, (char[16]){'u', 'n', 's', 'u', 'p', 'p', 'o', 'r', 't', 'e', 'd', ' ', 'h', 'e', 'r', 'e'}};
 static string s675 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s676 = {71, (char[71]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y', ' '}};
+static string s676 = {16, (char[16]){'u', 'n', 's', 'u', 'p', 'p', 'o', 'r', 't', 'e', 'd', ' ', 'h', 'e', 'r', 'e'}};
 static string s677 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s678 = {79, (char[79]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y', ' '}};
+static string s678 = {73, (char[73]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n', ' '}};
 static string s679 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s680 = {72, (char[72]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e', ' '}};
+static string s680 = {73, (char[73]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r', ' '}};
 static string s681 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s682 = {77, (char[77]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l', ' '}};
+static string s682 = {70, (char[70]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'r', 'o', 'c', ' '}};
 static string s683 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s684 = {72, (char[72]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', ' '}};
+static string s684 = {71, (char[71]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y', ' '}};
 static string s685 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s686 = {56, (char[56]){'t', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 'u', 'b', 'j', 'e', 'c', 't', ' ', 'h', 'a', 's', ' ', 'n', 'o', 't', ' ', 'b', 'e', 'e', 'n', ' ', 'r', 'e', 's', 'o', 'l', 'v', 'e', 'd', ' ', 's', 'u', 'c', 'c', 'e', 's', 's', 'f', 'u', 'l', 'l', 'y'}};
+static string s686 = {79, (char[79]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y', ' '}};
 static string s687 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s688 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n', ' ', 'h', 'e', 'r', 'e'}};
+static string s688 = {72, (char[72]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e', ' '}};
 static string s689 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s690 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r', ' ', 'h', 'e', 'r', 'e'}};
+static string s690 = {77, (char[77]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l', ' '}};
 static string s691 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s692 = {25, (char[25]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'r', 'o', 'c', ' ', 'h', 'e', 'r', 'e'}};
+static string s692 = {72, (char[72]){'F', 'U', 'N', 'C', 'T', 'I', 'O', 'N', ' ', '\'', 'g', 'e', 't', '_', 't', 'y', 'p', 'e', '_', 'u', 'n', 'k', 'n', 'o', 'w', 'n', '_', 'i', 'n', 'n', 'e', 'r', '\'', ' ', 'N', 'O', 'T', ' ', 'M', 'E', 'A', 'N', 'T', ' ', 'T', 'O', ' ', 'B', 'E', ' ', 'U', 'S', 'E', 'D', ' ', 'W', 'I', 'T', 'H', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', ' '}};
 static string s693 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s694 = {26, (char[26]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'h', 'e', 'r', 'e'}};
+static string s694 = {56, (char[56]){'t', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 'u', 'b', 'j', 'e', 'c', 't', ' ', 'h', 'a', 's', ' ', 'n', 'o', 't', ' ', 'b', 'e', 'e', 'n', ' ', 'r', 'e', 's', 'o', 'l', 'v', 'e', 'd', ' ', 's', 'u', 'c', 'c', 'e', 's', 's', 'f', 'u', 'l', 'l', 'y'}};
 static string s695 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s696 = {34, (char[34]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'h', 'e', 'r', 'e'}};
+static string s696 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n', ' ', 'h', 'e', 'r', 'e'}};
 static string s697 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s698 = {21, (char[21]){'T', 'y', 'p', 'e', ' ', 'm', 'u', 's', 't', ' ', 'b', 'e', ' ', 'a', ' ', 'c', 'h', 'o', 'i', 'c', 'e'}};
+static string s698 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r', ' ', 'h', 'e', 'r', 'e'}};
 static string s699 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s700 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'h', 'e', 'r', 'e'}};
+static string s700 = {25, (char[25]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'r', 'o', 'c', ' ', 'h', 'e', 'r', 'e'}};
 static string s701 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s702 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'h', 'e', 'r', 'e'}};
+static string s702 = {26, (char[26]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'h', 'e', 'r', 'e'}};
 static string s703 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s704 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n', ' ', 'h', 'e', 'r', 'e'}};
+static string s704 = {34, (char[34]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'h', 'e', 'r', 'e'}};
 static string s705 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s706 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r', ' ', 'h', 'e', 'r', 'e'}};
+static string s706 = {21, (char[21]){'T', 'y', 'p', 'e', ' ', 'm', 'u', 's', 't', ' ', 'b', 'e', ' ', 'a', ' ', 'c', 'h', 'o', 'i', 'c', 'e'}};
 static string s707 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s708 = {25, (char[25]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'r', 'o', 'c', ' ', 'h', 'e', 'r', 'e'}};
+static string s708 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'h', 'e', 'r', 'e'}};
 static string s709 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s710 = {26, (char[26]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'h', 'e', 'r', 'e'}};
+static string s710 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'h', 'e', 'r', 'e'}};
 static string s711 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s712 = {34, (char[34]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'h', 'e', 'r', 'e'}};
+static string s712 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n', ' ', 'h', 'e', 'r', 'e'}};
 static string s713 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s714 = {51, (char[51]){'T', 'y', 'p', 'e', ' ', 'm', 'u', 's', 't', ' ', 'b', 'e', ' ', 'a', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', ' ', '(', 'n', 'o', 't', ' ', 'a', ' ', 't', 'y', 'p', 'e', ' ', 'd', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ')'}};
+static string s714 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r', ' ', 'h', 'e', 'r', 'e'}};
 static string s715 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s716 = {51, (char[51]){'T', 'y', 'p', 'e', ' ', 'm', 'u', 's', 't', ' ', 'b', 'e', ' ', 'a', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', ' ', '(', 'n', 'o', 't', ' ', 'a', ' ', 't', 'y', 'p', 'e', ' ', 'd', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ')'}};
+static string s716 = {25, (char[25]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'r', 'o', 'c', ' ', 'h', 'e', 'r', 'e'}};
 static string s717 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s718 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'h', 'e', 'r', 'e'}};
+static string s718 = {26, (char[26]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'h', 'e', 'r', 'e'}};
 static string s719 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s720 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n', ' ', 'h', 'e', 'r', 'e'}};
+static string s720 = {34, (char[34]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'h', 'e', 'r', 'e'}};
 static string s721 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s722 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r', ' ', 'h', 'e', 'r', 'e'}};
+static string s722 = {51, (char[51]){'T', 'y', 'p', 'e', ' ', 'm', 'u', 's', 't', ' ', 'b', 'e', ' ', 'a', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', ' ', '(', 'n', 'o', 't', ' ', 'a', ' ', 't', 'y', 'p', 'e', ' ', 'd', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ')'}};
 static string s723 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s724 = {25, (char[25]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'r', 'o', 'c', ' ', 'h', 'e', 'r', 'e'}};
+static string s724 = {51, (char[51]){'T', 'y', 'p', 'e', ' ', 'm', 'u', 's', 't', ' ', 'b', 'e', ' ', 'a', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', ' ', '(', 'n', 'o', 't', ' ', 'a', ' ', 't', 'y', 'p', 'e', ' ', 'd', 'e', 'c', 'l', 'a', 'r', 'a', 't', 'i', 'o', 'n', ')'}};
 static string s725 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s726 = {26, (char[26]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'h', 'e', 'r', 'e'}};
+static string s726 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'h', 'e', 'r', 'e'}};
 static string s727 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s728 = {34, (char[34]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'h', 'e', 'r', 'e'}};
+static string s728 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n', ' ', 'h', 'e', 'r', 'e'}};
 static string s729 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s730 = {21, (char[21]){'T', 'y', 'p', 'e', ' ', 'm', 'u', 's', 't', ' ', 'b', 'e', ' ', 'a', ' ', 'c', 'h', 'o', 'i', 'c', 'e'}};
+static string s730 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'o', 'i', 'n', 't', 'e', 'r', ' ', 'h', 'e', 'r', 'e'}};
 static string s731 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s732 = {27, (char[27]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', ' ', 'h', 'e', 'r', 'e'}};
+static string s732 = {25, (char[25]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'r', 'o', 'c', ' ', 'h', 'e', 'r', 'e'}};
 static string s733 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s734 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'h', 'e', 'r', 'e'}};
+static string s734 = {26, (char[26]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'h', 'e', 'r', 'e'}};
 static string s735 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s736 = {79, (char[79]){'T', 'y', 'p', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 's', 't', 'o', 'r', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'a', 's', 't', '.', 't', 'y', 'p', 'e', 's', ' ', 'a', 'r', 'r', 'a', 'y', ' ', 'a', 's', ' ', 'i', 't', 's', ' ', 'n', 'o', 't', ' ', 'a', ' ', 'u', 's', 'e', 'r', ' ', 'd', 'e', 'f', 'i', 'n', 'e', 'd', ' ', 't', 'y', 'p', 'e'}};
+static string s736 = {34, (char[34]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'h', 'e', 'r', 'e'}};
 static string s737 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s738 = {79, (char[79]){'T', 'y', 'p', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 's', 't', 'o', 'r', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'a', 's', 't', '.', 't', 'y', 'p', 'e', 's', ' ', 'a', 'r', 'r', 'a', 'y', ' ', 'a', 's', ' ', 'i', 't', 's', ' ', 'n', 'o', 't', ' ', 'a', ' ', 'u', 's', 'e', 'r', ' ', 'd', 'e', 'f', 'i', 'n', 'e', 'd', ' ', 't', 'y', 'p', 'e'}};
+static string s738 = {21, (char[21]){'T', 'y', 'p', 'e', ' ', 'm', 'u', 's', 't', ' ', 'b', 'e', ' ', 'a', ' ', 'c', 'h', 'o', 'i', 'c', 'e'}};
 static string s739 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s740 = {79, (char[79]){'T', 'y', 'p', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 's', 't', 'o', 'r', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'a', 's', 't', '.', 't', 'y', 'p', 'e', 's', ' ', 'a', 'r', 'r', 'a', 'y', ' ', 'a', 's', ' ', 'i', 't', 's', ' ', 'n', 'o', 't', ' ', 'a', ' ', 'u', 's', 'e', 'r', ' ', 'd', 'e', 'f', 'i', 'n', 'e', 'd', ' ', 't', 'y', 'p', 'e'}};
+static string s740 = {27, (char[27]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', ' ', 'h', 'e', 'r', 'e'}};
 static string s741 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s742 = {79, (char[79]){'T', 'y', 'p', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 's', 't', 'o', 'r', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'a', 's', 't', '.', 't', 'y', 'p', 'e', 's', ' ', 'a', 'r', 'r', 'a', 'y', ' ', 'a', 's', ' ', 'i', 't', 's', ' ', 'n', 'o', 't', ' ', 'a', ' ', 'u', 's', 'e', 'r', ' ', 'd', 'e', 'f', 'i', 'n', 'e', 'd', ' ', 't', 'y', 'p', 'e'}};
+static string s742 = {28, (char[28]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'g', 'e', 't', ' ', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'h', 'e', 'r', 'e'}};
 static string s743 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s744 = {79, (char[79]){'T', 'y', 'p', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 's', 't', 'o', 'r', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'a', 's', 't', '.', 't', 'y', 'p', 'e', 's', ' ', 'a', 'r', 'r', 'a', 'y', ' ', 'a', 's', ' ', 'i', 't', 's', ' ', 'n', 'o', 't', ' ', 'a', ' ', 'u', 's', 'e', 'r', ' ', 'd', 'e', 'f', 'i', 'n', 'e', 'd', ' ', 't', 'y', 'p', 'e'}};
 static string s745 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
@@ -1250,308 +1271,377 @@ static string s746 = {79, (char[79]){'T', 'y', 'p', 'e', ' ', 's', 'h', 'o', 'u'
 static string s747 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
 static string s748 = {79, (char[79]){'T', 'y', 'p', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 's', 't', 'o', 'r', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'a', 's', 't', '.', 't', 'y', 'p', 'e', 's', ' ', 'a', 'r', 'r', 'a', 'y', ' ', 'a', 's', ' ', 'i', 't', 's', ' ', 'n', 'o', 't', ' ', 'a', ' ', 'u', 's', 'e', 'r', ' ', 'd', 'e', 'f', 'i', 'n', 'e', 'd', ' ', 't', 'y', 'p', 'e'}};
 static string s749 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s750 = {11, (char[11]){'_', '_', 'B', 'U', 'I', 'L', 'T', 'I', 'N', '_', '_'}};
-static string s751 = {27, (char[27]){'U', 'n', 'd', 'e', 'f', 'i', 'n', 'e', 'd', ' ', 'T', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'M', 'a', 't', 'c', 'h', ' ', 'a', 'r', 'm'}};
-static string s752 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s753 = {53, (char[53]){'R', 'e', 's', 'e', 'r', 'v', 'e', '_', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'p', 'r', 'e', 's', 'e', 'n', 't', ' ', 'i', 'n', ' ', 'a', ' ', 'f', 'o', 'r', ' ', 'i', 'n', 'i', 't'}};
-static string s754 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s755 = {44, (char[44]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'u', 't', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n', ' ', 'i', 'n', ' ', 'a', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
-static string s756 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s757 = {41, (char[41]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'u', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'r', 'o', 'c', ' ', 'i', 'n', ' ', 'a', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
-static string s758 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s759 = {42, (char[42]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'u', 't', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'i', 'n', ' ', 'a', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
+static string s750 = {79, (char[79]){'T', 'y', 'p', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 's', 't', 'o', 'r', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'a', 's', 't', '.', 't', 'y', 'p', 'e', 's', ' ', 'a', 'r', 'r', 'a', 'y', ' ', 'a', 's', ' ', 'i', 't', 's', ' ', 'n', 'o', 't', ' ', 'a', ' ', 'u', 's', 'e', 'r', ' ', 'd', 'e', 'f', 'i', 'n', 'e', 'd', ' ', 't', 'y', 'p', 'e'}};
+static string s751 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s752 = {79, (char[79]){'T', 'y', 'p', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 's', 't', 'o', 'r', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'a', 's', 't', '.', 't', 'y', 'p', 'e', 's', ' ', 'a', 'r', 'r', 'a', 'y', ' ', 'a', 's', ' ', 'i', 't', 's', ' ', 'n', 'o', 't', ' ', 'a', ' ', 'u', 's', 'e', 'r', ' ', 'd', 'e', 'f', 'i', 'n', 'e', 'd', ' ', 't', 'y', 'p', 'e'}};
+static string s753 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s754 = {79, (char[79]){'T', 'y', 'p', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 's', 't', 'o', 'r', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'a', 's', 't', '.', 't', 'y', 'p', 'e', 's', ' ', 'a', 'r', 'r', 'a', 'y', ' ', 'a', 's', ' ', 'i', 't', 's', ' ', 'n', 'o', 't', ' ', 'a', ' ', 'u', 's', 'e', 'r', ' ', 'd', 'e', 'f', 'i', 'n', 'e', 'd', ' ', 't', 'y', 'p', 'e'}};
+static string s755 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s756 = {79, (char[79]){'T', 'y', 'p', 'e', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 's', 't', 'o', 'r', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'a', 's', 't', '.', 't', 'y', 'p', 'e', 's', ' ', 'a', 'r', 'r', 'a', 'y', ' ', 'a', 's', ' ', 'i', 't', 's', ' ', 'n', 'o', 't', ' ', 'a', ' ', 'u', 's', 'e', 'r', ' ', 'd', 'e', 'f', 'i', 'n', 'e', 'd', ' ', 't', 'y', 'p', 'e'}};
+static string s757 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s758 = {11, (char[11]){'_', '_', 'B', 'U', 'I', 'L', 'T', 'I', 'N', '_', '_'}};
+static string s759 = {27, (char[27]){'U', 'n', 'd', 'e', 'f', 'i', 'n', 'e', 'd', ' ', 'T', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'M', 'a', 't', 'c', 'h', ' ', 'a', 'r', 'm'}};
 static string s760 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s761 = {50, (char[50]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'u', 't', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'i', 'n', ' ', 'a', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
+static string s761 = {27, (char[27]){'U', 'n', 'd', 'e', 'f', 'i', 'n', 'e', 'd', ' ', 'T', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'M', 'a', 't', 'c', 'h', ' ', 'a', 'r', 'm'}};
 static string s762 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s763 = {43, (char[43]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'u', 't', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', ' ', 'a', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
+static string s763 = {53, (char[53]){'R', 'e', 's', 'e', 'r', 'v', 'e', '_', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'p', 'r', 'e', 's', 'e', 'n', 't', ' ', 'i', 'n', ' ', 'a', ' ', 'f', 'o', 'r', ' ', 'i', 'n', 'i', 't'}};
 static string s764 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s765 = {48, (char[48]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'u', 't', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l', ' ', 'i', 'n', ' ', 'a', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
+static string s765 = {44, (char[44]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'u', 't', ' ', 'T', 'y', 'p', 'e', '_', 'B', 'u', 'i', 'l', 't', 'i', 'n', ' ', 'i', 'n', ' ', 'a', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
 static string s766 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s767 = {0, (char[0]){}};
+static string s767 = {41, (char[41]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'u', 't', ' ', 'T', 'y', 'p', 'e', '_', 'P', 'r', 'o', 'c', ' ', 'i', 'n', ' ', 'a', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
 static string s768 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s769 = {0, (char[0]){}};
+static string s769 = {42, (char[42]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'u', 't', ' ', 'T', 'y', 'p', 'e', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'i', 'n', ' ', 'a', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
 static string s770 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s771 = {42, (char[42]){'m', 'a', 't', 'c', 'h', ' ', 'a', 'r', 'm', 's', ' ', 'd', 'o', ' ', 'n', 'o', 't', ' ', 'm', 'a', 't', 'c', 'h', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', ' ', 'f', 'i', 'e', 'l', 'd', 's'}};
+static string s771 = {50, (char[50]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'u', 't', ' ', 'T', 'y', 'p', 'e', '_', 'D', 'y', 'n', 'a', 'm', 'i', 'c', '_', 'A', 'r', 'r', 'a', 'y', ' ', 'i', 'n', ' ', 'a', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
 static string s772 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s773 = {84, (char[84]){'M', 'a', 't', 'c', 'h', ' ', 'a', 'r', 'm', 's', ' ', 'a', 'r', 'e', ' ', 'n', 'o', 't', ' ', 'e', 'x', 'h', 'a', 'u', 's', 't', 'i', 'v', 'e', ',', ' ', 'n', 'e', 'e', 'd', 's', ' ', 't', 'o', ' ', 'c', 'o', 'v', 'e', 'r', ' ', 'a', 'l', 'l', ' ', 'a', 'r', 'm', 's', ' ', 'o', 'f', ' ', 't', 'h', 'e', ' ', 'u', 'n', 'd', 'e', 'r', 'l', 'y', 'i', 'n', 'g', ' ', 'C', 'h', 'o', 'i', 'c', 'e', ' ', 'T', 'y', 'p', 'e'}};
+static string s773 = {43, (char[43]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'u', 't', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e', ' ', 'i', 'n', ' ', 'a', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
 static string s774 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s775 = {39, (char[39]){'C', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'f', 'i', 'n', 'd', ' ', 'a', 'r', 'm', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'd', 'e', 'f', 'i', 'n', 'i', 't', 'i', 'o', 'n'}};
+static string s775 = {48, (char[48]){'C', 'a', 'n', 'n', 'o', 't', ' ', 'p', 'u', 't', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'u', 's', 't', 'o', 'm', '_', 'D', 'e', 'c', 'l', ' ', 'i', 'n', ' ', 'a', ' ', 'm', 'a', 't', 'c', 'h', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't'}};
 static string s776 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s777 = {4, (char[4]){'%', 's', '\n'}};
-static string s778 = {35, (char[35]){'C', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'f', 'i', 'n', 'd', ' ', 'p', 'r', 'o', 'c', ' ', '(', 'l', 'o', 'o', 'k', 'u', 'p', '_', 'n', 'a', 'm', 'e', ')', '\n'}};
-static string s779 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s780 = {55, (char[55]){'.', '/', '%', 's', ':', '%', 'd', ':', '%', 'd', ':', ' ', 'W', 'A', 'R', 'N', 'I', 'N', 'G', ':', ' ', 'r', 'e', 's', 'u', 'l', 't', ' ', 'f', 'o', 'r', ' ', 'c', 'a', 'l', 'l', ' ', '\'', '%', 's', '\'', ' ', 'i', 's', ' ', 'n', 'o', 't', ' ', 'u', 's', 'e', 'd', '\n'}};
-static string s781 = {79, (char[79]){'R', 'e', 's', 'e', 'r', 'v', 'e', '_', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'p', 'r', 'e', 's', 'e', 'n', 't', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'b', 'l', 'o', 'c', 'k', 'n', 'o', 'd', 'e', ' ', 'd', 'u', 'r', 'i', 'n', 'g', ' ', 's', 't', 'a', 't', 'i', 'c', ' ', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's'}};
+static string s777 = {0, (char[0]){}};
+static string s778 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s779 = {0, (char[0]){}};
+static string s780 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s781 = {58, (char[58]){'M', 'a', 't', 'c', 'h', ' ', 'a', 'r', 'm', ' ', 'd', 'o', 'e', 's', ' ', 'n', 'o', 't', ' ', 'n', 'a', 'm', 'e', ' ', 'a', ' ', 's', 'u', 'p', 'p', 'o', 'r', 't', 'e', 'd', ' ', 'v', 'a', 'r', 'i', 'a', 'd', 'i', 'c', ' ', 'a', 'r', 'g', 'u', 'm', 'e', 'n', 't', ' ', 't', 'y', 'p', 'e'}};
 static string s782 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
-static string s783 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s784 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s785 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s786 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s787 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s788 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s789 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s790 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s791 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s792 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s793 = {61, (char[61]){'N', 'e', 'e', 'd', ' ', 't', 'o', ' ', 't', 'h', 'i', 'n', 'k', ' ', 'm', 'o', 'r', 'e', ' ', 'a', 'b', 'o', 'u', 't', ' ', 'h', 'o', 'w', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'w', 'o', 'r', 'k', ' ', 'f', 'o', 'r', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's'}};
-static string s794 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s795 = {15, (char[15]){'t', 'y', 'p', 'e', 'd', 'e', 'f', ' ', 's', 't', 'r', 'u', 'c', 't', ' '}};
-static string s796 = {3, (char[3]){';', '\n'}};
-static string s797 = {56, (char[56]){'N', 'e', 'e', 'd', ' ', 't', 'o', ' ', 't', 'h', 'i', 'n', 'k', ' ', 'm', 'o', 'r', 'e', ' ', 'a', 'b', 'o', 'u', 't', ' ', 'h', 'o', 'w', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'w', 'o', 'r', 'k', ' ', 'f', 'o', 'r', ' ', 's', 't', 'r', 'u', 'c', 't', 's'}};
-static string s798 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s799 = {15, (char[15]){'t', 'y', 'p', 'e', 'd', 'e', 'f', ' ', 's', 't', 'r', 'u', 'c', 't', ' '}};
-static string s800 = {3, (char[3]){';', '\n'}};
-static string s801 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s802 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s803 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s804 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s805 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s806 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s807 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s808 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s809 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s810 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s811 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s812 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s813 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s814 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s815 = {56, (char[56]){'N', 'e', 'e', 'd', ' ', 't', 'o', ' ', 't', 'h', 'i', 'n', 'k', ' ', 'm', 'o', 'r', 'e', ' ', 'a', 'b', 'o', 'u', 't', ' ', 'h', 'o', 'w', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'w', 'o', 'r', 'k', ' ', 'f', 'o', 'r', ' ', 's', 't', 'r', 'u', 'c', 't', 's'}};
-static string s816 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s817 = {7, (char[7]){'s', 't', 'r', 'u', 'c', 't', ' '}};
-static string s818 = {4, (char[4]){' ', '{', '\n'}};
-static string s819 = {11, (char[11]){'i', 'n', 't', ' ', '_', 't', 'a', 'g', ';', '\n'}};
-static string s820 = {9, (char[9]){'u', 'n', 'i', 'o', 'n', ' ', '{', '\n'}};
-static string s821 = {2, (char[2]){' ', '_'}};
-static string s822 = {3, (char[3]){';', '\n'}};
-static string s823 = {4, (char[4]){'}', ';', '\n'}};
-static string s824 = {4, (char[4]){'}', ';', '\n'}};
-static string s825 = {56, (char[56]){'N', 'e', 'e', 'd', ' ', 't', 'o', ' ', 't', 'h', 'i', 'n', 'k', ' ', 'm', 'o', 'r', 'e', ' ', 'a', 'b', 'o', 'u', 't', ' ', 'h', 'o', 'w', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'w', 'o', 'r', 'k', ' ', 'f', 'o', 'r', ' ', 's', 't', 'r', 'u', 'c', 't', 's'}};
-static string s826 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s827 = {7, (char[7]){'s', 't', 'r', 'u', 'c', 't', ' '}};
-static string s828 = {4, (char[4]){' ', '{', '\n'}};
-static string s829 = {3, (char[3]){';', '\n'}};
-static string s830 = {4, (char[4]){'}', ';', '\n'}};
-static string s831 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s832 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s833 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
-static string s834 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s835 = {16, (char[16]){'t', 'y', 'p', 'e', 'd', 'e', 'f', ' ', 'e', 'n', 'u', 'm', ' ', '{', '\n'}};
-static string s836 = {15, (char[15]){' ', ' ', ' ', 'f', 'a', 'l', 's', 'e', ' ', '=', ' ', '0', ',', '\n'}};
-static string s837 = {13, (char[13]){' ', ' ', ' ', 't', 'r', 'u', 'e', ' ', '=', ' ', '1', '\n'}};
-static string s838 = {11, (char[11]){'}', ' ', '_', '_', 'B', 'o', 'o', 'l', ';', '\n'}};
-static string s839 = {16, (char[16]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'N', 'U', 'L', 'L', ' ', '0', '\n'}};
-static string s840 = {21, (char[21]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'b', 'o', 'o', 'l', ' ', '_', '_', 'B', 'o', 'o', 'l', '\n'}};
-static string s841 = {21, (char[21]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'f', 'a', 'l', 's', 'e', ' ', 'f', 'a', 'l', 's', 'e', '\n'}};
-static string s842 = {19, (char[19]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 't', 'r', 'u', 'e', ' ', 't', 'r', 'u', 'e', '\n'}};
-static string s843 = {42, (char[42]){'e', 'x', 't', 'e', 'r', 'n', ' ', 'i', 'n', 't', ' ', 'p', 'r', 'i', 'n', 't', 'f', '(', 'c', 'o', 'n', 's', 't', ' ', 'c', 'h', 'a', 'r', '*', ' ', 'f', 'm', 't', ',', ' ', '.', '.', '.', ')', ';', '\n'}};
-static string s844 = {57, (char[57]){'e', 'x', 't', 'e', 'r', 'n', ' ', 'i', 'n', 't', ' ', 's', 'p', 'r', 'i', 'n', 't', 'f', '(', 'c', 'h', 'a', 'r', '*', ' ', 's', 't', 'r', ',', ' ', 'c', 'o', 'n', 's', 't', ' ', 'c', 'h', 'a', 'r', '*', ' ', 'f', 'o', 'r', 'm', 'a', 't', ',', ' ', '.', '.', '.', ')', ';', '\n'}};
-static string s845 = {16, (char[16]){'v', 'o', 'i', 'd', ' ', '_', 's', 't', 'a', 'r', 't', '(', ')', ';', '\n'}};
-static string s846 = {4, (char[4]){'m', 'a', 'i', 'n'}};
-static string s847 = {16, (char[16]){'v', 'o', 'i', 'd', ' ', '_', 'l', 'a', 'c', 'e', '_', 'm', 'a', 'i', 'n', '('}};
-static string s848 = {13, (char[13]){'\t', '_', 'l', 'a', 'c', 'e', '_', 'm', 'a', 'i', 'n', '('}};
-static string s849 = {4, (char[4]){'a', 'r', 'g', 'v'}};
-static string s850 = {6, (char[6]){'c', 'h', 'a', 'r', '*', '*'}};
-static string s851 = {2, (char[2]){',', ' '}};
-static string s852 = {2, (char[2]){',', ' '}};
-static string s853 = {4, (char[4]){')', ';', '\n'}};
-static string s854 = {3, (char[3]){';', '\n'}};
-static string s855 = {5, (char[5]){'v', 'o', 'i', 'd', ' '}};
-static string s856 = {2, (char[2]){',', ' '}};
-static string s857 = {4, (char[4]){')', ';', '\n'}};
-static string s858 = {14, (char[14]){'s', 't', 'a', 't', 'i', 'c', ' ', 's', 't', 'r', 'i', 'n', 'g', ' '}};
-static string s859 = {4, (char[4]){' ', '=', ' ', '{'}};
-static string s860 = {8, (char[8]){',', ' ', '(', 'c', 'h', 'a', 'r', '['}};
-static string s861 = {3, (char[3]){']', ')', '{'}};
-static string s862 = {1, (char[1]){'\''}};
-static string s863 = {1, (char[1]){'\''}};
-static string s864 = {2, (char[2]){',', ' '}};
-static string s865 = {5, (char[5]){'}', '}', ';', '\n'}};
-static string s866 = {35, (char[35]){'i', 'n', 't', ' ', 'm', 'a', 'i', 'n', '(', 'i', 'n', 't', ' ', 'a', 'r', 'g', 'c', ',', ' ', 'c', 'h', 'a', 'r', '*', '*', ' ', 'a', 'r', 'g', 'v', ')', ' ', '{', '\n'}};
-static string s867 = {5, (char[5]){'}', '\n', '\n'}};
-static string s868 = {2, (char[2]){'c', 'c'}};
-static string s869 = {8, (char[8]){'-', 's', 't', 'd', '=', 'c', '9', '9'}};
-static string s870 = {12, (char[12]){'-', 'f', 'n', 'o', '-', 'b', 'u', 'i', 'l', 't', 'i', 'n'}};
-static string s871 = {5, (char[5]){'-', 'g', 'g', 'd', 'b'}};
-static string s872 = {5, (char[5]){'o', 'u', 't', '.', 'c'}};
-static string s873 = {2, (char[2]){'-', 'o'}};
-static string s874 = {3, (char[3]){'o', 'u', 't'}};
-static string s875 = {2, (char[2]){'c', 'c'}};
-static string s876 = {4, (char[4]){' ', ' ', ' ', ' '}};
-static string s877 = {6, (char[6]){'e', 'x', 't', 'e', 'r', 'n'}};
-static string s878 = {6, (char[6]){'s', 't', 'a', 't', 'i', 'c'}};
-static string s879 = {5, (char[5]){'c', 'o', 'n', 's', 't'}};
-static string s880 = {65, (char[65]){'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', ' ', 's', 'u', 'p', 'p', 'l', 'i', 'e', 'd', ' ', 'h', 'e', 'r', 'e', ' ', '(', 't', 'h', 'i', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'h', 'a', 'v', 'e', ' ', 'f', 'a', 'i', 'l', 'e', 'd', ' ', 'e', 'a', 'r', 'l', 'i', 'e', 'r', ')'}};
+static string s783 = {52, (char[52]){'M', 'a', 't', 'c', 'h', ' ', 'a', 'r', 'm', 's', ' ', 'a', 'r', 'e', ' ', 'n', 'o', 't', ' ', 'e', 'x', 'h', 'a', 'u', 's', 't', 'i', 'v', 'e', ' ', 'f', 'o', 'r', ' ', 'v', 'a', 'r', 'i', 'a', 'd', 'i', 'c', ' ', 'a', 'r', 'g', 'u', 'm', 'e', 'n', 't', 's'}};
+static string s784 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s785 = {42, (char[42]){'m', 'a', 't', 'c', 'h', ' ', 'a', 'r', 'm', 's', ' ', 'd', 'o', ' ', 'n', 'o', 't', ' ', 'm', 'a', 't', 'c', 'h', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', ' ', 'f', 'i', 'e', 'l', 'd', 's'}};
+static string s786 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s787 = {84, (char[84]){'M', 'a', 't', 'c', 'h', ' ', 'a', 'r', 'm', 's', ' ', 'a', 'r', 'e', ' ', 'n', 'o', 't', ' ', 'e', 'x', 'h', 'a', 'u', 's', 't', 'i', 'v', 'e', ',', ' ', 'n', 'e', 'e', 'd', 's', ' ', 't', 'o', ' ', 'c', 'o', 'v', 'e', 'r', ' ', 'a', 'l', 'l', ' ', 'a', 'r', 'm', 's', ' ', 'o', 'f', ' ', 't', 'h', 'e', ' ', 'u', 'n', 'd', 'e', 'r', 'l', 'y', 'i', 'n', 'g', ' ', 'C', 'h', 'o', 'i', 'c', 'e', ' ', 'T', 'y', 'p', 'e'}};
+static string s788 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s789 = {39, (char[39]){'C', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'f', 'i', 'n', 'd', ' ', 'a', 'r', 'm', ' ', 'i', 'n', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 'd', 'e', 'f', 'i', 'n', 'i', 't', 'i', 'o', 'n'}};
+static string s790 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s791 = {4, (char[4]){'%', 's', '\n'}};
+static string s792 = {35, (char[35]){'C', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'f', 'i', 'n', 'd', ' ', 'p', 'r', 'o', 'c', ' ', '(', 'l', 'o', 'o', 'k', 'u', 'p', '_', 'n', 'a', 'm', 'e', ')', '\n'}};
+static string s793 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s794 = {55, (char[55]){'.', '/', '%', 's', ':', '%', 'd', ':', '%', 'd', ':', ' ', 'W', 'A', 'R', 'N', 'I', 'N', 'G', ':', ' ', 'r', 'e', 's', 'u', 'l', 't', ' ', 'f', 'o', 'r', ' ', 'c', 'a', 'l', 'l', ' ', '\'', '%', 's', '\'', ' ', 'i', 's', ' ', 'n', 'o', 't', ' ', 'u', 's', 'e', 'd', '\n'}};
+static string s795 = {79, (char[79]){'R', 'e', 's', 'e', 'r', 'v', 'e', '_', 'S', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'p', 'r', 'e', 's', 'e', 'n', 't', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'b', 'l', 'o', 'c', 'k', 'n', 'o', 'd', 'e', ' ', 'd', 'u', 'r', 'i', 'n', 'g', ' ', 's', 't', 'a', 't', 'i', 'c', ' ', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's'}};
+static string s796 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s797 = {0, (char[0]){}};
+static string s798 = {0, (char[0]){}};
+static string s799 = {2, (char[2]){'u', '8'}};
+static string s800 = {3, (char[3]){'u', '1', '6'}};
+static string s801 = {3, (char[3]){'u', '3', '2'}};
+static string s802 = {3, (char[3]){'u', '6', '4'}};
+static string s803 = {2, (char[2]){'i', '8'}};
+static string s804 = {3, (char[3]){'i', '1', '6'}};
+static string s805 = {3, (char[3]){'i', '3', '2'}};
+static string s806 = {3, (char[3]){'i', '6', '4'}};
+static string s807 = {4, (char[4]){'b', 'o', 'o', 'l'}};
+static string s808 = {6, (char[6]){'s', 't', 'r', 'i', 'n', 'g'}};
+static string s809 = {8, (char[8]){'v', 'o', 'i', 'd', '_', 'p', 't', 'r'}};
+static string s810 = {2, (char[2]){'u', '8'}};
+static string s811 = {3, (char[3]){'u', '1', '6'}};
+static string s812 = {3, (char[3]){'u', '3', '2'}};
+static string s813 = {3, (char[3]){'u', '6', '4'}};
+static string s814 = {2, (char[2]){'i', '8'}};
+static string s815 = {3, (char[3]){'i', '1', '6'}};
+static string s816 = {3, (char[3]){'i', '3', '2'}};
+static string s817 = {3, (char[3]){'i', '6', '4'}};
+static string s818 = {4, (char[4]){'b', 'o', 'o', 'l'}};
+static string s819 = {6, (char[6]){'s', 't', 'r', 'i', 'n', 'g'}};
+static string s820 = {8, (char[8]){'v', 'o', 'i', 'd', '_', 'p', 't', 'r'}};
+static string s821 = {34, (char[34]){'U', 'n', 's', 'u', 'p', 'p', 'o', 'r', 't', 'e', 'd', ' ', 'v', 'a', 'r', 'i', 'a', 'd', 'i', 'c', ' ', 'a', 'r', 'g', 'u', 'm', 'e', 'n', 't', ' ', 't', 'y', 'p', 'e'}};
+static string s822 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s823 = {9, (char[9]){'g', 'e', 'n', 'e', 'r', 'a', 't', 'e', 'd'}};
+static string s824 = {26, (char[26]){'v', 'a', 'r', 'i', 'a', 'd', 'i', 'c', ' ', 'p', 'r', 'o', 'c', ' ', 't', 'y', 'p', 'e', ' ', 'm', 'i', 's', 's', 'i', 'n', 'g'}};
+static string s825 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s826 = {57, (char[57]){'T', 'o', 'o', ' ', 'f', 'e', 'w', ' ', 'a', 'r', 'g', 'u', 'm', 'e', 'n', 't', 's', ' ', 'p', 'r', 'o', 'v', 'i', 'd', 'e', 'd', ' ', 'i', 'n', ' ', 't', 'h', 'i', 's', ' ', 'v', 'a', 'r', 'i', 'a', 'd', 'i', 'c', ' ', 'f', 'u', 'n', 'c', 't', 'i', 'o', 'n', ' ', 'c', 'a', 'l', 'l'}};
+static string s827 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s828 = {38, (char[38]){'v', 'a', 'r', 'i', 'a', 'd', 'i', 'c', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'e', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', ' ', 'm', 'i', 's', 's', 'i', 'n', 'g'}};
+static string s829 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s830 = {38, (char[38]){'C', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'i', 'n', 'f', 'e', 'r', ' ', 'v', 'a', 'r', 'i', 'a', 'd', 'i', 'c', ' ', 'a', 'r', 'g', 'u', 'm', 'e', 'n', 't', ' ', 't', 'y', 'p', 'e'}};
+static string s831 = {20, (char[20]){'s', 't', 'a', 't', 'i', 'c', '_', 'a', 'n', 'a', 'l', 'y', 's', 'i', 's', '.', 'l', 'a', 'c', 'e'}};
+static string s832 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
+static string s833 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s834 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
+static string s835 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s836 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
+static string s837 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s838 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
+static string s839 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s840 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
+static string s841 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s842 = {61, (char[61]){'N', 'e', 'e', 'd', ' ', 't', 'o', ' ', 't', 'h', 'i', 'n', 'k', ' ', 'm', 'o', 'r', 'e', ' ', 'a', 'b', 'o', 'u', 't', ' ', 'h', 'o', 'w', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'w', 'o', 'r', 'k', ' ', 'f', 'o', 'r', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's'}};
+static string s843 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s844 = {15, (char[15]){'t', 'y', 'p', 'e', 'd', 'e', 'f', ' ', 's', 't', 'r', 'u', 'c', 't', ' '}};
+static string s845 = {3, (char[3]){';', '\n'}};
+static string s846 = {56, (char[56]){'N', 'e', 'e', 'd', ' ', 't', 'o', ' ', 't', 'h', 'i', 'n', 'k', ' ', 'm', 'o', 'r', 'e', ' ', 'a', 'b', 'o', 'u', 't', ' ', 'h', 'o', 'w', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'w', 'o', 'r', 'k', ' ', 'f', 'o', 'r', ' ', 's', 't', 'r', 'u', 'c', 't', 's'}};
+static string s847 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s848 = {15, (char[15]){'t', 'y', 'p', 'e', 'd', 'e', 'f', ' ', 's', 't', 'r', 'u', 'c', 't', ' '}};
+static string s849 = {3, (char[3]){';', '\n'}};
+static string s850 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
+static string s851 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s852 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
+static string s853 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s854 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
+static string s855 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s856 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
+static string s857 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s858 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
+static string s859 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s860 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
+static string s861 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s862 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
+static string s863 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s864 = {56, (char[56]){'N', 'e', 'e', 'd', ' ', 't', 'o', ' ', 't', 'h', 'i', 'n', 'k', ' ', 'm', 'o', 'r', 'e', ' ', 'a', 'b', 'o', 'u', 't', ' ', 'h', 'o', 'w', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'w', 'o', 'r', 'k', ' ', 'f', 'o', 'r', ' ', 's', 't', 'r', 'u', 'c', 't', 's'}};
+static string s865 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s866 = {7, (char[7]){'s', 't', 'r', 'u', 'c', 't', ' '}};
+static string s867 = {4, (char[4]){' ', '{', '\n'}};
+static string s868 = {11, (char[11]){'i', 'n', 't', ' ', '_', 't', 'a', 'g', ';', '\n'}};
+static string s869 = {9, (char[9]){'u', 'n', 'i', 'o', 'n', ' ', '{', '\n'}};
+static string s870 = {2, (char[2]){' ', '_'}};
+static string s871 = {3, (char[3]){';', '\n'}};
+static string s872 = {4, (char[4]){'}', ';', '\n'}};
+static string s873 = {4, (char[4]){'}', ';', '\n'}};
+static string s874 = {56, (char[56]){'N', 'e', 'e', 'd', ' ', 't', 'o', ' ', 't', 'h', 'i', 'n', 'k', ' ', 'm', 'o', 'r', 'e', ' ', 'a', 'b', 'o', 'u', 't', ' ', 'h', 'o', 'w', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 's', ' ', 'w', 'o', 'r', 'k', ' ', 'f', 'o', 'r', ' ', 's', 't', 'r', 'u', 'c', 't', 's'}};
+static string s875 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s876 = {7, (char[7]){'s', 't', 'r', 'u', 'c', 't', ' '}};
+static string s877 = {4, (char[4]){' ', '{', '\n'}};
+static string s878 = {3, (char[3]){';', '\n'}};
+static string s879 = {4, (char[4]){'}', ';', '\n'}};
+static string s880 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
 static string s881 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s882 = {35, (char[35]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'A', 'R', 'R', 'A', 'Y', '_', 'I', 'N', 'I', 'T', 'I', 'A', 'L', '_', 'C', 'A', 'P', 'A', 'C', 'I', 'T', 'Y', ' ', '1', '0', '\n'}};
-static string s883 = {18, (char[18]){'t', 'y', 'p', 'e', 'd', 'e', 'f', ' ', 's', 't', 'r', 'u', 'c', 't', ' ', '{', '\n'}};
-static string s884 = {30, (char[30]){' ', ' ', ' ', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ';', '\n'}};
-static string s885 = {25, (char[25]){' ', ' ', ' ', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 's', 'i', 'z', 'e', ';', '\n'}};
-static string s886 = {29, (char[29]){' ', ' ', ' ', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ';', '\n'}};
-static string s887 = {18, (char[18]){' ', ' ', ' ', ' ', 'c', 'h', 'a', 'r', ' ', 'd', 'a', 't', 'a', '[', ']', ';', '\n'}};
-static string s888 = {19, (char[19]){'}', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', ';', '\n'}};
-static string s889 = {567, (char[567]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'a', 'p', 'p', 'e', 'n', 'd', '(', 'D', 'A', ',', ' ', 'I', 'T', 'E', 'M', ')', ' ', 'd', 'o', ' ', '{', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', 'D', 'A', ')', ';', ' ', 'i', 'f', ' ', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ' ', '>', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ')', ' ', '{', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 'n', 'e', 'w', '_', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', ' ', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', '=', ' ', '0', ')', ' ', '?', ' ', 'A', 'R', 'R', 'A', 'Y', '_', 'I', 'N', 'I', 'T', 'I', 'A', 'L', '_', 'C', 'A', 'P', 'A', 'C', 'I', 'T', 'Y', ' ', ':', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '*', ' ', '2', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ')', ' ', 'r', 'e', 'a', 'l', 'l', 'o', 'c', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ',', ' ', 's', 'i', 'z', 'e', 'o', 'f', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', ')', ' ', '+', ' ', 'n', 'e', 'w', '_', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ')', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', ' ', 'n', 'e', 'w', '_', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ';', ' ', 'v', 'o', 'i', 'd', '*', '*', ' ', 't', 'm', 'p', ' ', '=', ' ', '(', 'v', 'o', 'i', 'd', '*', '*', ')', '&', 'D', 'A', ';', ' ', '*', 't', 'm', 'p', ' ', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'd', 'a', 't', 'a', ';', ' ', '}', ' ', 'm', 'e', 'm', 'c', 'p', 'y', '(', '(', 'c', 'h', 'a', 'r', '*', ')', 'D', 'A', ' ', '+', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ' ', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ',', ' ', '&', 'I', 'T', 'E', 'M', ',', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ')', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', '+', '+', ';', ' ', '}', ' ', 'w', 'h', 'i', 'l', 'e', '(', '0', ')', ';', '\n'}};
-static string s890 = {767, (char[767]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'i', 'n', 's', 'e', 'r', 't', '(', 'D', 'A', ',', ' ', 'I', 'T', 'E', 'M', ',', ' ', 'I', 'N', 'D', 'E', 'X', ')', ' ', 'd', 'o', ' ', '{', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', 'D', 'A', ')', ';', ' ', 'i', 'f', ' ', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ' ', '>', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ')', ' ', '{', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 'n', 'e', 'w', '_', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', ' ', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', '=', ' ', '0', ')', ' ', '?', ' ', 'A', 'R', 'R', 'A', 'Y', '_', 'I', 'N', 'I', 'T', 'I', 'A', 'L', '_', 'C', 'A', 'P', 'A', 'C', 'I', 'T', 'Y', ' ', ':', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '*', ' ', '2', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ')', ' ', 'r', 'e', 'a', 'l', 'l', 'o', 'c', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ',', ' ', 's', 'i', 'z', 'e', 'o', 'f', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', ')', ' ', '+', ' ', 'n', 'e', 'w', '_', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ')', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', ' ', 'n', 'e', 'w', '_', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ';', ' ', 'v', 'o', 'i', 'd', '*', '*', ' ', 't', 'm', 'p', ' ', '=', ' ', '(', 'v', 'o', 'i', 'd', '*', '*', ')', '&', 'D', 'A', ';', ' ', '*', 't', 'm', 'p', ' ', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'd', 'a', 't', 'a', ';', ' ', '}', ' ', 'c', 'h', 'a', 'r', '*', ' ', 'd', 'a', 't', 'a', ' ', '=', ' ', '(', 'c', 'h', 'a', 'r', '*', ')', 'D', 'A', ';', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 'i', 't', 'e', 'm', '_', 's', 'i', 'z', 'e', ' ', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ';', ' ', 'f', 'o', 'r', ' ', '(', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 'i', ' ', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ';', ' ', 'i', ' ', '>', ' ', 'I', 'N', 'D', 'E', 'X', ';', ' ', 'i', '-', '-', ')', ' ', '{', ' ', 'm', 'e', 'm', 'm', 'o', 'v', 'e', '(', 'd', 'a', 't', 'a', ' ', '+', ' ', 'i', ' ', '*', ' ', 'i', 't', 'e', 'm', '_', 's', 'i', 'z', 'e', ',', ' ', 'd', 'a', 't', 'a', ' ', '+', ' ', '(', 'i', ' ', '-', ' ', '1', ')', ' ', '*', ' ', 'i', 't', 'e', 'm', '_', 's', 'i', 'z', 'e', ',', ' ', 'i', 't', 'e', 'm', '_', 's', 'i', 'z', 'e', ')', ';', ' ', '}', ' ', 'm', 'e', 'm', 'c', 'p', 'y', '(', '(', 'c', 'h', 'a', 'r', '*', ')', 'D', 'A', ' ', '+', ' ', 'I', 'N', 'D', 'E', 'X', ' ', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ',', ' ', '&', 'I', 'T', 'E', 'M', ',', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ')', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', '+', '+', ';', ' ', '}', ' ', 'w', 'h', 'i', 'l', 'e', '(', '0', ')', ';', '\n'}};
-static string s891 = {53, (char[53]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', '(', 'D', 'A', ')', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', 'D', 'A', ')', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', '\n'}};
-static string s892 = {190, (char[190]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'f', 'o', 'r', 'e', 'a', 'c', 'h', '(', 'T', 'Y', 'P', 'E', ',', ' ', 'I', 'T', 'E', 'M', ',', ' ', 'D', 'A', ')', ' ', 'f', 'o', 'r', ' ', '(', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'i', ' ', '=', ' ', '0', ',', ' ', 'n', 'e', 'x', 't', ' ', '=', ' ', '1', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'i', ' ', '<', ' ', 'a', 'r', 'r', 'a', 'y', '_', 's', 'i', 'z', 'e', '(', '(', 'v', 'o', 'i', 'd', '*', '*', ')', '&', 'D', 'A', ')', ';', ' ', 'n', 'e', 'x', 't', ' ', '=', ' ', '!', 'n', 'e', 'x', 't', ',', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'i', '+', '+', ')', ' ', 'f', 'o', 'r', '(', 'T', 'Y', 'P', 'E', ' ', 'I', 'T', 'E', 'M', ' ', '=', ' ', 'D', 'A', '[', 'a', 'r', 'r', 'a', 'y', '_', 'i', ']', ';', ' ', 'n', 'e', 'x', 't', ';', ' ', 'n', 'e', 'x', 't', ' ', '=', ' ', '!', 'n', 'e', 'x', 't', ')', '\n'}};
-static string s893 = {59, (char[59]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'n', 'e', 'w', '(', 'T', 'Y', 'P', 'E', ')', ' ', '(', 'T', 'Y', 'P', 'E', '*', ')', '(', '_', 'a', 'r', 'r', 'a', 'y', '_', 'n', 'e', 'w', '(', 's', 'i', 'z', 'e', 'o', 'f', '(', 'T', 'Y', 'P', 'E', ')', ')', ')', '\n'}};
-static string s894 = {49, (char[49]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 's', 'i', 'z', 'e', '(', 'D', 'A', ')', ' ', '_', 'a', 'r', 'r', 'a', 'y', '_', 's', 'i', 'z', 'e', '(', '(', 'v', 'o', 'i', 'd', '*', '*', ')', '&', 'D', 'A', ')', '\n'}};
-static string s895 = {65, (char[65]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'r', 'e', 's', 'i', 'z', 'e', '(', 'D', 'A', ',', ' ', 'S', 'I', 'Z', 'E', ')', ' ', '_', 'a', 'r', 'r', 'a', 'y', '_', 'r', 'e', 's', 'i', 'z', 'e', '(', '(', 'v', 'o', 'i', 'd', '*', '*', ')', '&', 'D', 'A', ',', ' ', 'S', 'I', 'Z', 'E', ')', '\n'}};
-static string s896 = {102, (char[102]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'f', 'r', 'e', 'e', '(', 'D', 'A', ')', ' ', 'd', 'o', ' ', '{', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', 'D', 'A', ')', ';', ' ', 'f', 'r', 'e', 'e', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ')', ';', ' ', '}', ' ', 'w', 'h', 'i', 'l', 'e', '(', '0', ')', ';', '\n'}};
-static string s897 = {43, (char[43]){'v', 'o', 'i', 'd', '*', ' ', '_', 'a', 'r', 'r', 'a', 'y', '_', 'n', 'e', 'w', '(', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ')', '\n'}};
-static string s898 = {3, (char[3]){'{', '\n'}};
-static string s899 = {118, (char[118]){' ', ' ', ' ', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'm', 'e', 't', 'a', ' ', '=', ' ', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ')', ' ', 'c', 'a', 'l', 'l', 'o', 'c', '(', '1', ',', ' ', 's', 'i', 'z', 'e', 'o', 'f', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', ')', ' ', '+', ' ', 'A', 'R', 'R', 'A', 'Y', '_', 'I', 'N', 'I', 'T', 'I', 'A', 'L', '_', 'C', 'A', 'P', 'A', 'C', 'I', 'T', 'Y', ' ', '*', ' ', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ')', ';', '\n'}};
-static string s900 = {34, (char[34]){' ', ' ', ' ', ' ', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ' ', '=', ' ', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ';', '\n'}};
-static string s901 = {21, (char[21]){' ', ' ', ' ', ' ', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ' ', '=', ' ', '0', ';', '\n'}};
-static string s902 = {25, (char[25]){' ', ' ', ' ', ' ', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', ' ', '0', ';', '\n'}};
-static string s903 = {24, (char[24]){' ', ' ', ' ', ' ', 'r', 'e', 't', 'u', 'r', 'n', ' ', 'm', 'e', 't', 'a', '-', '>', 'd', 'a', 't', 'a', ';', '\n'}};
-static string s904 = {3, (char[3]){'}', '\n'}};
-static string s905 = {36, (char[36]){'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', 'v', 'o', 'i', 'd', '*', ' ', 'd', 'a', ')', '\n'}};
-static string s906 = {3, (char[3]){'{', '\n'}};
-static string s907 = {67, (char[67]){' ', ' ', ' ', ' ', 'r', 'e', 't', 'u', 'r', 'n', ' ', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ')', '(', '(', 'c', 'h', 'a', 'r', '*', ')', 'd', 'a', ' ', '-', ' ', 's', 'i', 'z', 'e', 'o', 'f', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', ')', ')', ';', '\n'}};
-static string s908 = {3, (char[3]){'}', '\n'}};
-static string s909 = {38, (char[38]){'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', '_', 'a', 'r', 'r', 'a', 'y', '_', 's', 'i', 'z', 'e', '(', 'v', 'o', 'i', 'd', '*', '*', ' ', 'd', 'a', ')', '\n'}};
-static string s910 = {3, (char[3]){'{', '\n'}};
-static string s911 = {49, (char[49]){' ', ' ', ' ', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', '*', 'd', 'a', ')', ';', '\n'}};
-static string s912 = {30, (char[30]){' ', ' ', ' ', ' ', 'r', 'e', 't', 'u', 'r', 'n', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ';', '\n'}};
-static string s913 = {3, (char[3]){'}', '\n'}};
-static string s914 = {52, (char[52]){'v', 'o', 'i', 'd', ' ', '_', 'a', 'r', 'r', 'a', 'y', '_', 'r', 'e', 's', 'i', 'z', 'e', '(', 'v', 'o', 'i', 'd', '*', '*', ' ', 'd', 'a', ',', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'i', 'n', 't', ' ', 'l', 'e', 'n', 'g', 't', 'h', ')', '\n'}};
-static string s915 = {3, (char[3]){'{', '\n'}};
-static string s916 = {49, (char[49]){' ', ' ', ' ', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', '*', 'd', 'a', ')', ';', '\n'}};
-static string s917 = {32, (char[32]){' ', ' ', ' ', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ' ', '=', ' ', 'l', 'e', 'n', 'g', 't', 'h', ';', '\n'}};
-static string s918 = {3, (char[3]){'}', '\n'}};
-static string s919 = {4, (char[4]){'m', 'a', 'i', 'n'}};
-static string s920 = {5, (char[5]){'v', 'o', 'i', 'd', ' '}};
-static string s921 = {1, (char[1]){'('}};
-static string s922 = {2, (char[2]){',', ' '}};
-static string s923 = {3, (char[3]){')', '\n'}};
-static string s924 = {1, (char[1]){')'}};
-static string s925 = {3, (char[3]){';', '\n'}};
-static string s926 = {1, (char[1]){'0'}};
-static string s927 = {2, (char[2]){'-', '>'}};
-static string s928 = {1, (char[1]){'.'}};
-static string s929 = {2, (char[2]){'-', '>'}};
-static string s930 = {1, (char[1]){'.'}};
-static string s931 = {1, (char[1]){'('}};
-static string s932 = {3, (char[3]){' ', '+', ' '}};
-static string s933 = {3, (char[3]){' ', '-', ' '}};
-static string s934 = {3, (char[3]){' ', '*', ' '}};
-static string s935 = {3, (char[3]){' ', '/', ' '}};
-static string s936 = {3, (char[3]){' ', '|', ' '}};
-static string s937 = {4, (char[4]){' ', '|', '|', ' '}};
-static string s938 = {4, (char[4]){' ', '&', '&', ' '}};
-static string s939 = {3, (char[3]){' ', '>', ' '}};
-static string s940 = {4, (char[4]){' ', '>', '=', ' '}};
-static string s941 = {3, (char[3]){' ', '<', ' '}};
-static string s942 = {4, (char[4]){' ', '<', '=', ' '}};
-static string s943 = {4, (char[4]){' ', '=', '=', ' '}};
-static string s944 = {4, (char[4]){' ', '!', '=', ' '}};
-static string s945 = {3, (char[3]){' ', '&', ' '}};
-static string s946 = {3, (char[3]){' ', '=', ' '}};
-static string s947 = {2, (char[2]){'-', '>'}};
-static string s948 = {1, (char[1]){'.'}};
-static string s949 = {42, (char[42]){'A', 'r', 'r', 'a', 'y', ' ', 'i', 'n', 'd', 'e', 'x', 'i', 'n', 'g', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 'e', 'l', 's', 'e', 'w', 'h', 'e', 'r', 'e'}};
-static string s950 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s951 = {41, (char[41]){'U', 'n', 'a', 'r', 'y', ' ', 'o', 'p', 'e', 'r', 'a', 't', 'o', 'r', ' ', '\'', '!', '\'', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'a', 'p', 'p', 'e', 'a', 'r', ' ', 'h', 'e', 'r', 'e'}};
-static string s952 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s953 = {41, (char[41]){'U', 'n', 'a', 'r', 'y', ' ', 'o', 'p', 'e', 'r', 'a', 't', 'o', 'r', ' ', '\'', '&', '\'', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'a', 'p', 'p', 'e', 'a', 'r', ' ', 'h', 'e', 'r', 'e'}};
-static string s954 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s955 = {4, (char[4]){' ', '<', '<', ' '}};
-static string s956 = {4, (char[4]){' ', '>', '>', ' '}};
-static string s957 = {3, (char[3]){' ', '^', ' '}};
-static string s958 = {4, (char[4]){' ', '+', '=', ' '}};
-static string s959 = {4, (char[4]){' ', '-', '=', ' '}};
-static string s960 = {3, (char[3]){' ', '%', ' '}};
-static string s961 = {36, (char[36]){'O', 'p', 'e', 'r', 'a', 't', 'o', 'r', ' ', 'c', 'o', 'd', 'e', 'g', 'e', 'n', ' ', 'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', 'y', 'e', 't'}};
-static string s962 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s963 = {1, (char[1]){')'}};
-static string s964 = {1, (char[1]){'('}};
-static string s965 = {2, (char[2]){',', ' '}};
-static string s966 = {1, (char[1]){')'}};
-static string s967 = {1, (char[1]){'^'}};
-static string s968 = {1, (char[1]){'&'}};
-static string s969 = {1, (char[1]){'!'}};
-static string s970 = {1, (char[1]){'~'}};
-static string s971 = {1, (char[1]){'&'}};
-static string s972 = {1, (char[1]){'['}};
-static string s973 = {1, (char[1]){']'}};
-static string s974 = {1, (char[1]){'*'}};
-static string s975 = {1, (char[1]){'('}};
-static string s976 = {1, (char[1]){')'}};
-static string s977 = {4, (char[4]){'%', 'd', '\n'}};
-static string s978 = {62, (char[62]){'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', 'u', 'n', 'a', 'r', 'y', ' ', 'o', 'p', 'e', 'r', 'a', 't', 'i', 'o', 'n', ' ', 'y', 'e', 't', ' ', 'o', 'r', ' ', 'i', 'n', 'v', 'a', 'l', 'i', 'd', ' ', 'u', 'n', 'a', 'r', 'y', ' ', 'o', 'p', 'e', 'r', 'a', 't', 'i', 'o', 'n'}};
-static string s979 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s980 = {48, (char[48]){'C', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ' ', 'M', 'U', 'S', 'T', ' ', 'h', 'a', 'v', 'e', ' ', 'o', 'n', 'l', 'y', ' ', 'o', 'n', 'e', ' ', 'v', 'a', 'l', 'u', 'e'}};
-static string s981 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s982 = {8, (char[8]){'.', '_', 't', 'a', 'g', ' ', '=', ' '}};
-static string s983 = {2, (char[2]){'.', '_'}};
-static string s984 = {30, (char[30]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'w', 'a', 'l', 'k', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
-static string s985 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s986 = {59, (char[59]){'t', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'l', 'i', 's', 't', ' ', 'o', 'f', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', 's', ' ', 'i', 'n', ' ', 'a', 'n', 'y', ' ', 'b', 'l', 'o', 'c', 'k', 's'}};
-static string s987 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s988 = {60, (char[60]){'a', 'n', ' ', 'u', 'n', 'r', 'e', 's', 'o', 'l', 'v', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'o', 'f', ' ', '`', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', '`', ' ', 'h', 'a', 's', ' ', 'a', 'p', 'p', 'e', 'a', 'r', 'e', 'd', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', 'g', 'e', 'n'}};
-static string s989 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s990 = {3, (char[3]){' ', '=', ' '}};
-static string s991 = {6, (char[6]){' ', '=', ' ', '{', '0', '}'}};
-static string s992 = {13, (char[13]){' ', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'n', 'e', 'w', '('}};
-static string s993 = {6, (char[6]){' ', '=', ' ', '{', '0', '}'}};
-static string s994 = {3, (char[3]){';', '\n'}};
-static string s995 = {3, (char[3]){';', '\n'}};
-static string s996 = {3, (char[3]){';', '\n'}};
-static string s997 = {3, (char[3]){';', '\n'}};
-static string s998 = {3, (char[3]){';', '\n'}};
-static string s999 = {3, (char[3]){';', '\n'}};
-static string s1000 = {3, (char[3]){';', '\n'}};
-static string s1001 = {3, (char[3]){';', '\n'}};
-static string s1002 = {6, (char[6]){'e', 'l', 's', 'e', '\n'}};
-static string s1003 = {4, (char[4]){'i', 'f', ' ', '('}};
-static string s1004 = {3, (char[3]){')', '\n'}};
-static string s1005 = {57, (char[57]){'n', 'o', 'n', ' ', 'e', 'l', 's', 'e', ' ', 'p', 'a', 'r', 't', ' ', 'o', 'f', ' ', 't', 'h', 'e', ' ', 'I', 'f', ' ', 'N', 'o', 'd', 'e', ' ', 'c', 'a', 'n', 'n', 'o', 't', ' ', 'h', 'a', 'v', 'e', ' ', 'a', ' ', 'n', 'u', 'l', 'l', ' ', 'c', 'o', 'n', 'd', 'i', 't', 'i', 'o', 'n'}};
-static string s1006 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s1007 = {4, (char[4]){'f', 'o', 'r', '('}};
-static string s1008 = {41, (char[41]){'c', 'a', 'n', 'n', 'o', 't', ' ', 'h', 'a', 'v', 'e', ' ', 'e', 'm', 'p', 't', 'y', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', 's', ' ', 'i', 'n', ' ', 'f', 'o', 'r', ' ', 'l', 'o', 'o', 'p', 's'}};
+static string s882 = {85, (char[85]){'u', 'n', 'e', 'x', 'p', 'e', 'c', 't', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', ' ', 'g', 'e', 'n', 'e', 'r', 'a', 't', 'i', 'o', 'n', ',', ' ', 'o', 'n', 'l', 'y', ' ', 'c', 'u', 's', 't', 'o', 'm', ' ', 't', 'y', 'p', 'e', 's', ' ', 'a', 'n', 'd', ' ', 'c', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'e', 'r', 'e'}};
+static string s883 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s884 = {16, (char[16]){'t', 'y', 'p', 'e', 'd', 'e', 'f', ' ', 'e', 'n', 'u', 'm', ' ', '{', '\n'}};
+static string s885 = {15, (char[15]){' ', ' ', ' ', 'f', 'a', 'l', 's', 'e', ' ', '=', ' ', '0', ',', '\n'}};
+static string s886 = {13, (char[13]){' ', ' ', ' ', 't', 'r', 'u', 'e', ' ', '=', ' ', '1', '\n'}};
+static string s887 = {11, (char[11]){'}', ' ', '_', '_', 'B', 'o', 'o', 'l', ';', '\n'}};
+static string s888 = {16, (char[16]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'N', 'U', 'L', 'L', ' ', '0', '\n'}};
+static string s889 = {21, (char[21]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'b', 'o', 'o', 'l', ' ', '_', '_', 'B', 'o', 'o', 'l', '\n'}};
+static string s890 = {21, (char[21]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'f', 'a', 'l', 's', 'e', ' ', 'f', 'a', 'l', 's', 'e', '\n'}};
+static string s891 = {19, (char[19]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 't', 'r', 'u', 'e', ' ', 't', 'r', 'u', 'e', '\n'}};
+static string s892 = {42, (char[42]){'e', 'x', 't', 'e', 'r', 'n', ' ', 'i', 'n', 't', ' ', 'p', 'r', 'i', 'n', 't', 'f', '(', 'c', 'o', 'n', 's', 't', ' ', 'c', 'h', 'a', 'r', '*', ' ', 'f', 'm', 't', ',', ' ', '.', '.', '.', ')', ';', '\n'}};
+static string s893 = {57, (char[57]){'e', 'x', 't', 'e', 'r', 'n', ' ', 'i', 'n', 't', ' ', 's', 'p', 'r', 'i', 'n', 't', 'f', '(', 'c', 'h', 'a', 'r', '*', ' ', 's', 't', 'r', ',', ' ', 'c', 'o', 'n', 's', 't', ' ', 'c', 'h', 'a', 'r', '*', ' ', 'f', 'o', 'r', 'm', 'a', 't', ',', ' ', '.', '.', '.', ')', ';', '\n'}};
+static string s894 = {16, (char[16]){'v', 'o', 'i', 'd', ' ', '_', 's', 't', 'a', 'r', 't', '(', ')', ';', '\n'}};
+static string s895 = {4, (char[4]){'m', 'a', 'i', 'n'}};
+static string s896 = {16, (char[16]){'v', 'o', 'i', 'd', ' ', '_', 'l', 'a', 'c', 'e', '_', 'm', 'a', 'i', 'n', '('}};
+static string s897 = {13, (char[13]){'\t', '_', 'l', 'a', 'c', 'e', '_', 'm', 'a', 'i', 'n', '('}};
+static string s898 = {4, (char[4]){'a', 'r', 'g', 'v'}};
+static string s899 = {6, (char[6]){'c', 'h', 'a', 'r', '*', '*'}};
+static string s900 = {2, (char[2]){',', ' '}};
+static string s901 = {2, (char[2]){',', ' '}};
+static string s902 = {4, (char[4]){')', ';', '\n'}};
+static string s903 = {3, (char[3]){';', '\n'}};
+static string s904 = {5, (char[5]){'v', 'o', 'i', 'd', ' '}};
+static string s905 = {2, (char[2]){',', ' '}};
+static string s906 = {2, (char[2]){',', ' '}};
+static string s907 = {2, (char[2]){'*', ' '}};
+static string s908 = {19, (char[19]){',', ' ', 'i', 'n', 't', ' ', '_', '_', 'l', 'a', 'c', 'e', '_', 'c', 'o', 'u', 'n', 't', '_'}};
+static string s909 = {4, (char[4]){')', ';', '\n'}};
+static string s910 = {14, (char[14]){'s', 't', 'a', 't', 'i', 'c', ' ', 's', 't', 'r', 'i', 'n', 'g', ' '}};
+static string s911 = {4, (char[4]){' ', '=', ' ', '{'}};
+static string s912 = {8, (char[8]){',', ' ', '(', 'c', 'h', 'a', 'r', '['}};
+static string s913 = {3, (char[3]){']', ')', '{'}};
+static string s914 = {1, (char[1]){'\''}};
+static string s915 = {1, (char[1]){'\''}};
+static string s916 = {2, (char[2]){',', ' '}};
+static string s917 = {5, (char[5]){'}', '}', ';', '\n'}};
+static string s918 = {35, (char[35]){'i', 'n', 't', ' ', 'm', 'a', 'i', 'n', '(', 'i', 'n', 't', ' ', 'a', 'r', 'g', 'c', ',', ' ', 'c', 'h', 'a', 'r', '*', '*', ' ', 'a', 'r', 'g', 'v', ')', ' ', '{', '\n'}};
+static string s919 = {5, (char[5]){'}', '\n', '\n'}};
+static string s920 = {2, (char[2]){'c', 'c'}};
+static string s921 = {8, (char[8]){'-', 's', 't', 'd', '=', 'c', '9', '9'}};
+static string s922 = {12, (char[12]){'-', 'f', 'n', 'o', '-', 'b', 'u', 'i', 'l', 't', 'i', 'n'}};
+static string s923 = {5, (char[5]){'-', 'g', 'g', 'd', 'b'}};
+static string s924 = {5, (char[5]){'o', 'u', 't', '.', 'c'}};
+static string s925 = {2, (char[2]){'-', 'o'}};
+static string s926 = {3, (char[3]){'o', 'u', 't'}};
+static string s927 = {2, (char[2]){'c', 'c'}};
+static string s928 = {4, (char[4]){' ', ' ', ' ', ' '}};
+static string s929 = {6, (char[6]){'e', 'x', 't', 'e', 'r', 'n'}};
+static string s930 = {6, (char[6]){'s', 't', 'a', 't', 'i', 'c'}};
+static string s931 = {5, (char[5]){'c', 'o', 'n', 's', 't'}};
+static string s932 = {65, (char[65]){'U', 'n', 'k', 'n', 'o', 'w', 'n', ' ', 'a', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', ' ', 's', 'u', 'p', 'p', 'l', 'i', 'e', 'd', ' ', 'h', 'e', 'r', 'e', ' ', '(', 't', 'h', 'i', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'h', 'a', 'v', 'e', ' ', 'f', 'a', 'i', 'l', 'e', 'd', ' ', 'e', 'a', 'r', 'l', 'i', 'e', 'r', ')'}};
+static string s933 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s934 = {35, (char[35]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'A', 'R', 'R', 'A', 'Y', '_', 'I', 'N', 'I', 'T', 'I', 'A', 'L', '_', 'C', 'A', 'P', 'A', 'C', 'I', 'T', 'Y', ' ', '1', '0', '\n'}};
+static string s935 = {18, (char[18]){'t', 'y', 'p', 'e', 'd', 'e', 'f', ' ', 's', 't', 'r', 'u', 'c', 't', ' ', '{', '\n'}};
+static string s936 = {30, (char[30]){' ', ' ', ' ', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ';', '\n'}};
+static string s937 = {25, (char[25]){' ', ' ', ' ', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 's', 'i', 'z', 'e', ';', '\n'}};
+static string s938 = {29, (char[29]){' ', ' ', ' ', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ';', '\n'}};
+static string s939 = {18, (char[18]){' ', ' ', ' ', ' ', 'c', 'h', 'a', 'r', ' ', 'd', 'a', 't', 'a', '[', ']', ';', '\n'}};
+static string s940 = {19, (char[19]){'}', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', ';', '\n'}};
+static string s941 = {567, (char[567]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'a', 'p', 'p', 'e', 'n', 'd', '(', 'D', 'A', ',', ' ', 'I', 'T', 'E', 'M', ')', ' ', 'd', 'o', ' ', '{', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', 'D', 'A', ')', ';', ' ', 'i', 'f', ' ', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ' ', '>', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ')', ' ', '{', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 'n', 'e', 'w', '_', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', ' ', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', '=', ' ', '0', ')', ' ', '?', ' ', 'A', 'R', 'R', 'A', 'Y', '_', 'I', 'N', 'I', 'T', 'I', 'A', 'L', '_', 'C', 'A', 'P', 'A', 'C', 'I', 'T', 'Y', ' ', ':', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '*', ' ', '2', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ')', ' ', 'r', 'e', 'a', 'l', 'l', 'o', 'c', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ',', ' ', 's', 'i', 'z', 'e', 'o', 'f', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', ')', ' ', '+', ' ', 'n', 'e', 'w', '_', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ')', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', ' ', 'n', 'e', 'w', '_', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ';', ' ', 'v', 'o', 'i', 'd', '*', '*', ' ', 't', 'm', 'p', ' ', '=', ' ', '(', 'v', 'o', 'i', 'd', '*', '*', ')', '&', 'D', 'A', ';', ' ', '*', 't', 'm', 'p', ' ', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'd', 'a', 't', 'a', ';', ' ', '}', ' ', 'm', 'e', 'm', 'c', 'p', 'y', '(', '(', 'c', 'h', 'a', 'r', '*', ')', 'D', 'A', ' ', '+', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ' ', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ',', ' ', '&', 'I', 'T', 'E', 'M', ',', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ')', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', '+', '+', ';', ' ', '}', ' ', 'w', 'h', 'i', 'l', 'e', '(', '0', ')', ';', '\n'}};
+static string s942 = {767, (char[767]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'i', 'n', 's', 'e', 'r', 't', '(', 'D', 'A', ',', ' ', 'I', 'T', 'E', 'M', ',', ' ', 'I', 'N', 'D', 'E', 'X', ')', ' ', 'd', 'o', ' ', '{', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', 'D', 'A', ')', ';', ' ', 'i', 'f', ' ', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ' ', '>', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ')', ' ', '{', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 'n', 'e', 'w', '_', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', ' ', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', '=', ' ', '0', ')', ' ', '?', ' ', 'A', 'R', 'R', 'A', 'Y', '_', 'I', 'N', 'I', 'T', 'I', 'A', 'L', '_', 'C', 'A', 'P', 'A', 'C', 'I', 'T', 'Y', ' ', ':', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '*', ' ', '2', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ')', ' ', 'r', 'e', 'a', 'l', 'l', 'o', 'c', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ',', ' ', 's', 'i', 'z', 'e', 'o', 'f', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', ')', ' ', '+', ' ', 'n', 'e', 'w', '_', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ')', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', ' ', 'n', 'e', 'w', '_', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ';', ' ', 'v', 'o', 'i', 'd', '*', '*', ' ', 't', 'm', 'p', ' ', '=', ' ', '(', 'v', 'o', 'i', 'd', '*', '*', ')', '&', 'D', 'A', ';', ' ', '*', 't', 'm', 'p', ' ', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 'd', 'a', 't', 'a', ';', ' ', '}', ' ', 'c', 'h', 'a', 'r', '*', ' ', 'd', 'a', 't', 'a', ' ', '=', ' ', '(', 'c', 'h', 'a', 'r', '*', ')', 'D', 'A', ';', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 'i', 't', 'e', 'm', '_', 's', 'i', 'z', 'e', ' ', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ';', ' ', 'f', 'o', 'r', ' ', '(', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 'i', ' ', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ';', ' ', 'i', ' ', '>', ' ', 'I', 'N', 'D', 'E', 'X', ';', ' ', 'i', '-', '-', ')', ' ', '{', ' ', 'm', 'e', 'm', 'm', 'o', 'v', 'e', '(', 'd', 'a', 't', 'a', ' ', '+', ' ', 'i', ' ', '*', ' ', 'i', 't', 'e', 'm', '_', 's', 'i', 'z', 'e', ',', ' ', 'd', 'a', 't', 'a', ' ', '+', ' ', '(', 'i', ' ', '-', ' ', '1', ')', ' ', '*', ' ', 'i', 't', 'e', 'm', '_', 's', 'i', 'z', 'e', ',', ' ', 'i', 't', 'e', 'm', '_', 's', 'i', 'z', 'e', ')', ';', ' ', '}', ' ', 'm', 'e', 'm', 'c', 'p', 'y', '(', '(', 'c', 'h', 'a', 'r', '*', ')', 'D', 'A', ' ', '+', ' ', 'I', 'N', 'D', 'E', 'X', ' ', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ',', ' ', '&', 'I', 'T', 'E', 'M', ',', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ')', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', '+', '+', ';', ' ', '}', ' ', 'w', 'h', 'i', 'l', 'e', '(', '0', ')', ';', '\n'}};
+static string s943 = {53, (char[53]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', '(', 'D', 'A', ')', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', 'D', 'A', ')', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', '\n'}};
+static string s944 = {190, (char[190]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'f', 'o', 'r', 'e', 'a', 'c', 'h', '(', 'T', 'Y', 'P', 'E', ',', ' ', 'I', 'T', 'E', 'M', ',', ' ', 'D', 'A', ')', ' ', 'f', 'o', 'r', ' ', '(', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'i', ' ', '=', ' ', '0', ',', ' ', 'n', 'e', 'x', 't', ' ', '=', ' ', '1', ';', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'i', ' ', '<', ' ', 'a', 'r', 'r', 'a', 'y', '_', 's', 'i', 'z', 'e', '(', '(', 'v', 'o', 'i', 'd', '*', '*', ')', '&', 'D', 'A', ')', ';', ' ', 'n', 'e', 'x', 't', ' ', '=', ' ', '!', 'n', 'e', 'x', 't', ',', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'i', '+', '+', ')', ' ', 'f', 'o', 'r', '(', 'T', 'Y', 'P', 'E', ' ', 'I', 'T', 'E', 'M', ' ', '=', ' ', 'D', 'A', '[', 'a', 'r', 'r', 'a', 'y', '_', 'i', ']', ';', ' ', 'n', 'e', 'x', 't', ';', ' ', 'n', 'e', 'x', 't', ' ', '=', ' ', '!', 'n', 'e', 'x', 't', ')', '\n'}};
+static string s945 = {59, (char[59]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'n', 'e', 'w', '(', 'T', 'Y', 'P', 'E', ')', ' ', '(', 'T', 'Y', 'P', 'E', '*', ')', '(', '_', 'a', 'r', 'r', 'a', 'y', '_', 'n', 'e', 'w', '(', 's', 'i', 'z', 'e', 'o', 'f', '(', 'T', 'Y', 'P', 'E', ')', ')', ')', '\n'}};
+static string s946 = {49, (char[49]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 's', 'i', 'z', 'e', '(', 'D', 'A', ')', ' ', '_', 'a', 'r', 'r', 'a', 'y', '_', 's', 'i', 'z', 'e', '(', '(', 'v', 'o', 'i', 'd', '*', '*', ')', '&', 'D', 'A', ')', '\n'}};
+static string s947 = {65, (char[65]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'r', 'e', 's', 'i', 'z', 'e', '(', 'D', 'A', ',', ' ', 'S', 'I', 'Z', 'E', ')', ' ', '_', 'a', 'r', 'r', 'a', 'y', '_', 'r', 'e', 's', 'i', 'z', 'e', '(', '(', 'v', 'o', 'i', 'd', '*', '*', ')', '&', 'D', 'A', ',', ' ', 'S', 'I', 'Z', 'E', ')', '\n'}};
+static string s948 = {102, (char[102]){'#', 'd', 'e', 'f', 'i', 'n', 'e', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'f', 'r', 'e', 'e', '(', 'D', 'A', ')', ' ', 'd', 'o', ' ', '{', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', 'D', 'A', ')', ';', ' ', 'f', 'r', 'e', 'e', '(', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ')', ';', ' ', '}', ' ', 'w', 'h', 'i', 'l', 'e', '(', '0', ')', ';', '\n'}};
+static string s949 = {43, (char[43]){'v', 'o', 'i', 'd', '*', ' ', '_', 'a', 'r', 'r', 'a', 'y', '_', 'n', 'e', 'w', '(', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ')', '\n'}};
+static string s950 = {3, (char[3]){'{', '\n'}};
+static string s951 = {118, (char[118]){' ', ' ', ' ', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'm', 'e', 't', 'a', ' ', '=', ' ', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ')', ' ', 'c', 'a', 'l', 'l', 'o', 'c', '(', '1', ',', ' ', 's', 'i', 'z', 'e', 'o', 'f', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', ')', ' ', '+', ' ', 'A', 'R', 'R', 'A', 'Y', '_', 'I', 'N', 'I', 'T', 'I', 'A', 'L', '_', 'C', 'A', 'P', 'A', 'C', 'I', 'T', 'Y', ' ', '*', ' ', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ')', ';', '\n'}};
+static string s952 = {34, (char[34]){' ', ' ', ' ', ' ', 'm', 'e', 't', 'a', '-', '>', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ' ', '=', ' ', 't', 'y', 'p', 'e', '_', 's', 'i', 'z', 'e', ';', '\n'}};
+static string s953 = {21, (char[21]){' ', ' ', ' ', ' ', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ' ', '=', ' ', '0', ';', '\n'}};
+static string s954 = {25, (char[25]){' ', ' ', ' ', ' ', 'm', 'e', 't', 'a', '-', '>', 'c', 'a', 'p', 'a', 'c', 'i', 't', 'y', ' ', '=', ' ', '0', ';', '\n'}};
+static string s955 = {24, (char[24]){' ', ' ', ' ', ' ', 'r', 'e', 't', 'u', 'r', 'n', ' ', 'm', 'e', 't', 'a', '-', '>', 'd', 'a', 't', 'a', ';', '\n'}};
+static string s956 = {3, (char[3]){'}', '\n'}};
+static string s957 = {36, (char[36]){'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', 'v', 'o', 'i', 'd', '*', ' ', 'd', 'a', ')', '\n'}};
+static string s958 = {3, (char[3]){'{', '\n'}};
+static string s959 = {67, (char[67]){' ', ' ', ' ', ' ', 'r', 'e', 't', 'u', 'r', 'n', ' ', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ')', '(', '(', 'c', 'h', 'a', 'r', '*', ')', 'd', 'a', ' ', '-', ' ', 's', 'i', 'z', 'e', 'o', 'f', '(', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', ')', ')', ';', '\n'}};
+static string s960 = {3, (char[3]){'}', '\n'}};
+static string s961 = {38, (char[38]){'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'l', 'o', 'n', 'g', ' ', '_', 'a', 'r', 'r', 'a', 'y', '_', 's', 'i', 'z', 'e', '(', 'v', 'o', 'i', 'd', '*', '*', ' ', 'd', 'a', ')', '\n'}};
+static string s962 = {3, (char[3]){'{', '\n'}};
+static string s963 = {49, (char[49]){' ', ' ', ' ', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', '*', 'd', 'a', ')', ';', '\n'}};
+static string s964 = {30, (char[30]){' ', ' ', ' ', ' ', 'r', 'e', 't', 'u', 'r', 'n', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ';', '\n'}};
+static string s965 = {3, (char[3]){'}', '\n'}};
+static string s966 = {52, (char[52]){'v', 'o', 'i', 'd', ' ', '_', 'a', 'r', 'r', 'a', 'y', '_', 'r', 'e', 's', 'i', 'z', 'e', '(', 'v', 'o', 'i', 'd', '*', '*', ' ', 'd', 'a', ',', ' ', 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'i', 'n', 't', ' ', 'l', 'e', 'n', 'g', 't', 'h', ')', '\n'}};
+static string s967 = {3, (char[3]){'{', '\n'}};
+static string s968 = {49, (char[49]){' ', ' ', ' ', ' ', 'A', 'r', 'r', 'a', 'y', '_', 'M', 'e', 't', 'a', 'd', 'a', 't', 'a', '*', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', ' ', '=', ' ', 'g', 'e', 't', '_', 'm', 'e', 't', 'a', '(', '*', 'd', 'a', ')', ';', '\n'}};
+static string s969 = {32, (char[32]){' ', ' ', ' ', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'm', 'e', 't', 'a', '-', '>', 's', 'i', 'z', 'e', ' ', '=', ' ', 'l', 'e', 'n', 'g', 't', 'h', ';', '\n'}};
+static string s970 = {3, (char[3]){'}', '\n'}};
+static string s971 = {4, (char[4]){'m', 'a', 'i', 'n'}};
+static string s972 = {5, (char[5]){'v', 'o', 'i', 'd', ' '}};
+static string s973 = {1, (char[1]){'('}};
+static string s974 = {2, (char[2]){',', ' '}};
+static string s975 = {2, (char[2]){',', ' '}};
+static string s976 = {2, (char[2]){'*', ' '}};
+static string s977 = {19, (char[19]){',', ' ', 'i', 'n', 't', ' ', '_', '_', 'l', 'a', 'c', 'e', '_', 'c', 'o', 'u', 'n', 't', '_'}};
+static string s978 = {3, (char[3]){')', '\n'}};
+static string s979 = {1, (char[1]){')'}};
+static string s980 = {3, (char[3]){';', '\n'}};
+static string s981 = {1, (char[1]){'0'}};
+static string s982 = {2, (char[2]){'-', '>'}};
+static string s983 = {1, (char[1]){'.'}};
+static string s984 = {2, (char[2]){'-', '>'}};
+static string s985 = {1, (char[1]){'.'}};
+static string s986 = {1, (char[1]){'('}};
+static string s987 = {3, (char[3]){' ', '+', ' '}};
+static string s988 = {3, (char[3]){' ', '-', ' '}};
+static string s989 = {3, (char[3]){' ', '*', ' '}};
+static string s990 = {3, (char[3]){' ', '/', ' '}};
+static string s991 = {3, (char[3]){' ', '|', ' '}};
+static string s992 = {4, (char[4]){' ', '|', '|', ' '}};
+static string s993 = {4, (char[4]){' ', '&', '&', ' '}};
+static string s994 = {3, (char[3]){' ', '>', ' '}};
+static string s995 = {4, (char[4]){' ', '>', '=', ' '}};
+static string s996 = {3, (char[3]){' ', '<', ' '}};
+static string s997 = {4, (char[4]){' ', '<', '=', ' '}};
+static string s998 = {4, (char[4]){' ', '=', '=', ' '}};
+static string s999 = {4, (char[4]){' ', '!', '=', ' '}};
+static string s1000 = {3, (char[3]){' ', '&', ' '}};
+static string s1001 = {3, (char[3]){' ', '=', ' '}};
+static string s1002 = {2, (char[2]){'-', '>'}};
+static string s1003 = {1, (char[1]){'.'}};
+static string s1004 = {42, (char[42]){'A', 'r', 'r', 'a', 'y', ' ', 'i', 'n', 'd', 'e', 'x', 'i', 'n', 'g', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'b', 'e', ' ', 'h', 'a', 'n', 'd', 'l', 'e', 'd', ' ', 'e', 'l', 's', 'e', 'w', 'h', 'e', 'r', 'e'}};
+static string s1005 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s1006 = {41, (char[41]){'U', 'n', 'a', 'r', 'y', ' ', 'o', 'p', 'e', 'r', 'a', 't', 'o', 'r', ' ', '\'', '!', '\'', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'a', 'p', 'p', 'e', 'a', 'r', ' ', 'h', 'e', 'r', 'e'}};
+static string s1007 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s1008 = {41, (char[41]){'U', 'n', 'a', 'r', 'y', ' ', 'o', 'p', 'e', 'r', 'a', 't', 'o', 'r', ' ', '\'', '&', '\'', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'a', 'p', 'p', 'e', 'a', 'r', ' ', 'h', 'e', 'r', 'e'}};
 static string s1009 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s1010 = {41, (char[41]){'c', 'a', 'n', 'n', 'o', 't', ' ', 'h', 'a', 'v', 'e', ' ', 'e', 'm', 'p', 't', 'y', ' ', 'c', 'o', 'n', 'd', 'i', 't', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'f', 'o', 'r', ' ', 'l', 'o', 'o', 'p', 's'}};
-static string s1011 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s1012 = {47, (char[47]){'c', 'a', 'n', 'n', 'o', 't', ' ', 'h', 'a', 'v', 'e', ' ', 'e', 'm', 'p', 't', 'y', ' ', 'p', 'o', 's', 't', '-', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'f', 'o', 'r', ' ', 'l', 'o', 'o', 'p', 's'}};
-static string s1013 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
-static string s1014 = {1, (char[1]){';'}};
-static string s1015 = {3, (char[3]){')', '\n'}};
-static string s1016 = {6, (char[6]){'w', 'h', 'i', 'l', 'e', '('}};
-static string s1017 = {4, (char[4]){'t', 'r', 'u', 'e'}};
-static string s1018 = {3, (char[3]){')', '\n'}};
-static string s1019 = {7, (char[7]){'s', 'w', 'i', 't', 'c', 'h', '('}};
-static string s1020 = {11, (char[11]){'-', '>', '_', 't', 'a', 'g', ')', ' ', '{', '\n'}};
-static string s1021 = {10, (char[10]){'.', '_', 't', 'a', 'g', ')', ' ', '{', '\n'}};
-static string s1022 = {5, (char[5]){'c', 'a', 's', 'e', ' '}};
-static string s1023 = {5, (char[5]){':', ' ', '{', '\n'}};
-static string s1024 = {8, (char[8]){'b', 'r', 'e', 'a', 'k', ';', '\n'}};
-static string s1025 = {3, (char[3]){'}', '\n'}};
-static string s1026 = {3, (char[3]){'}', '\n'}};
-static string s1027 = {3, (char[3]){';', '\n'}};
-static string s1028 = {7, (char[7]){'r', 'e', 't', 'u', 'r', 'n', ';'}};
-static string s1029 = {7, (char[7]){'r', 'e', 't', 'u', 'r', 'n', ' '}};
-static string s1030 = {3, (char[3]){';', '\n'}};
-static string s1031 = {11, (char[11]){'c', 'o', 'n', 't', 'i', 'n', 'u', 'e', ';', '\n'}};
-static string s1032 = {8, (char[8]){'b', 'r', 'e', 'a', 'k', ';', '\n'}};
-static string s1033 = {3, (char[3]){'{', '\n'}};
-static string s1034 = {3, (char[3]){'}', '\n'}};
-static string s1035 = {5, (char[5]){'o', 'u', 't', '.', 'c'}};
-static string s1036 = {21, (char[21]){'t', 'o', 'o', ' ', 'm', 'a', 'n', 'y', ' ', 's', 'o', 'u', 'r', 'c', 'e', ' ', 'f', 'i', 'l', 'e', 's'}};
-static string s1037 = {10, (char[10]){'e', 'r', 'r', 'o', 'r', '.', 'l', 'a', 'c', 'e'}};
-static string s1038 = {8, (char[8]){'N', 'O', '_', 'C', 'O', 'L', 'O', 'R'}};
-static string s1039 = {7, (char[7]){'[', '0', '1', ';', '3', '1', 'm'}};
-static string s1040 = {7, (char[7]){'E', 'r', 'r', 'o', 'r', ':', ' '}};
-static string s1041 = {3, (char[3]){'[', '0', 'm'}};
-static string s1042 = {2, (char[2]){'%', 's'}};
-static string s1043 = {7, (char[7]){'[', '0', '1', ';', '3', '1', 'm'}};
-static string s1044 = {3, (char[3]){'[', '0', 'm'}};
-static string s1045 = {3, (char[3]){' ', '|', ' '}};
-static string s1046 = {4, (char[4]){'[', '3', '1', 'm'}};
-static string s1047 = {3, (char[3]){'[', '0', 'm'}};
-static string s1048 = {2, (char[2]){'%', 's'}};
-static string s1049 = {27, (char[27]){'%', 's', ':', '%', 'd', ':', ' ', 'c', 'o', 'm', 'p', 'i', 'l', 'e', 'r', '_', 'e', 'r', 'r', 'o', 'r', ':', ' ', '%', 's', '\n'}};
-static string s1050 = {4, (char[4]){'l', 'a', 'c', 'e'}};
-static string s1051 = {20, (char[20]){'U', 's', 'a', 'g', 'e', ':', ' ', '%', 's', ' ', 'F', 'I', 'L', 'E', 'N', 'A', 'M', 'E', '\n'}};
+static string s1010 = {4, (char[4]){' ', '<', '<', ' '}};
+static string s1011 = {4, (char[4]){' ', '>', '>', ' '}};
+static string s1012 = {3, (char[3]){' ', '^', ' '}};
+static string s1013 = {4, (char[4]){' ', '+', '=', ' '}};
+static string s1014 = {4, (char[4]){' ', '-', '=', ' '}};
+static string s1015 = {3, (char[3]){' ', '%', ' '}};
+static string s1016 = {36, (char[36]){'O', 'p', 'e', 'r', 'a', 't', 'o', 'r', ' ', 'c', 'o', 'd', 'e', 'g', 'e', 'n', ' ', 'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', 'y', 'e', 't'}};
+static string s1017 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s1018 = {1, (char[1]){')'}};
+static string s1019 = {10, (char[10]){'a', 'r', 'r', 'a', 'y', '_', 's', 'i', 'z', 'e'}};
+static string s1020 = {13, (char[13]){'_', '_', 'l', 'a', 'c', 'e', '_', 'c', 'o', 'u', 'n', 't', '_'}};
+static string s1021 = {1, (char[1]){'('}};
+static string s1022 = {2, (char[2]){',', ' '}};
+static string s1023 = {1, (char[1]){'('}};
+static string s1024 = {4, (char[4]){'[', ']', ')', '{'}};
+static string s1025 = {1, (char[1]){'('}};
+static string s1026 = {10, (char[10]){')', '{', '.', '_', 't', 'a', 'g', ' ', '=', ' '}};
+static string s1027 = {4, (char[4]){',', ' ', '.', '_'}};
+static string s1028 = {3, (char[3]){' ', '=', ' '}};
+static string s1029 = {1, (char[1]){'}'}};
+static string s1030 = {2, (char[2]){',', ' '}};
+static string s1031 = {3, (char[3]){'}', ',', ' '}};
+static string s1032 = {1, (char[1]){'('}};
+static string s1033 = {6, (char[6]){'*', ')', '0', ',', ' ', '0'}};
+static string s1034 = {2, (char[2]){',', ' '}};
+static string s1035 = {1, (char[1]){')'}};
+static string s1036 = {1, (char[1]){'^'}};
+static string s1037 = {1, (char[1]){'&'}};
+static string s1038 = {1, (char[1]){'!'}};
+static string s1039 = {1, (char[1]){'~'}};
+static string s1040 = {1, (char[1]){'&'}};
+static string s1041 = {1, (char[1]){'['}};
+static string s1042 = {1, (char[1]){']'}};
+static string s1043 = {1, (char[1]){'*'}};
+static string s1044 = {1, (char[1]){'('}};
+static string s1045 = {1, (char[1]){')'}};
+static string s1046 = {4, (char[4]){'%', 'd', '\n'}};
+static string s1047 = {62, (char[62]){'n', 'o', 't', ' ', 'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', 'e', 'd', ' ', 'u', 'n', 'a', 'r', 'y', ' ', 'o', 'p', 'e', 'r', 'a', 't', 'i', 'o', 'n', ' ', 'y', 'e', 't', ' ', 'o', 'r', ' ', 'i', 'n', 'v', 'a', 'l', 'i', 'd', ' ', 'u', 'n', 'a', 'r', 'y', ' ', 'o', 'p', 'e', 'r', 'a', 't', 'i', 'o', 'n'}};
+static string s1048 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s1049 = {48, (char[48]){'C', 'h', 'o', 'i', 'c', 'e', ' ', 't', 'y', 'p', 'e', ' ', 'i', 'n', 'i', 't', 'i', 'a', 'l', 'i', 'z', 'e', 'r', ' ', 'M', 'U', 'S', 'T', ' ', 'h', 'a', 'v', 'e', ' ', 'o', 'n', 'l', 'y', ' ', 'o', 'n', 'e', ' ', 'v', 'a', 'l', 'u', 'e'}};
+static string s1050 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s1051 = {8, (char[8]){'.', '_', 't', 'a', 'g', ' ', '=', ' '}};
+static string s1052 = {2, (char[2]){'.', '_'}};
+static string s1053 = {30, (char[30]){'i', 'm', 'p', 'l', 'e', 'm', 'e', 'n', 't', ' ', 'w', 'a', 'l', 'k', ' ', 'f', 'o', 'r', ' ', 'T', 'y', 'p', 'e', '_', 'C', 'h', 'o', 'i', 'c', 'e'}};
+static string s1054 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s1055 = {59, (char[59]){'t', 'y', 'p', 'e', 's', ' ', 's', 'h', 'o', 'u', 'l', 'd', ' ', 'n', 'o', 't', ' ', 'b', 'e', ' ', 'i', 'n', ' ', 't', 'h', 'e', ' ', 'l', 'i', 's', 't', ' ', 'o', 'f', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', 's', ' ', 'i', 'n', ' ', 'a', 'n', 'y', ' ', 'b', 'l', 'o', 'c', 'k', 's'}};
+static string s1056 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s1057 = {60, (char[60]){'a', 'n', ' ', 'u', 'n', 'r', 'e', 's', 'o', 'l', 'v', 'e', 'd', ' ', 't', 'y', 'p', 'e', ' ', 'o', 'f', ' ', '`', 'T', 'y', 'p', 'e', '_', 'U', 'n', 'k', 'n', 'o', 'w', 'n', '`', ' ', 'h', 'a', 's', ' ', 'a', 'p', 'p', 'e', 'a', 'r', 'e', 'd', ' ', 'i', 'n', ' ', 'c', 'o', 'd', 'e', 'g', 'e', 'n'}};
+static string s1058 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s1059 = {3, (char[3]){' ', '=', ' '}};
+static string s1060 = {6, (char[6]){' ', '=', ' ', '{', '0', '}'}};
+static string s1061 = {13, (char[13]){' ', '=', ' ', 'a', 'r', 'r', 'a', 'y', '_', 'n', 'e', 'w', '('}};
+static string s1062 = {6, (char[6]){' ', '=', ' ', '{', '0', '}'}};
+static string s1063 = {3, (char[3]){';', '\n'}};
+static string s1064 = {3, (char[3]){';', '\n'}};
+static string s1065 = {3, (char[3]){';', '\n'}};
+static string s1066 = {3, (char[3]){';', '\n'}};
+static string s1067 = {3, (char[3]){';', '\n'}};
+static string s1068 = {3, (char[3]){';', '\n'}};
+static string s1069 = {3, (char[3]){';', '\n'}};
+static string s1070 = {3, (char[3]){';', '\n'}};
+static string s1071 = {6, (char[6]){'e', 'l', 's', 'e', '\n'}};
+static string s1072 = {4, (char[4]){'i', 'f', ' ', '('}};
+static string s1073 = {3, (char[3]){')', '\n'}};
+static string s1074 = {57, (char[57]){'n', 'o', 'n', ' ', 'e', 'l', 's', 'e', ' ', 'p', 'a', 'r', 't', ' ', 'o', 'f', ' ', 't', 'h', 'e', ' ', 'I', 'f', ' ', 'N', 'o', 'd', 'e', ' ', 'c', 'a', 'n', 'n', 'o', 't', ' ', 'h', 'a', 'v', 'e', ' ', 'a', ' ', 'n', 'u', 'l', 'l', ' ', 'c', 'o', 'n', 'd', 'i', 't', 'i', 'o', 'n'}};
+static string s1075 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s1076 = {4, (char[4]){'f', 'o', 'r', '('}};
+static string s1077 = {41, (char[41]){'c', 'a', 'n', 'n', 'o', 't', ' ', 'h', 'a', 'v', 'e', ' ', 'e', 'm', 'p', 't', 'y', ' ', 's', 't', 'a', 't', 'e', 'm', 'e', 'n', 't', 's', ' ', 'i', 'n', ' ', 'f', 'o', 'r', ' ', 'l', 'o', 'o', 'p', 's'}};
+static string s1078 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s1079 = {41, (char[41]){'c', 'a', 'n', 'n', 'o', 't', ' ', 'h', 'a', 'v', 'e', ' ', 'e', 'm', 'p', 't', 'y', ' ', 'c', 'o', 'n', 'd', 'i', 't', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'f', 'o', 'r', ' ', 'l', 'o', 'o', 'p', 's'}};
+static string s1080 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s1081 = {47, (char[47]){'c', 'a', 'n', 'n', 'o', 't', ' ', 'h', 'a', 'v', 'e', ' ', 'e', 'm', 'p', 't', 'y', ' ', 'p', 'o', 's', 't', '-', 'e', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 's', ' ', 'i', 'n', ' ', 'f', 'o', 'r', ' ', 'l', 'o', 'o', 'p', 's'}};
+static string s1082 = {12, (char[12]){'c', 'o', 'd', 'e', 'g', 'e', 'n', '.', 'l', 'a', 'c', 'e'}};
+static string s1083 = {1, (char[1]){';'}};
+static string s1084 = {3, (char[3]){')', '\n'}};
+static string s1085 = {6, (char[6]){'w', 'h', 'i', 'l', 'e', '('}};
+static string s1086 = {4, (char[4]){'t', 'r', 'u', 'e'}};
+static string s1087 = {3, (char[3]){')', '\n'}};
+static string s1088 = {7, (char[7]){'s', 'w', 'i', 't', 'c', 'h', '('}};
+static string s1089 = {11, (char[11]){'-', '>', '_', 't', 'a', 'g', ')', ' ', '{', '\n'}};
+static string s1090 = {10, (char[10]){'.', '_', 't', 'a', 'g', ')', ' ', '{', '\n'}};
+static string s1091 = {5, (char[5]){'c', 'a', 's', 'e', ' '}};
+static string s1092 = {5, (char[5]){':', ' ', '{', '\n'}};
+static string s1093 = {8, (char[8]){'b', 'r', 'e', 'a', 'k', ';', '\n'}};
+static string s1094 = {3, (char[3]){'}', '\n'}};
+static string s1095 = {3, (char[3]){'}', '\n'}};
+static string s1096 = {3, (char[3]){';', '\n'}};
+static string s1097 = {7, (char[7]){'r', 'e', 't', 'u', 'r', 'n', ';'}};
+static string s1098 = {7, (char[7]){'r', 'e', 't', 'u', 'r', 'n', ' '}};
+static string s1099 = {3, (char[3]){';', '\n'}};
+static string s1100 = {11, (char[11]){'c', 'o', 'n', 't', 'i', 'n', 'u', 'e', ';', '\n'}};
+static string s1101 = {8, (char[8]){'b', 'r', 'e', 'a', 'k', ';', '\n'}};
+static string s1102 = {3, (char[3]){'{', '\n'}};
+static string s1103 = {3, (char[3]){'}', '\n'}};
+static string s1104 = {5, (char[5]){'o', 'u', 't', '.', 'c'}};
+static string s1105 = {21, (char[21]){'t', 'o', 'o', ' ', 'm', 'a', 'n', 'y', ' ', 's', 'o', 'u', 'r', 'c', 'e', ' ', 'f', 'i', 'l', 'e', 's'}};
+static string s1106 = {10, (char[10]){'e', 'r', 'r', 'o', 'r', '.', 'l', 'a', 'c', 'e'}};
+static string s1107 = {8, (char[8]){'N', 'O', '_', 'C', 'O', 'L', 'O', 'R'}};
+static string s1108 = {7, (char[7]){'[', '0', '1', ';', '3', '1', 'm'}};
+static string s1109 = {7, (char[7]){'E', 'r', 'r', 'o', 'r', ':', ' '}};
+static string s1110 = {3, (char[3]){'[', '0', 'm'}};
+static string s1111 = {2, (char[2]){'%', 's'}};
+static string s1112 = {7, (char[7]){'[', '0', '1', ';', '3', '1', 'm'}};
+static string s1113 = {3, (char[3]){'[', '0', 'm'}};
+static string s1114 = {3, (char[3]){' ', '|', ' '}};
+static string s1115 = {4, (char[4]){'[', '3', '1', 'm'}};
+static string s1116 = {3, (char[3]){'[', '0', 'm'}};
+static string s1117 = {2, (char[2]){'%', 's'}};
+static string s1118 = {27, (char[27]){'%', 's', ':', '%', 'd', ':', ' ', 'c', 'o', 'm', 'p', 'i', 'l', 'e', 'r', '_', 'e', 'r', 'r', 'o', 'r', ':', ' ', '%', 's', '\n'}};
+static string s1119 = {4, (char[4]){'l', 'a', 'c', 'e'}};
+static string s1120 = {20, (char[20]){'U', 's', 'a', 'g', 'e', ':', ' ', '%', 's', ' ', 'F', 'I', 'L', 'E', 'N', 'A', 'M', 'E', '\n'}};
 int main(int argc, char** argv) {
 	_lace_main(argc, argv);
 }
@@ -1971,6 +2061,7 @@ unsigned char TK_SUB_ASSIGN = 57;
 unsigned char TK_DEREF = 58;
 unsigned char TK_CONTINUE = 59;
 unsigned char TK_CAST = 60;
+unsigned char TK_ELLIPSIS = 61;
 string clone_string(string str)
     {
         unsigned char* ptr;
@@ -2500,6 +2591,10 @@ if ((tok.length == 2))
                 return tt;
             }
         }
+        if (strcmp(tok, s27))
+        {
+            return TK_ELLIPSIS;
+        }
         if (is_number(tok))
         {
             return TK_NUMBER;
@@ -2731,13 +2826,13 @@ if ((c == 35))
                     (c = src->ptr[i]);
                     if ((i >= (src->length + 1)))
                     {
-                        panic(s27, s28, 466);
+                        panic(s28, s29, 470);
                     }
                     (p = src->ptr[(i + 1)]);
                 }
                 sb_push(&current_string, c);
                 string tmp = sb_to_string(&current_string);
-                if (strcmp(tmp, s29))
+                if (strcmp(tmp, s30))
                 {
                     Token token = create_token(token_start_x, y, filename, filename);
                     (token.tt = TK_DOUBLE_QUOTE);
@@ -2745,10 +2840,10 @@ if ((c == 35))
                     sb_clear(&current_string);
                 }
                 else
-if (strcmp(tmp, s30))
+if (strcmp(tmp, s31))
                 {
                     unsigned char tmp_num[20] = {0};
-                    int len = sprintf(tmp_num, s31.ptr, y);
+                    int len = sprintf(tmp_num, s32.ptr, y);
                     unsigned char* buf = calloc(len, sizeof(char));
                     for(int i = 0;
 (i < len);(i = (i + 1)))
@@ -2762,8 +2857,8 @@ if (strcmp(tmp, s30))
                 }
                 else
                 {
-                    printf(s32.ptr, current_string.chars);
-                    panic(s33, s34, 490);
+                    printf(s33.ptr, current_string.chars);
+                    panic(s34, s35, 494);
                 }
                 free(tmp.ptr);
                 (x = (x + 1));
@@ -2793,7 +2888,20 @@ if (is_delim(c))
                     }
                     continue;
                 }
-                if (is_double_delim(c, p))
+                if (((c == 46) && ((p == 46) && (((i + 2) < src->length) && (src->ptr[(i + 2)] == 46)))))
+                {
+                    (token_start_x = x);
+                    sb_push(&current_string, 46);
+                    sb_push(&current_string, 46);
+                    sb_push(&current_string, 46);
+                    (x = (x + 3));
+                    (i = (i + 2));
+                    Token token = create_token(token_start_x, y, sb_to_string(&current_string), filename);
+                    array_append(ret, token);
+                    sb_clear(&current_string);
+                }
+                else
+if (is_double_delim(c, p))
                 {
                     (token_start_x = x);
                     sb_push(&current_string, c);
@@ -2883,307 +2991,312 @@ string get_tt_string_repr(unsigned char tt)
     {
         if ((tt == TK_UNKNOWN))
         {
-            return s35;
+            return s36;
         }
         else
 if ((tt == TK_AT))
         {
-            return s36;
+            return s37;
         }
         else
 if ((tt == TK_PLUS))
         {
-            return s37;
+            return s38;
         }
         else
 if ((tt == TK_SUB))
         {
-            return s38;
+            return s39;
         }
         else
 if ((tt == TK_STAR))
         {
-            return s39;
+            return s40;
         }
         else
 if ((tt == TK_SLASH))
         {
-            return s40;
+            return s41;
         }
         else
 if ((tt == TK_PERCENT))
         {
-            return s41;
+            return s42;
         }
         else
 if ((tt == TK_SEMICOLON))
         {
-            return s42;
+            return s43;
         }
         else
 if ((tt == TK_ARROW))
         {
-            return s43;
+            return s44;
         }
         else
 if ((tt == TK_COLON))
         {
-            return s44;
+            return s45;
         }
         else
 if ((tt == TK_DOUBLE_COLON))
         {
-            return s45;
+            return s46;
         }
         else
 if ((tt == TK_AMPERSAND))
         {
-            return s46;
+            return s47;
         }
         else
 if ((tt == TK_DOUBLE_QUOTE))
         {
-            return s47;
+            return s48;
         }
         else
 if ((tt == TK_SINGLE_QUOTE))
         {
-            return s48;
+            return s49;
         }
         else
 if ((tt == TK_DOT))
         {
-            return s49;
+            return s50;
         }
         else
 if ((tt == TK_HAT))
         {
-            return s50;
+            return s51;
         }
         else
 if ((tt == TK_COMMA))
         {
-            return s51;
+            return s52;
         }
         else
 if ((tt == TK_OR))
         {
-            return s52;
+            return s53;
         }
         else
 if ((tt == TK_LOGICAL_OR))
         {
-            return s53;
+            return s54;
         }
         else
 if ((tt == TK_LOGICAL_AND))
         {
-            return s54;
+            return s55;
         }
         else
 if ((tt == TK_EQUAL))
         {
-            return s55;
+            return s56;
         }
         else
 if ((tt == TK_NOT_EQUAL))
         {
-            return s56;
+            return s57;
         }
         else
 if ((tt == TK_LT))
         {
-            return s57;
+            return s58;
         }
         else
 if ((tt == TK_LTE))
         {
-            return s58;
+            return s59;
         }
         else
 if ((tt == TK_SHORT_ASSIGN))
         {
-            return s59;
+            return s60;
         }
         else
 if ((tt == TK_ASSIGN))
         {
-            return s60;
+            return s61;
         }
         else
 if ((tt == TK_GT))
         {
-            return s61;
+            return s62;
         }
         else
 if ((tt == TK_GTE))
         {
-            return s62;
+            return s63;
         }
         else
 if ((tt == TK_NOT))
         {
-            return s63;
+            return s64;
         }
         else
 if ((tt == TK_OPEN_PAREN))
         {
-            return s64;
+            return s65;
         }
         else
 if ((tt == TK_CLOSE_PAREN))
         {
-            return s65;
+            return s66;
         }
         else
 if ((tt == TK_OPEN_CURLY))
         {
-            return s66;
+            return s67;
         }
         else
 if ((tt == TK_CLOSE_CURLY))
         {
-            return s67;
+            return s68;
         }
         else
 if ((tt == TK_OPEN_SQUARE))
         {
-            return s68;
+            return s69;
         }
         else
 if ((tt == TK_CLOSE_SQUARE))
         {
-            return s69;
+            return s70;
         }
         else
 if ((tt == TK_TYPE))
         {
-            return s70;
+            return s71;
         }
         else
 if ((tt == TK_STRUCT))
         {
-            return s71;
+            return s72;
         }
         else
 if ((tt == TK_IMPORT))
         {
-            return s72;
+            return s73;
         }
         else
 if ((tt == TK_DEFER))
         {
-            return s73;
+            return s74;
         }
         else
 if ((tt == TK_FOR))
         {
-            return s74;
+            return s75;
         }
         else
 if ((tt == TK_IN))
         {
-            return s75;
+            return s76;
         }
         else
 if ((tt == TK_IF))
         {
-            return s76;
+            return s77;
         }
         else
 if ((tt == TK_ELSE))
         {
-            return s77;
+            return s78;
         }
         else
 if ((tt == TK_PROC))
         {
-            return s78;
+            return s79;
         }
         else
 if ((tt == TK_RETURN))
         {
-            return s79;
+            return s80;
         }
         else
 if ((tt == TK_INCLUDE))
         {
-            return s80;
+            return s81;
         }
         else
 if ((tt == TK_WORD))
         {
-            return s81;
+            return s82;
         }
         else
 if ((tt == TK_NUMBER))
         {
-            return s82;
+            return s83;
         }
         else
 if ((tt == TK_BREAK))
         {
-            return s83;
+            return s84;
         }
         else
 if ((tt == TK_CHOICE))
         {
-            return s84;
+            return s85;
         }
         else
 if ((tt == TK_MATCH))
         {
-            return s85;
+            return s86;
         }
         else
 if ((tt == TK_LEFT_SHIFT))
         {
-            return s86;
+            return s87;
         }
         else
 if ((tt == TK_RIGHT_SHIFT))
         {
-            return s87;
+            return s88;
         }
         else
 if ((tt == TK_TILDE))
         {
-            return s88;
+            return s89;
         }
         else
 if ((tt == TK_ADD_ASSIGN))
         {
-            return s89;
+            return s90;
         }
         else
 if ((tt == TK_SUB_ASSIGN))
         {
-            return s90;
+            return s91;
         }
         else
 if ((tt == TK_DEREF))
         {
-            return s91;
+            return s92;
         }
         else
 if ((tt == TK_CONTINUE))
         {
-            return s92;
+            return s93;
         }
         else
 if ((tt == TK_CAST))
         {
-            return s93;
+            return s94;
+        }
+        else
+if ((tt == TK_ELLIPSIS))
+        {
+            return s95;
         }
         else
 if ((tt == TK_FAT_ARROW))
         {
-            return s94;
+            return s96;
         }
         else
         {
-            printf(s95.ptr, tt);
-            panic(s96, s97, 703);
+            printf(s97.ptr, tt);
+            panic(s98, s99, 719);
         }
     }
 void print_token(Token* token)
@@ -3193,7 +3306,7 @@ void print_token(Token* token)
         string filename = token->filename;
         if (DEBUG_MODE)
         {
-            printf(s98.ptr, t.ptr, tt_str.ptr, token->y, token->x, filename.ptr);
+            printf(s100.ptr, t.ptr, tt_str.ptr, token->y, token->x, filename.ptr);
         }
     }
 void print_tokens(Token* tokens)
@@ -3204,7 +3317,7 @@ void print_tokens(Token* tokens)
         {
             Token token = tokens[i];
             string tt_str = get_tt_string_repr(token.tt);
-            printf(s99.ptr, token.tok.ptr, tt_str.ptr, token.y, token.x, token.filename.ptr);
+            printf(s101.ptr, token.tok.ptr, tt_str.ptr, token.y, token.x, token.filename.ptr);
         }
     }
 unsigned char TYPE_U8 = 1;
@@ -3302,19 +3415,19 @@ void ast_match(Ast* ast, unsigned char tt, string file, int line)
         if ((current_token->tt != tt))
         {
             String_Builder sb = {0};
-            sb_push_str(&sb, s100);
-            sb_push_str(&sb, tt_expected);
-            sb_push_str(&sb, s101);
-            sb_push_str(&sb, tt_str);
             sb_push_str(&sb, s102);
-            sb_push_str(&sb, current_token_str);
+            sb_push_str(&sb, tt_expected);
             sb_push_str(&sb, s103);
+            sb_push_str(&sb, tt_str);
+            sb_push_str(&sb, s104);
+            sb_push_str(&sb, current_token_str);
+            sb_push_str(&sb, s105);
             string msg = sb_to_string(&sb);
             if (DEBUG_MODE)
             {
-                printf(s104.ptr, file.ptr, line);
+                printf(s106.ptr, file.ptr, line);
             }
-            compile_error(current_token, msg, s105, 387);
+            compile_error(current_token, msg, s107, 398);
         }
     }
 void advance(Ast* ast)
@@ -3330,62 +3443,62 @@ string get_type_string(Type type__)
             int kind = x->kind;
             if ((kind == TYPE_U8))
             {
-                return s106;
+                return s108;
             }
             else
 if ((kind == TYPE_U16))
             {
-                return s107;
+                return s109;
             }
             else
 if ((kind == TYPE_U32))
             {
-                return s108;
+                return s110;
             }
             else
 if ((kind == TYPE_U64))
             {
-                return s109;
+                return s111;
             }
             else
 if ((kind == TYPE_I8))
             {
-                return s110;
+                return s112;
             }
             else
 if ((kind == TYPE_I16))
             {
-                return s111;
+                return s113;
             }
             else
 if ((kind == TYPE_I32))
             {
-                return s112;
+                return s114;
             }
             else
 if ((kind == TYPE_I64))
             {
-                return s113;
+                return s115;
             }
             else
 if ((kind == TYPE_STRING))
             {
-                return s114;
+                return s116;
             }
             else
 if ((kind == TYPE_BOOL))
             {
-                return s115;
+                return s117;
             }
             else
 if ((kind == TYPE_VOID_PTR))
             {
-                return s116;
+                return s118;
             }
             else
             {
-                printf(s117.ptr, kind);
-                todo(s118, s119, 429);
+                printf(s119.ptr, kind);
+                todo(s120, s121, 440);
             }
             break;
         }
@@ -3403,12 +3516,12 @@ if ((kind == TYPE_VOID_PTR))
         }
         case 2: {
             Type_Proc* x = &type_._2;
-            todo(s120, s121, 443);
+            todo(s122, s123, 454);
             break;
         }
         case 3: {
             Type_Array* x = &type_._3;
-            todo(s122, s123, 446);
+            todo(s124, s125, 457);
             break;
         }
         case 4: {
@@ -3425,12 +3538,12 @@ if ((kind == TYPE_VOID_PTR))
         }
         case 5: {
             Type_Choice* x = &type_._5;
-            todo(s124, s125, 459);
+            todo(s126, s127, 470);
             break;
         }
         case 6: {
             Type_Custom_Decl* x = &type_._6;
-            todo(s126, s127, 462);
+            todo(s128, s129, 473);
             break;
         }
         case 7: {
@@ -3441,93 +3554,93 @@ if ((kind == TYPE_VOID_PTR))
         }
         case 8: {
             Type_Unknown* x = &type_._8;
-            return s128;
+            return s130;
             break;
         }
         }
     }
 Type get_type(Token* token)
     {
-        if (strcmp(token->tok, s129))
+        if (strcmp(token->tok, s131))
         {
             Type_Builtin inner = (Type_Builtin){TYPE_U8,array_new(Attribute)};
             Type ret = (Type){._tag = 0,._0=inner};
             return ret;
         }
         else
-if (strcmp(token->tok, s130))
+if (strcmp(token->tok, s132))
         {
             Type_Builtin inner = (Type_Builtin){TYPE_U16,array_new(Attribute)};
             Type ret = (Type){._tag = 0,._0=inner};
             return ret;
         }
         else
-if (strcmp(token->tok, s131))
+if (strcmp(token->tok, s133))
         {
             Type_Builtin inner = (Type_Builtin){TYPE_U32,array_new(Attribute)};
             Type ret = (Type){._tag = 0,._0=inner};
             return ret;
         }
         else
-if (strcmp(token->tok, s132))
+if (strcmp(token->tok, s134))
         {
             Type_Builtin inner = (Type_Builtin){TYPE_U64,array_new(Attribute)};
             Type ret = (Type){._tag = 0,._0=inner};
             return ret;
         }
         else
-if (strcmp(token->tok, s133))
+if (strcmp(token->tok, s135))
         {
             Type_Builtin inner = (Type_Builtin){TYPE_I8,array_new(Attribute)};
             Type ret = (Type){._tag = 0,._0=inner};
             return ret;
         }
         else
-if (strcmp(token->tok, s134))
+if (strcmp(token->tok, s136))
         {
             Type_Builtin inner = (Type_Builtin){TYPE_I16,array_new(Attribute)};
             Type ret = (Type){._tag = 0,._0=inner};
             return ret;
         }
         else
-if (strcmp(token->tok, s135))
+if (strcmp(token->tok, s137))
         {
             Type_Builtin inner = (Type_Builtin){TYPE_I32,array_new(Attribute)};
             Type ret = (Type){._tag = 0,._0=inner};
             return ret;
         }
         else
-if (strcmp(token->tok, s136))
+if (strcmp(token->tok, s138))
         {
             Type_Builtin inner = (Type_Builtin){TYPE_I64,array_new(Attribute)};
             Type ret = (Type){._tag = 0,._0=inner};
             return ret;
         }
         else
-if (strcmp(token->tok, s137))
+if (strcmp(token->tok, s139))
         {
             Type_Builtin inner = (Type_Builtin){TYPE_BOOL,array_new(Attribute)};
             Type ret = (Type){._tag = 0,._0=inner};
             return ret;
         }
         else
-if (strcmp(token->tok, s138))
+if (strcmp(token->tok, s140))
         {
             Type_Builtin inner = (Type_Builtin){TYPE_VOID_PTR,array_new(Attribute)};
             Type ret = (Type){._tag = 0,._0=inner};
             return ret;
         }
         else
-if (strcmp(token->tok, s139))
+if (strcmp(token->tok, s141))
         {
             Type_Builtin inner = (Type_Builtin){TYPE_STRING,array_new(Attribute)};
             Type ret = (Type){._tag = 0,._0=inner};
             return ret;
         }
         else
-if (strcmp(token->tok, s140))
+if (strcmp(token->tok, s142))
         {
-            unreachable(s141, s142, 520);
+            unreachable(s143, s144, 531);
             Type_Proc inner = {0};
             (inner.attributes = array_new(Attribute));
             (inner.args = array_new(Variable_Decl_Node));
@@ -3555,27 +3668,27 @@ Attribute* extract_attributes(Ast* ast)
                 Attribute tmp = (Attribute){ATTRIBUTE_UNKNOWN};
                 advance(ast);
                 (current_token = get_current_token(ast));
-                assert((current_token->tt == TK_WORD), s143, s144, 546);
-                if (strcmp(current_token->tok, s145))
+                assert((current_token->tt == TK_WORD), s145, s146, 557);
+                if (strcmp(current_token->tok, s147))
                 {
                     (tmp.kind = ATTRIBUTE_EXTERN);
                     array_append(ret, tmp);
                 }
                 else
-if (strcmp(current_token->tok, s146))
+if (strcmp(current_token->tok, s148))
                 {
                     (tmp.kind = ATTRIBUTE_STATIC);
                     array_append(ret, tmp);
                 }
                 else
-if (strcmp(current_token->tok, s147))
+if (strcmp(current_token->tok, s149))
                 {
                     (tmp.kind = ATTRIBUTE_CONST);
                     array_append(ret, tmp);
                 }
                 else
                 {
-                    compile_error(current_token, s148, s149, 557);
+                    compile_error(current_token, s150, s151, 568);
                 }
                 advance(ast);
             }
@@ -3601,32 +3714,32 @@ Type extract_type(Ast* ast)
             }
             case 1: {
                 Type_Pointer* _x = &t._1;
-                todo(s150, s151, 581);
+                todo(s152, s153, 592);
                 break;
             }
             case 2: {
                 Type_Proc* _x = &t._2;
-                unreachable(s152, s153, 584);
+                unreachable(s154, s155, 595);
                 break;
             }
             case 3: {
                 Type_Array* _x = &t._3;
-                todo(s154, s155, 587);
+                todo(s156, s157, 598);
                 break;
             }
             case 4: {
                 Type_Dynamic_Array* _x = &t._4;
-                todo(s156, s157, 590);
+                todo(s158, s159, 601);
                 break;
             }
             case 5: {
                 Type_Choice* _x = &t._5;
-                todo(s158, s159, 593);
+                todo(s160, s161, 604);
                 break;
             }
             case 6: {
                 Type_Custom_Decl* _x = &t._6;
-                unreachable(s160, s161, 596);
+                unreachable(s162, s163, 607);
                 break;
             }
             case 7: {
@@ -3637,7 +3750,7 @@ Type extract_type(Ast* ast)
             }
             case 8: {
                 Type_Unknown* _x = &t._8;
-                unreachable(s162, s163, 604);
+                unreachable(s164, s165, 615);
                 break;
             }
             }
@@ -3659,9 +3772,9 @@ if ((current_token->tt == TK_PROC))
                     (current_token = get_current_token(ast));
                     if (((current_token->tt == TK_CLOSE_SQUARE) && start))
                     {
-                        compile_error(current_token, s164, s165, 620);
+                        compile_error(current_token, s166, s167, 631);
                     }
-                    ast_match(ast, TK_WORD, s166, 622);
+                    ast_match(ast, TK_WORD, s168, 633);
                     array_append(generic_type_symbols, current_token);
                     advance(ast);
                     (current_token = get_current_token(ast));
@@ -3678,7 +3791,7 @@ if ((current_token->tt == TK_CLOSE_SQUARE))
                     }
                     else
                     {
-                        compile_error(current_token, s167, s168, 633);
+                        compile_error(current_token, s169, s170, 644);
                     }
                 }
             }
@@ -3690,11 +3803,13 @@ if ((current_token->tt == TK_CLOSE_SQUARE))
             }
             else
             {
-                compile_error(current_token, s169, s170, 643);
+                compile_error(current_token, s171, s172, 654);
             }
             Attribute* attributes = array_new(Attribute);
             Expression* default_vals = array_new(Expression);
             Variable_Decl_Node* args = array_new(Variable_Decl_Node);
+            bool is_variadic = false;
+            Token* variadic_param = 0;
             while(true)
             {
                 (current_token = get_current_token(ast));
@@ -3710,19 +3825,34 @@ if ((current_token->tt == TK_COMMA))
                 }
                 Token* symbol = current_token;
                 advance(ast);
-                ast_match(ast, TK_COLON, s171, 659);
+                ast_match(ast, TK_COLON, s173, 672);
                 advance(ast);
-                Variable_Decl_Node var_decl = (Variable_Decl_Node){symbol,0,extract_type(ast),true};
                 (current_token = get_current_token(ast));
-                if ((current_token->tt == TK_ASSIGN))
+                if ((current_token->tt == TK_ELLIPSIS))
                 {
+                    (is_variadic = true);
+                    (variadic_param = symbol);
                     advance(ast);
-                    Expression default_val = ast_create_expr(ast, ast->current_scope, false);
-                    array_append(default_vals, default_val);
+                    (current_token = get_current_token(ast));
+                    if ((current_token->tt != TK_CLOSE_PAREN))
+                    {
+                        compile_error(current_token, s174, s175, 681);
+                    }
                 }
-                array_append(args, var_decl);
+                else
+                {
+                    Variable_Decl_Node var_decl = (Variable_Decl_Node){symbol,0,extract_type(ast),true};
+                    (current_token = get_current_token(ast));
+                    if ((current_token->tt == TK_ASSIGN))
+                    {
+                        advance(ast);
+                        Expression default_val = ast_create_expr(ast, ast->current_scope, false);
+                        array_append(default_vals, default_val);
+                    }
+                    array_append(args, var_decl);
+                }
             }
-            ast_match(ast, TK_CLOSE_PAREN, s172, 670);
+            ast_match(ast, TK_CLOSE_PAREN, s176, 694);
             advance(ast);
             (current_token = get_current_token(ast));
             Type* return_type = 0;
@@ -3748,7 +3878,7 @@ if ((current_token->tt == TK_COMMA))
                 }
                 (proc_block_alloc = calloc(1, sizeof(Block_Node)));
                 memcpy(proc_block_alloc, &proc_block, sizeof(Block_Node));
-                ast_match(ast, TK_CLOSE_CURLY, s173, 699);
+                ast_match(ast, TK_CLOSE_CURLY, s177, 723);
             }
             else
 if ((current_token->tt == TK_SEMICOLON))
@@ -3757,9 +3887,9 @@ if ((current_token->tt == TK_SEMICOLON))
             else
             {
                 print_token(current_token);
-                panic(s174, s175, 704);
+                panic(s178, s179, 728);
             }
-            Type_Proc proc_type = (Type_Proc){attributes,args,return_type,0,proc_block_alloc,default_vals,is_generic,generic_type_symbols,0};
+            Type_Proc proc_type = (Type_Proc){attributes,args,return_type,0,proc_block_alloc,default_vals,is_generic,generic_type_symbols,0,is_variadic,variadic_param,0};
             Type ret = (Type){._tag = 2,._2=proc_type};
             return ret;
         }
@@ -3787,9 +3917,9 @@ if ((current_token->tt == TK_TYPE))
                         (current_token = get_current_token(ast));
                         if (((current_token->tt == TK_CLOSE_SQUARE) && start))
                         {
-                            compile_error(current_token, s176, s177, 741);
+                            compile_error(current_token, s180, s181, 768);
                         }
-                        ast_match(ast, TK_WORD, s178, 743);
+                        ast_match(ast, TK_WORD, s182, 770);
                         array_append(generic_type_symbols, current_token);
                         advance(ast);
                         (current_token = get_current_token(ast));
@@ -3806,11 +3936,11 @@ if ((current_token->tt == TK_CLOSE_SQUARE))
                         }
                         else
                         {
-                            compile_error(current_token, s179, s180, 754);
+                            compile_error(current_token, s183, s184, 781);
                         }
                     }
                 }
-                ast_match(ast, TK_OPEN_CURLY, s181, 758);
+                ast_match(ast, TK_OPEN_CURLY, s185, 785);
                 advance(ast);
                 unsigned char tag = 0;
                 while(true)
@@ -3820,10 +3950,10 @@ if ((current_token->tt == TK_CLOSE_SQUARE))
                     {
                         break;
                     }
-                    ast_match(ast, TK_WORD, s182, 766);
+                    ast_match(ast, TK_WORD, s186, 793);
                     Token* name = current_token;
                     advance(ast);
-                    ast_match(ast, TK_COLON, s183, 769);
+                    ast_match(ast, TK_COLON, s187, 796);
                     advance(ast);
                     Type field_type = extract_type(ast);
                     (current_token = get_current_token(ast));
@@ -3835,8 +3965,8 @@ if ((current_token->tt == TK_CLOSE_SQUARE))
 if ((current_token->tt != TK_CLOSE_CURLY))
                     {
                         string current_token_str = current_token->tok;
-                        printf(s184.ptr, current_token_str.ptr);
-                        panic(s185, s186, 779);
+                        printf(s188.ptr, current_token_str.ptr);
+                        panic(s189, s190, 806);
                     }
                     Field field = (Field){name,field_type,tag};
                     array_append(fields, field);
@@ -3850,7 +3980,7 @@ if ((current_token->tt != TK_CLOSE_CURLY))
 if ((current_token->tt == TK_CHOICE))
             {
                 advance(ast);
-                ast_match(ast, TK_OPEN_CURLY, s187, 792);
+                ast_match(ast, TK_OPEN_CURLY, s191, 819);
                 advance(ast);
                 unsigned char tag = 0;
                 Field* fields = array_new(Field);
@@ -3861,7 +3991,7 @@ if ((current_token->tt == TK_CHOICE))
                     {
                         break;
                     }
-                    ast_match(ast, TK_WORD, s188, 802);
+                    ast_match(ast, TK_WORD, s192, 829);
                     Token* name = current_token;
                     Type t = extract_type(ast);
                     (current_token = get_current_token(ast));
@@ -3873,21 +4003,21 @@ if ((current_token->tt == TK_CHOICE))
 if ((current_token->tt != TK_CLOSE_CURLY))
                     {
                         string tmp_str = current_token->tok;
-                        printf(s189.ptr, tmp_str.ptr);
-                        panic(s190, s191, 812);
+                        printf(s193.ptr, tmp_str.ptr);
+                        panic(s194, s195, 839);
                     }
                     Field field = (Field){name,t,tag};
                     array_append(fields, field);
                     (tag = (tag + 1));
                 }
-                ast_match(ast, TK_CLOSE_CURLY, s192, 818);
-                Type_Choice choice_type = (Type_Choice){0,fields,array_new(Attribute)};
+                ast_match(ast, TK_CLOSE_CURLY, s196, 845);
+                Type_Choice choice_type = (Type_Choice){0,fields,array_new(Attribute),false};
                 Type ret = (Type){._tag = 5,._5=choice_type};
                 return ret;
             }
             else
             {
-                panic(s193, s194, 824);
+                panic(s197, s198, 851);
             }
         }
         else
@@ -3909,19 +4039,19 @@ if ((current_token->tt == TK_OPEN_SQUARE))
             if ((current_token->tt == TK_PLUS))
             {
                 advance(ast);
-                ast_match(ast, TK_CLOSE_SQUARE, s195, 841);
+                ast_match(ast, TK_CLOSE_SQUARE, s199, 868);
                 advance(ast);
                 Type array_type_tmp = extract_type(ast);
                 Type* array_type = calloc(1, sizeof(Type));
                 memcpy(array_type, &array_type_tmp, sizeof(Type));
-                Type_Dynamic_Array array = (Type_Dynamic_Array){array_type,array_new(Attribute)};
+                Type_Dynamic_Array array = (Type_Dynamic_Array){array_type,array_new(Attribute),false};
                 Type ret = (Type){._tag = 4,._4=array};
                 return ret;
             }
             else
 if ((current_token->tt == TK_CLOSE_SQUARE))
             {
-                todo(s196, s197, 850);
+                todo(s200, s201, 877);
             }
             else
 if (((current_token->tt == TK_WORD) || ((current_token->tt == TK_NUMBER) || is_operator(current_token))))
@@ -3929,7 +4059,7 @@ if (((current_token->tt == TK_WORD) || ((current_token->tt == TK_NUMBER) || is_o
                 Expression size_tmp = ast_create_expr(ast, ast->current_scope, false);
                 Expression* size = calloc(1, sizeof(Expression));
                 memcpy(size, &size_tmp, sizeof(Expression));
-                ast_match(ast, TK_CLOSE_SQUARE, s198, 856);
+                ast_match(ast, TK_CLOSE_SQUARE, s202, 883);
                 advance(ast);
                 Type array_type_tmp = extract_type(ast);
                 Type* array_type = calloc(1, sizeof(Type));
@@ -3974,12 +4104,12 @@ if ((current_token->tt == TK_AT))
             }
             case 5: {
                 Type_Choice* t = &type_._5;
-                todo(s199, s200, 887);
+                todo(s203, s204, 914);
                 break;
             }
             case 6: {
                 Type_Custom_Decl* t = &type_._6;
-                todo(s201, s202, 888);
+                todo(s205, s206, 915);
                 break;
             }
             case 7: {
@@ -3989,7 +4119,7 @@ if ((current_token->tt == TK_AT))
             }
             case 8: {
                 Type_Unknown* t = &type_._8;
-                todo(s203, s204, 892);
+                todo(s207, s208, 919);
                 break;
             }
             }
@@ -3998,8 +4128,8 @@ if ((current_token->tt == TK_AT))
         else
         {
             string current_token_str = current_token->tok;
-            printf(s205.ptr, current_token_str.ptr);
-            todo(s206, s207, 898);
+            printf(s209.ptr, current_token_str.ptr);
+            todo(s210, s211, 925);
         }
     }
 void print_type(Type var_type)
@@ -4008,47 +4138,47 @@ void print_type(Type var_type)
         switch(v._tag) {
         case 0: {
             Type_Builtin* _x = &v._0;
-            todo(s208, s209, 908);
+            todo(s212, s213, 935);
             break;
         }
         case 1: {
             Type_Pointer* _x = &v._1;
-            todo(s210, s211, 911);
+            todo(s214, s215, 938);
             break;
         }
         case 2: {
             Type_Proc* _x = &v._2;
-            printf(s212.ptr);
+            printf(s216.ptr);
             break;
         }
         case 3: {
             Type_Array* _x = &v._3;
-            todo(s213, s214, 918);
+            todo(s217, s218, 945);
             break;
         }
         case 4: {
             Type_Dynamic_Array* _x = &v._4;
-            todo(s215, s216, 921);
+            todo(s219, s220, 948);
             break;
         }
         case 5: {
             Type_Choice* _x = &v._5;
-            todo(s217, s218, 924);
+            todo(s221, s222, 951);
             break;
         }
         case 6: {
             Type_Custom_Decl* _x = &v._6;
-            todo(s219, s220, 927);
+            todo(s223, s224, 954);
             break;
         }
         case 7: {
             Type_Custom* _x = &v._7;
-            todo(s221, s222, 930);
+            todo(s225, s226, 957);
             break;
         }
         case 8: {
             Type_Unknown* _x = &v._8;
-            todo(s223, s224, 933);
+            todo(s227, s228, 960);
             break;
         }
         }
@@ -4057,7 +4187,7 @@ long pow(long base, long exponent)
     {
         if ((exponent < 0))
         {
-            panic(s225, s226, 940);
+            panic(s229, s230, 967);
         }
         long num = 1;
         for(int i = 0;
@@ -4094,8 +4224,8 @@ if (((c >= 97) && (c <= 102)))
                 }
                 else
                 {
-                    printf(s227.ptr, c);
-                    unreachable(s228, s229, 970);
+                    printf(s231.ptr, c);
+                    unreachable(s232, s233, 997);
                 }
                 (num = (num + (c_num * pow(base, (str.length - (i + 1))))));
             }
@@ -4112,8 +4242,8 @@ if (((c >= 97) && (c <= 102)))
                 long c_num = (c - 48);
                 if (((c_num < 0) || (c_num > 9)))
                 {
-                    printf(s230.ptr, c);
-                    panic(s231, s232, 985);
+                    printf(s234.ptr, c);
+                    panic(s235, s236, 1012);
                 }
                 (num = ((c_num * base) + num));
                 (base = (base * 10));
@@ -4124,7 +4254,7 @@ if (((c >= 97) && (c <= 102)))
 unsigned long validate_char(Token* t)
     {
         string char_str = t->tok;
-        assert((char_str.length <= 2), s233, s234, 999);
+        assert((char_str.length <= 2), s237, s238, 1026);
         if ((char_str.length == 2))
         {
             if ((char_str.ptr[0] == 92))
@@ -4161,14 +4291,14 @@ if ((c1 == 39))
                 }
                 else
                 {
-                    printf(s235.ptr, c1);
-                    todo(s236, s237, 1017);
+                    printf(s239.ptr, c1);
+                    todo(s240, s241, 1044);
                 }
             }
             else
             {
-                printf(s238.ptr, char_str.ptr);
-                todo(s239, s240, 1021);
+                printf(s242.ptr, char_str.ptr);
+                todo(s243, s244, 1048);
             }
         }
         else
@@ -4225,9 +4355,9 @@ if ((current_token->tt == TK_COMMA))
                         advance(ast);
                     }
                 }
-                ast_match(ast, TK_CLOSE_PAREN, s241, 1062);
+                ast_match(ast, TK_CLOSE_PAREN, s245, 1089);
                 advance(ast);
-                Call_Node call = (Call_Node){name,args,0};
+                Call_Node call = (Call_Node){name,args,0,0,0,0};
                 Expression ret = (Expression){._tag = 3,._3=call};
                 return ret;
             }
@@ -4263,10 +4393,10 @@ if ((peek->tt == TK_OPEN_SQUARE))
                 Expression* expr_alloc = calloc(1, sizeof(Expression));
                 int op = get_op(peek);
                 advance(ast);
-                ast_match(ast, TK_OPEN_SQUARE, s242, 1095);
+                ast_match(ast, TK_OPEN_SQUARE, s246, 1122);
                 advance(ast);
                 Expression expr = ast_create_expr(ast, scope, in_if);
-                ast_match(ast, TK_CLOSE_SQUARE, s243, 1098);
+                ast_match(ast, TK_CLOSE_SQUARE, s247, 1125);
                 advance(ast);
                 memcpy(expr_alloc, &expr, sizeof(Expression));
                 (expr_alloc->_tag = get_expr_tag(&expr));
@@ -4300,7 +4430,7 @@ if ((current_token->tt == TK_OPEN_PAREN))
         {
             advance(ast);
             Expression expr = ast_create_expr(ast, scope, false);
-            ast_match(ast, TK_CLOSE_PAREN, s244, 1125);
+            ast_match(ast, TK_CLOSE_PAREN, s248, 1152);
             advance(ast);
             return expr;
         }
@@ -4323,10 +4453,10 @@ if ((current_token->tt == TK_CAST))
             Expression* base_alloc = calloc(1, sizeof(Expression));
             int op = get_op(current_token);
             advance(ast);
-            ast_match(ast, TK_OPEN_PAREN, s245, 1147);
+            ast_match(ast, TK_OPEN_PAREN, s249, 1174);
             advance(ast);
             Type type_ = extract_type(ast);
-            ast_match(ast, TK_CLOSE_PAREN, s246, 1150);
+            ast_match(ast, TK_CLOSE_PAREN, s250, 1177);
             advance(ast);
             Expression expr = parse_primary(ast, scope, in_if);
             memcpy(base_alloc, &expr, sizeof(Expression));
@@ -4338,7 +4468,7 @@ if ((current_token->tt == TK_CAST))
         else
 if ((current_token->tt == TK_OPEN_SQUARE))
         {
-            ast_match(ast, TK_OPEN_SQUARE, s247, 1160);
+            ast_match(ast, TK_OPEN_SQUARE, s251, 1187);
             advance(ast);
             Array_Literal array_lit = {0};
             (array_lit.elements = array_new(Expression));
@@ -4358,155 +4488,155 @@ if ((current_token->tt == TK_COMMA))
                 array_append(array_lit.elements, element);
                 (current_token = get_current_token(ast));
             }
-            ast_match(ast, TK_CLOSE_SQUARE, s248, 1175);
+            ast_match(ast, TK_CLOSE_SQUARE, s252, 1202);
             advance(ast);
             Expression ret = (Expression){._tag = 7,._7=array_lit};
             return ret;
         }
         else
         {
-            compile_error(current_token, s249, s250, 1180);
+            compile_error(current_token, s253, s254, 1207);
         }
     }
 string get_op_string(int op)
     {
         if ((op == OP_ADD))
         {
-            return s251;
+            return s255;
         }
         else
 if ((op == OP_SUB))
         {
-            return s252;
+            return s256;
         }
         else
 if ((op == OP_MUL))
         {
-            return s253;
+            return s257;
         }
         else
 if ((op == OP_DIV))
         {
-            return s254;
+            return s258;
         }
         else
 if ((op == OP_OR))
         {
-            return s255;
+            return s259;
         }
         else
 if ((op == OP_LOGICAL_OR))
         {
-            return s256;
+            return s260;
         }
         else
 if ((op == OP_LOGICAL_AND))
         {
-            return s257;
+            return s261;
         }
         else
 if ((op == OP_GT))
         {
-            return s258;
+            return s262;
         }
         else
 if ((op == OP_GTE))
         {
-            return s259;
+            return s263;
         }
         else
 if ((op == OP_LT))
         {
-            return s260;
+            return s264;
         }
         else
 if ((op == OP_LTE))
         {
-            return s261;
+            return s265;
         }
         else
 if ((op == OP_EQUAL))
         {
-            return s262;
+            return s266;
         }
         else
 if ((op == OP_NOT_EQUAL))
         {
-            return s263;
+            return s267;
         }
         else
 if ((op == OP_REFERENCE))
         {
-            return s264;
+            return s268;
         }
         else
 if ((op == OP_ASSIGN))
         {
-            return s265;
+            return s269;
         }
         else
 if ((op == OP_ARRAY_INDEX))
         {
-            return s266;
+            return s270;
         }
         else
 if ((op == OP_ACCESS))
         {
-            return s267;
+            return s271;
         }
         else
 if ((op == OP_NOT))
         {
-            return s268;
+            return s272;
         }
         else
 if ((op == OP_AND))
         {
-            return s269;
+            return s273;
         }
         else
 if ((op == OP_LEFT_SHIFT))
         {
-            return s270;
+            return s274;
         }
         else
 if ((op == OP_RIGHT_SHIFT))
         {
-            return s271;
+            return s275;
         }
         else
 if ((op == OP_BITWISE_XOR))
         {
-            return s272;
+            return s276;
         }
         else
 if ((op == OP_BITWISE_NOT))
         {
-            return s273;
+            return s277;
         }
         else
 if ((op == OP_ADD_ASSIGN))
         {
-            return s274;
+            return s278;
         }
         else
 if ((op == OP_SUB_ASSIGN))
         {
-            return s275;
+            return s279;
         }
         else
 if ((op == OP_DEREF))
         {
-            return s276;
+            return s280;
         }
         else
 if ((op == OP_MOD))
         {
-            return s277;
+            return s281;
         }
         else
         {
-            todo(s278, s279, 1240);
+            todo(s282, s283, 1267);
         }
     }
 int PREC_SENTINEL = 1024;
@@ -4649,8 +4779,8 @@ if ((token->tt == TK_CAST))
         else
         {
             string str = token->tok;
-            printf(s280.ptr, str.ptr);
-            panic(s281, s282, 1305);
+            printf(s284.ptr, str.ptr);
+            panic(s285, s286, 1332);
         }
     }
 int get_prec(Ast* ast, Token* token)
@@ -4732,8 +4862,8 @@ if (((token->tt == TK_SEMICOLON) || ((token->tt == TK_COMMA) || ((token->tt == T
         else
         {
             string str = token->tok;
-            printf(s283.ptr, str.ptr);
-            panic(s284, s285, 1353);
+            printf(s287.ptr, str.ptr);
+            panic(s288, s289, 1380);
         }
     }
 int get_expr_tag(Expression* expr_)
@@ -4834,7 +4964,7 @@ Expression ast_create_expr(Ast* ast, unsigned int scope, bool in_if)
     }
 For_Node ast_create_for(Ast* ast, unsigned int scope)
     {
-        ast_match(ast, TK_FOR, s286, 1450);
+        ast_match(ast, TK_FOR, s290, 1477);
         advance(ast);
         Token* peek = get_peek(ast);
         bool is_classic_for = false;
@@ -4854,12 +4984,12 @@ For_Node ast_create_for(Ast* ast, unsigned int scope)
         {
             (for_scope = create_new_scope(ast, for_scope));
             (init = create_statement(ast, for_scope));
-            ast_match(ast, TK_SEMICOLON, s287, 1475);
+            ast_match(ast, TK_SEMICOLON, s291, 1502);
             advance(ast);
             Expression expr_tmp = ast_create_expr(ast, scope, true);
             (expr = calloc(1, sizeof(Expression)));
             memcpy(expr, &expr_tmp, sizeof(Expression));
-            ast_match(ast, TK_SEMICOLON, s288, 1481);
+            ast_match(ast, TK_SEMICOLON, s292, 1508);
             advance(ast);
             Expression post_tmp = ast_create_expr(ast, scope, true);
             (post = calloc(1, sizeof(Expression)));
@@ -4872,7 +5002,7 @@ For_Node ast_create_for(Ast* ast, unsigned int scope)
             (expr = calloc(1, sizeof(Expression)));
             memcpy(expr, &expr_tmp, sizeof(Expression));
         }
-        ast_match(ast, TK_OPEN_CURLY, s289, 1494);
+        ast_match(ast, TK_OPEN_CURLY, s293, 1521);
         advance(ast);
         Block_Node block = create_block(ast, false, for_scope, 0);
         For_Node for_node = (For_Node){block,is_classic_for,init,expr,post};
@@ -4909,10 +5039,10 @@ if (((current_token->tt == TK_ELSE) && (peek->tt == TK_IF)))
             (condition = calloc(1, sizeof(Expression)));
             memcpy(condition, &expr, sizeof(Expression));
         }
-        ast_match(ast, TK_OPEN_CURLY, s290, 1531);
+        ast_match(ast, TK_OPEN_CURLY, s294, 1558);
         advance(ast);
         Block_Node if_block = create_block(ast, false, scope, 0);
-        ast_match(ast, TK_CLOSE_CURLY, s291, 1534);
+        ast_match(ast, TK_CLOSE_CURLY, s295, 1561);
         (peek = get_peek(ast));
         If_Node* next = 0;
         if ((peek->tt == TK_ELSE))
@@ -5078,6 +5208,18 @@ string add_current_directory(Ast* ast, string filename)
         }
         return ret;
     }
+Token* make_variadic_choice_name(Token* proc_name)
+    {
+        String_Builder sb = {0};
+        sb_push_str(&sb, s296);
+        sb_push_str(&sb, proc_name->tok);
+        string name_str = sb_to_string(&sb);
+        sb_free(&sb);
+        Token tok_tmp = create_token((0 - 1), (0 - 1), name_str, s297);
+        Token* ret = calloc(1, sizeof(Token));
+        memcpy(ret, &tok_tmp, sizeof(Token));
+        return ret;
+    }
 Expression* allocate_expression(Expression* expr)
     {
         Expression* ret = malloc(sizeof(Expression));
@@ -5116,7 +5258,28 @@ Statement* create_statement(Ast* ast, unsigned int scope)
                 case 2: {
                     Type_Proc* type_ = &stmt_type._2;
                     (type_->name = name);
-                    Proc_Header_Node proc_header = (Proc_Header_Node){name,type_->args,type_->return_type,type_->attributes,type_->is_generic};
+                    if (type_->is_variadic)
+                    {
+                        if ((type_->block == 0))
+                        {
+                            compile_error(name, s298, s299, 1715);
+                        }
+                        Token* choice_name_tok = make_variadic_choice_name(name);
+                        (type_->variadic_choice_name = choice_name_tok);
+                        Type_Custom inner_custom = (Type_Custom){choice_name_tok,array_new(Attribute)};
+                        Type* inner_type = calloc(1, sizeof(Type));
+                        Type inner_tmp = (Type){._tag = 7,._7=inner_custom};
+                        memcpy(inner_type, &inner_tmp, sizeof(Type));
+                        Type_Dynamic_Array dyn = (Type_Dynamic_Array){inner_type,array_new(Attribute),true};
+                        Type dyn_type = (Type){._tag = 4,._4=dyn};
+                        Token* vp = type_->variadic_param;
+                        Variable_Decl_Node vp_decl = (Variable_Decl_Node){vp,0,dyn_type,true};
+                        Block_Node* blk = type_->block;
+                        Scope* scopes_tmp = ast->scopes;
+                        Scope* proc_scope = &scopes_tmp[blk->scope];
+                        array_append(proc_scope->map, vp_decl);
+                    }
+                    Proc_Header_Node proc_header = (Proc_Header_Node){name,type_->args,type_->return_type,type_->attributes,type_->is_generic,type_->is_variadic,type_->variadic_param,type_->variadic_choice_name};
                     array_append(ast->procs, proc_header);
                     (rhs_check = false);
                     break;
@@ -5151,19 +5314,19 @@ Statement* create_statement(Ast* ast, unsigned int scope)
                 }
                 case 8: {
                     Type_Unknown* type_ = &stmt_type._8;
-                    unreachable(s292, s293, 1706);
+                    unreachable(s300, s301, 1767);
                     break;
                 }
                 }
                 Token* ct = get_current_token(ast);
                 if (((ct->tt == TK_ASSIGN) && rhs_check))
                 {
-                    ast_match(ast, TK_ASSIGN, s294, 1712);
+                    ast_match(ast, TK_ASSIGN, s302, 1773);
                     advance(ast);
                     Expression r = ast_create_expr(ast, scope, false);
                     (rhs = calloc(1, sizeof(Expression)));
                     memcpy(rhs, &r, sizeof(Expression));
-                    ast_match(ast, TK_SEMICOLON, s295, 1717);
+                    ast_match(ast, TK_SEMICOLON, s303, 1778);
                 }
                 if (!skip)
                 {
@@ -5178,7 +5341,7 @@ Statement* create_statement(Ast* ast, unsigned int scope)
             else
 if ((peek->tt == TK_OPEN_PAREN))
             {
-                assert(!root, s296, s297, 1729);
+                assert(!root, s304, s305, 1790);
                 Expression expr = ast_create_expr(ast, scope, false);
                 Expression_Statement expr_stmt = (Expression_Statement){._tag = 0,._0=expr};
                 Statement stmt = (Statement){._tag = 0,._0=expr_stmt};
@@ -5191,7 +5354,7 @@ if ((is_operator(peek) || (peek->tt == TK_OPEN_PAREN)))
                 {
                     print_token(current_token);
                 }
-                assert(!root, s298, s299, 1738);
+                assert(!root, s306, s307, 1799);
                 Expression expr = ast_create_expr(ast, scope, false);
                 Expression_Statement expr_stmt = (Expression_Statement){._tag = 0,._0=expr};
                 Statement stmt = (Statement){._tag = 0,._0=expr_stmt};
@@ -5205,7 +5368,7 @@ if ((peek->tt == TK_SHORT_ASSIGN))
                 Expression r = ast_create_expr(ast, scope, false);
                 (rhs = calloc(1, sizeof(Expression)));
                 memcpy(rhs, &r, sizeof(Expression));
-                ast_match(ast, TK_SEMICOLON, s300, 1750);
+                ast_match(ast, TK_SEMICOLON, s308, 1811);
                 Type_Unknown unknown = (Type_Unknown){false,0};
                 Type stmt_type = (Type){._tag = 8,._8=unknown};
                 Variable_Decl_Node var_decl = (Variable_Decl_Node){name,rhs,stmt_type,false};
@@ -5218,9 +5381,9 @@ if ((peek->tt == TK_SHORT_ASSIGN))
             else
             {
                 string tmp = current_token->tok;
-                printf(s301.ptr, tmp.ptr);
+                printf(s309.ptr, tmp.ptr);
                 print_token(current_token);
-                panic(s302, s303, 1763);
+                panic(s310, s311, 1824);
             }
         }
         else
@@ -5235,14 +5398,14 @@ if ((current_token->tt == TK_RETURN))
                 (expr = calloc(1, sizeof(Expression)));
                 Return_Node return_node = (Return_Node){expr};
                 memcpy(return_node.expr, &expr_tmp, sizeof(Expression));
-                ast_match(ast, TK_SEMICOLON, s304, 1774);
+                ast_match(ast, TK_SEMICOLON, s312, 1835);
                 Statement stmt = (Statement){._tag = 2,._2=return_node};
                 (stmt_ret = copy_statement(stmt));
             }
             else
             {
                 Return_Node return_node = (Return_Node){expr};
-                ast_match(ast, TK_SEMICOLON, s305, 1779);
+                ast_match(ast, TK_SEMICOLON, s313, 1840);
                 Statement stmt = (Statement){._tag = 2,._2=return_node};
                 (stmt_ret = copy_statement(stmt));
             }
@@ -5250,7 +5413,7 @@ if ((current_token->tt == TK_RETURN))
         else
 if ((current_token->tt == TK_OPEN_PAREN))
         {
-            assert(!root, s306, s307, 1784);
+            assert(!root, s314, s315, 1845);
             Expression expr = ast_create_expr(ast, scope, false);
             Expression_Statement expr_stmt = (Expression_Statement){._tag = 0,._0=expr};
             Statement stmt = (Statement){._tag = 0,._0=expr_stmt};
@@ -5280,7 +5443,7 @@ if ((current_token->tt == TK_INCLUDE))
             advance(ast);
             Token* filepath = get_current_token(ast);
             advance(ast);
-            ast_match(ast, TK_SEMICOLON, s308, 1805);
+            ast_match(ast, TK_SEMICOLON, s316, 1866);
             string filepath_str = filepath->tok;
             string new_filename = add_current_directory(ast, filepath_str);
             string file_src = read_file_to_string(new_filename);
@@ -5300,7 +5463,7 @@ if ((current_token->tt == TK_INCLUDE))
 if ((current_token->tt == TK_CONTINUE))
         {
             advance(ast);
-            ast_match(ast, TK_SEMICOLON, s309, 1824);
+            ast_match(ast, TK_SEMICOLON, s317, 1885);
             Continue_Node cont = (Continue_Node){0};
             Statement stmt = (Statement){._tag = 3,._3=cont};
             (stmt_ret = copy_statement(stmt));
@@ -5309,7 +5472,7 @@ if ((current_token->tt == TK_CONTINUE))
 if ((current_token->tt == TK_BREAK))
         {
             advance(ast);
-            ast_match(ast, TK_SEMICOLON, s310, 1830);
+            ast_match(ast, TK_SEMICOLON, s318, 1891);
             Break_Node b = (Break_Node){0};
             Statement stmt = (Statement){._tag = 4,._4=b};
             (stmt_ret = copy_statement(stmt));
@@ -5319,7 +5482,7 @@ if ((current_token->tt == TK_MATCH))
         {
             Token* match_token = current_token;
             advance(ast);
-            ast_match(ast, TK_WORD, s311, 1838);
+            ast_match(ast, TK_WORD, s319, 1899);
             Token* subject_name = get_current_token(ast);
             Variable_Decl_Node* subject = 0;
             advance(ast);
@@ -5334,7 +5497,7 @@ if ((current_token->tt == TK_MATCH))
                 advance(ast);
                 Expression subject_expr = ast_create_expr(ast, scope, true);
                 Expression* subject_rhs = allocate_expression(&subject_expr);
-                ast_match(ast, TK_OPEN_CURLY, s312, 1852);
+                ast_match(ast, TK_OPEN_CURLY, s320, 1913);
                 advance(ast);
                 Type_Unknown t_unknown = (Type_Unknown){false,0};
                 Type subject_type = (Type){._tag = 8,._8=t_unknown};
@@ -5350,19 +5513,19 @@ if ((current_token->tt == TK_MATCH))
                     {
                         break;
                     }
-                    ast_match(ast, TK_WORD, s313, 1871);
+                    ast_match(ast, TK_WORD, s321, 1932);
                     Token* name = current_token;
                     Field field = (Field){name,t,0};
                     array_append(fields, field);
                     advance(ast);
-                    ast_match(ast, TK_FAT_ARROW, s314, 1878);
+                    ast_match(ast, TK_FAT_ARROW, s322, 1939);
                     advance(ast);
-                    ast_match(ast, TK_OPEN_CURLY, s315, 1881);
+                    ast_match(ast, TK_OPEN_CURLY, s323, 1942);
                     advance(ast);
                     Block_Node block = create_block(ast, false, scope, 1);
                     array_append(blocks, block);
                     Token* save = get_current_token(ast);
-                    ast_match(ast, TK_CLOSE_CURLY, s316, 1887);
+                    ast_match(ast, TK_CLOSE_CURLY, s324, 1948);
                     advance(ast);
                     (current_token = get_current_token(ast));
                     if ((current_token->tt == TK_COMMA))
@@ -5372,14 +5535,14 @@ if ((current_token->tt == TK_MATCH))
                     else
 if ((current_token->tt == TK_WORD))
                     {
-                        compile_error(save, s317, s318, 1893);
+                        compile_error(save, s325, s326, 1954);
                     }
                 }
             }
             else
             {
                 (match_kind = MATCH_SWITCH);
-                todo(s319, s320, 1898);
+                todo(s327, s328, 1959);
             }
             Match_Node match_node = (Match_Node){match_kind,fields,subject,blocks,needs_deref,match_token};
             Expression_Statement_With_Block expr_stmt_with_block = (Expression_Statement_With_Block){._tag = 2,._2=match_node};
@@ -5391,8 +5554,8 @@ if ((current_token->tt == TK_WORD))
         {
             print_token(current_token);
             string tmp = current_token->tok;
-            printf(s321.ptr, tmp.ptr);
-            panic(s322, s323, 1909);
+            printf(s329.ptr, tmp.ptr);
+            panic(s330, s331, 1970);
         }
         return stmt_ret;
     }
@@ -5417,7 +5580,7 @@ Block_Node create_block(Ast* ast, bool root, unsigned int parent_scope, unsigned
             {
                 if (root)
                 {
-                    panic(s324, s325, 1933);
+                    panic(s332, s333, 1994);
                 }
                 else
                 {
@@ -5450,7 +5613,7 @@ void print_indentations(int n)
             sb_push(&sb, 32);
         }
         sb_push(&sb, 0);
-        printf(s326.ptr, sb.chars);
+        printf(s334.ptr, sb.chars);
         sb_free(&sb);
     }
 void print_expression(Expression* expr_, int indentations)
@@ -5461,19 +5624,19 @@ void print_expression(Expression* expr_, int indentations)
             Binary_Node* e = &expr->_0;
             print_indentations(indentations);
             string op_str = get_op_string(e->op);
-            printf(s327.ptr, op_str.ptr);
+            printf(s335.ptr, op_str.ptr);
             print_indentations((indentations + 2));
-            printf(s328.ptr);
+            printf(s336.ptr);
             print_expression(e->lhs, (indentations + 4));
             print_indentations((indentations + 2));
-            printf(s329.ptr);
+            printf(s337.ptr);
             print_expression(e->rhs, (indentations + 4));
             break;
         }
         case 1: {
             Number_Node* e = &expr->_1;
             print_indentations(indentations);
-            printf(s330.ptr, e->val);
+            printf(s338.ptr, e->val);
             break;
         }
         case 2: {
@@ -5481,7 +5644,7 @@ void print_expression(Expression* expr_, int indentations)
             print_indentations(indentations);
             Token* token = e->symbol;
             string str = token->tok;
-            printf(s331.ptr, str.ptr);
+            printf(s339.ptr, str.ptr);
             break;
         }
         case 3: {
@@ -5489,7 +5652,7 @@ void print_expression(Expression* expr_, int indentations)
             print_indentations(indentations);
             Token* name = e->name;
             string name_str = name->tok;
-            printf(s332.ptr, name_str.ptr);
+            printf(s340.ptr, name_str.ptr);
             for(int i = 0;
 (i < array_size(e->args));(i = (i + 1)))
             {
@@ -5502,16 +5665,16 @@ void print_expression(Expression* expr_, int indentations)
             String_Literal* e = &expr->_4;
             string string_literal = e->str;
             print_indentations(indentations);
-            printf(s333.ptr, string_literal.ptr);
+            printf(s341.ptr, string_literal.ptr);
             break;
         }
         case 5: {
             Unary_Node* e = &expr->_5;
             print_indentations(indentations);
             string op_str = get_op_string(e->op);
-            printf(s334.ptr, op_str.ptr);
+            printf(s342.ptr, op_str.ptr);
             print_indentations((indentations + 2));
-            printf(s335.ptr);
+            printf(s343.ptr);
             print_expression(e->base, (indentations + 4));
             break;
         }
@@ -5520,13 +5683,13 @@ void print_expression(Expression* expr_, int indentations)
             print_indentations(indentations);
             if ((e->name == 0))
             {
-                printf(s336.ptr);
+                printf(s344.ptr);
             }
             else
             {
                 Token* name_tok = e->name;
                 string name_str = name_tok->tok;
-                printf(s337.ptr, name_str.ptr);
+                printf(s345.ptr, name_str.ptr);
             }
             for(int i = 0;
 (i < array_size(e->exprs));(i = (i + 1)))
@@ -5538,14 +5701,14 @@ void print_expression(Expression* expr_, int indentations)
         case 7: {
             Array_Literal* e = &expr->_7;
             print_indentations(indentations);
-            printf(s338.ptr);
+            printf(s346.ptr);
             for(int i = 0;
 (i < array_size(e->elements));(i = (i + 1)))
             {
                 print_expression(&e->elements[i], (indentations + 2));
             }
             print_indentations(indentations);
-            printf(s339.ptr);
+            printf(s347.ptr);
             break;
         }
         }
@@ -5561,121 +5724,121 @@ void print_decl(Decl_Node* decl, int indentations)
             case 0: {
                 Type_Builtin* var_decl_type = &decl_type._0;
                 print_indentations((indentations + 2));
-                printf(s340.ptr);
-                print_indentations((indentations + 4));
-                Token* token_symbol = decl_->symbol;
-                string name_str = token_symbol->tok;
-                printf(s341.ptr, name_str.ptr);
-                if ((decl_->rhs != 0))
-                {
-                    print_indentations((indentations + 4));
-                    printf(s342.ptr);
-                    print_expression(decl_->rhs, (indentations + 6));
-                }
-                else
-                {
-                    print_indentations((indentations + 4));
-                    printf(s343.ptr);
-                }
-                break;
-            }
-            case 1: {
-                Type_Pointer* var_decl_type = &decl_type._1;
-                print_indentations((indentations + 2));
-                printf(s344.ptr);
-                print_indentations((indentations + 4));
-                Token* token_symbol = decl_->symbol;
-                string name_str = token_symbol->tok;
-                printf(s345.ptr, name_str.ptr);
-                if ((decl_->rhs != 0))
-                {
-                    print_indentations((indentations + 4));
-                    printf(s346.ptr);
-                    print_expression(decl_->rhs, (indentations + 6));
-                }
-                else
-                {
-                    print_indentations((indentations + 4));
-                    printf(s347.ptr);
-                }
-                break;
-            }
-            case 2: {
-                Type_Proc* var_decl_type = &decl_type._2;
-                print_indentations((indentations + 2));
                 printf(s348.ptr);
                 print_indentations((indentations + 4));
-                Token* token_symbol = var_decl_type->name;
+                Token* token_symbol = decl_->symbol;
                 string name_str = token_symbol->tok;
                 printf(s349.ptr, name_str.ptr);
-                if ((var_decl_type->return_type != 0))
+                if ((decl_->rhs != 0))
                 {
                     print_indentations((indentations + 4));
-                    string type_string = get_type_string(var_decl_type->return_type[0]);
-                    printf(s350.ptr, type_string.ptr);
+                    printf(s350.ptr);
+                    print_expression(decl_->rhs, (indentations + 6));
                 }
                 else
                 {
                     print_indentations((indentations + 4));
                     printf(s351.ptr);
                 }
-                print_indentations((indentations + 4));
+                break;
+            }
+            case 1: {
+                Type_Pointer* var_decl_type = &decl_type._1;
+                print_indentations((indentations + 2));
                 printf(s352.ptr);
+                print_indentations((indentations + 4));
+                Token* token_symbol = decl_->symbol;
+                string name_str = token_symbol->tok;
+                printf(s353.ptr, name_str.ptr);
+                if ((decl_->rhs != 0))
+                {
+                    print_indentations((indentations + 4));
+                    printf(s354.ptr);
+                    print_expression(decl_->rhs, (indentations + 6));
+                }
+                else
+                {
+                    print_indentations((indentations + 4));
+                    printf(s355.ptr);
+                }
+                break;
+            }
+            case 2: {
+                Type_Proc* var_decl_type = &decl_type._2;
+                print_indentations((indentations + 2));
+                printf(s356.ptr);
+                print_indentations((indentations + 4));
+                Token* token_symbol = var_decl_type->name;
+                string name_str = token_symbol->tok;
+                printf(s357.ptr, name_str.ptr);
+                if ((var_decl_type->return_type != 0))
+                {
+                    print_indentations((indentations + 4));
+                    string type_string = get_type_string(var_decl_type->return_type[0]);
+                    printf(s358.ptr, type_string.ptr);
+                }
+                else
+                {
+                    print_indentations((indentations + 4));
+                    printf(s359.ptr);
+                }
+                print_indentations((indentations + 4));
+                printf(s360.ptr);
                 if ((var_decl_type->block != 0))
                 {
                     print_block(var_decl_type->block, (indentations + 6));
                 }
                 else
                 {
-                    printf(s353.ptr);
+                    printf(s361.ptr);
                 }
                 break;
             }
             case 3: {
                 Type_Array* var_decl_type = &decl_type._3;
                 print_indentations((indentations + 2));
-                printf(s354.ptr);
+                printf(s362.ptr);
                 print_indentations((indentations + 4));
                 Token* token_symbol = decl_->symbol;
                 string name_str = token_symbol->tok;
-                printf(s355.ptr, name_str.ptr);
+                printf(s363.ptr, name_str.ptr);
                 if ((decl_->rhs != 0))
                 {
                     print_indentations((indentations + 4));
-                    printf(s356.ptr);
+                    printf(s364.ptr);
                     print_expression(decl_->rhs, (indentations + 6));
                 }
                 else
                 {
                     print_indentations((indentations + 4));
-                    printf(s357.ptr);
+                    printf(s365.ptr);
                 }
                 break;
             }
             case 4: {
                 Type_Dynamic_Array* var_decl_type = &decl_type._4;
                 print_indentations((indentations + 2));
-                printf(s358.ptr);
+                printf(s366.ptr);
                 print_indentations((indentations + 4));
                 Token* token_symbol = decl_->symbol;
                 string name_str = token_symbol->tok;
-                printf(s359.ptr, name_str.ptr);
+                printf(s367.ptr, name_str.ptr);
                 if ((decl_->rhs != 0))
                 {
                     print_indentations((indentations + 4));
-                    printf(s360.ptr);
+                    printf(s368.ptr);
                     print_expression(decl_->rhs, (indentations + 6));
                 }
                 else
                 {
                     print_indentations((indentations + 4));
-                    printf(s361.ptr);
+                    printf(s369.ptr);
                 }
                 break;
             }
             case 5: {
                 Type_Choice* var_decl_type = &decl_type._5;
-                todo(s362, s363, 2151);
+                todo(s370, s371, 2212);
                 break;
             }
             case 6: {
@@ -5683,7 +5846,7 @@ void print_decl(Decl_Node* decl, int indentations)
                 print_indentations((indentations + 2));
                 Token* name_tok = var_decl_type->name;
                 string name_str = name_tok->tok;
-                printf(s364.ptr, name_str.ptr);
+                printf(s372.ptr, name_str.ptr);
                 for(int i = 0;
 (i < array_size(var_decl_type->fields));(i = (i + 1)))
                 {
@@ -5692,9 +5855,9 @@ void print_decl(Decl_Node* decl, int indentations)
                     string field_str = field_token->tok;
                     print_indentations((indentations + 4));
                     string t = get_type_string(field.type_name);
-                    printf(s365.ptr, field_str.ptr, t.ptr);
+                    printf(s373.ptr, field_str.ptr, t.ptr);
                 }
-                unreachable(s366, s367, 2166);
+                unreachable(s374, s375, 2227);
                 break;
             }
             case 7: {
@@ -5702,41 +5865,41 @@ void print_decl(Decl_Node* decl, int indentations)
                 print_indentations((indentations + 2));
                 Token* name_tok = var_decl_type->name;
                 string name_str = name_tok->tok;
-                printf(s368.ptr, name_str.ptr);
+                printf(s376.ptr, name_str.ptr);
                 string type_str = name_tok->tok;
                 print_indentations((indentations + 2));
-                printf(s369.ptr, type_str.ptr);
+                printf(s377.ptr, type_str.ptr);
                 if ((decl_->rhs != 0))
                 {
                     print_indentations((indentations + 4));
-                    printf(s370.ptr);
+                    printf(s378.ptr);
                     print_expression(decl_->rhs, (indentations + 6));
                 }
                 else
                 {
                     print_indentations((indentations + 4));
-                    printf(s371.ptr);
+                    printf(s379.ptr);
                 }
                 break;
             }
             case 8: {
                 Type_Unknown* var_decl_type = &decl_type._8;
                 print_indentations((indentations + 2));
-                printf(s372.ptr);
+                printf(s380.ptr);
                 print_indentations((indentations + 4));
                 Token* token_symbol = decl_->symbol;
                 string name_str = token_symbol->tok;
-                printf(s373.ptr, name_str.ptr);
+                printf(s381.ptr, name_str.ptr);
                 if ((decl_->rhs != 0))
                 {
                     print_indentations((indentations + 4));
-                    printf(s374.ptr);
+                    printf(s382.ptr);
                     print_expression(decl_->rhs, (indentations + 6));
                 }
                 else
                 {
                     print_indentations((indentations + 4));
-                    printf(s375.ptr);
+                    printf(s383.ptr);
                 }
                 break;
             }
@@ -5750,15 +5913,15 @@ void print_if_statement(If_Node* if_node, int indentations)
         if ((if_node->condition != 0))
         {
             print_indentations(indentations);
-            printf(s376.ptr);
+            printf(s384.ptr);
             print_indentations((indentations + 2));
-            printf(s377.ptr);
+            printf(s385.ptr);
             print_expression(if_node->condition, (indentations + 2));
         }
         else
         {
             print_indentations(indentations);
-            printf(s378.ptr);
+            printf(s386.ptr);
         }
         print_block(&if_node->block, (indentations + 2));
         if ((if_node->next != 0))
@@ -5769,26 +5932,26 @@ void print_if_statement(If_Node* if_node, int indentations)
 void print_for(For_Node* for_node, int indentations)
     {
         print_indentations(indentations);
-        printf(s379.ptr);
+        printf(s387.ptr);
         print_indentations(indentations);
         if (for_node->is_classic_for)
         {
         }
-        printf(s380.ptr);
+        printf(s388.ptr);
         if (for_node->condition)
         {
             print_expression(for_node->condition, (indentations + 2));
         }
         else
         {
-            printf(s381.ptr);
+            printf(s389.ptr);
         }
         print_block(&for_node->block, indentations);
     }
 void print_expression_with_block(Expression_Statement_With_Block* expr_block_, int indentations)
     {
         print_indentations(indentations);
-        printf(s382.ptr);
+        printf(s390.ptr);
         Expression_Statement_With_Block* expr_block = expr_block_;
         switch(expr_block->_tag) {
         case 0: {
@@ -5804,7 +5967,7 @@ void print_expression_with_block(Expression_Statement_With_Block* expr_block_, i
         case 2: {
             Match_Node* e_block = &expr_block->_2;
             print_indentations(indentations);
-            printf(s383.ptr);
+            printf(s391.ptr);
             break;
         }
         }
@@ -5812,19 +5975,19 @@ void print_expression_with_block(Expression_Statement_With_Block* expr_block_, i
 void print_block(Block_Node* block, int indentations)
     {
         print_indentations(indentations);
-        printf(s384.ptr);
+        printf(s392.ptr);
         for(int i = 0;
 (i < array_size(block->statements));(i = (i + 1)))
         {
             print_indentations((indentations + 2));
-            printf(s385.ptr, i);
+            printf(s393.ptr, i);
             Statement stmt = block->statements[i];
             switch(stmt._tag) {
             case 0: {
                 Expression_Statement* type_ = &stmt._0;
                 Expression_Statement* t = type_;
                 print_indentations((indentations + 2));
-                printf(s386.ptr);
+                printf(s394.ptr);
                 switch(t->_tag) {
                 case 0: {
                     Expression* e = &t->_0;
@@ -5847,11 +6010,11 @@ void print_block(Block_Node* block, int indentations)
             case 2: {
                 Return_Node* type_ = &stmt._2;
                 print_indentations((indentations + 4));
-                printf(s387.ptr);
+                printf(s395.ptr);
                 if ((type_->expr == 0))
                 {
                     print_indentations((indentations + 6));
-                    printf(s388.ptr);
+                    printf(s396.ptr);
                 }
                 else
                 {
@@ -5862,13 +6025,13 @@ void print_block(Block_Node* block, int indentations)
             case 3: {
                 Continue_Node* type_ = &stmt._3;
                 print_indentations((indentations + 4));
-                printf(s389.ptr);
+                printf(s397.ptr);
                 break;
             }
             case 4: {
                 Break_Node* type_ = &stmt._4;
                 print_indentations((indentations + 4));
-                printf(s390.ptr);
+                printf(s398.ptr);
                 break;
             }
             case 5: {
@@ -5878,22 +6041,22 @@ void print_block(Block_Node* block, int indentations)
             }
         }
         print_indentations(indentations);
-        printf(s391.ptr);
+        printf(s399.ptr);
     }
 void print_ast(Block_Node root)
     {
-        printf(s392.ptr);
+        printf(s400.ptr);
         int indentations = 0;
         for(int i = 0;
 (i < array_size(root.statements));(i = (i + 1)))
         {
             print_indentations((indentations + 2));
-            printf(s393.ptr, i);
+            printf(s401.ptr, i);
             Statement stmt = root.statements[i];
             switch(stmt._tag) {
             case 0: {
                 Expression_Statement* type_ = &stmt._0;
-                todo(s394, s395, 2321);
+                todo(s402, s403, 2382);
                 break;
             }
             case 1: {
@@ -5903,7 +6066,7 @@ void print_ast(Block_Node root)
             }
             case 2: {
                 Return_Node* type_ = &stmt._2;
-                unreachable(s396, s397, 2327);
+                unreachable(s404, s405, 2388);
                 break;
             }
             case 3: {
@@ -5920,7 +6083,7 @@ void print_ast(Block_Node root)
             }
             }
         }
-        printf(s398.ptr);
+        printf(s406.ptr);
     }
 void add_buildtin_procs(Ast* a)
     {
@@ -5968,11 +6131,11 @@ Token* expand_includes(Token* tokens, string base_filename)
             }
             else
             {
-                assert(((i + 2) < len), s399, s400, 2381);
+                assert(((i + 2) < len), s407, s408, 2442);
                 Token filepath_tok = tokens[(i + 1)];
                 string filepath_str = filepath_tok.tok;
                 Token semicolon_tok = tokens[(i + 2)];
-                assert((semicolon_tok.tt == TK_SEMICOLON), s401, s402, 2385);
+                assert((semicolon_tok.tt == TK_SEMICOLON), s409, s410, 2446);
                 string full_path = resolve_include_path(base_filename, filepath_str);
                 string src = read_file_to_string(full_path);
                 register_source(filepath_str, src);
@@ -5999,69 +6162,69 @@ string get_c_type(Type type__, bool safe)
             string c_type;
             if ((t->kind == TYPE_U8))
             {
-                (c_type = s403);
+                (c_type = s411);
             }
             else
 if ((t->kind == TYPE_U16))
             {
-                (c_type = s404);
+                (c_type = s412);
             }
             else
 if ((t->kind == TYPE_U32))
             {
-                (c_type = s405);
+                (c_type = s413);
             }
             else
 if ((t->kind == TYPE_U64))
             {
-                (c_type = s406);
+                (c_type = s414);
             }
             else
 if ((t->kind == TYPE_I8))
             {
-                (c_type = s407);
+                (c_type = s415);
             }
             else
 if ((t->kind == TYPE_I16))
             {
-                (c_type = s408);
+                (c_type = s416);
             }
             else
 if ((t->kind == TYPE_I32))
             {
-                (c_type = s409);
+                (c_type = s417);
             }
             else
 if ((t->kind == TYPE_I64))
             {
-                (c_type = s410);
+                (c_type = s418);
             }
             else
 if ((t->kind == TYPE_BOOL))
             {
-                (c_type = s411);
+                (c_type = s419);
             }
             else
 if ((t->kind == TYPE_STRING))
             {
-                (c_type = s412);
+                (c_type = s420);
             }
             else
 if ((t->kind == TYPE_VOID_PTR))
             {
                 if (safe)
                 {
-                    (c_type = s413);
+                    (c_type = s421);
                 }
                 else
                 {
-                    (c_type = s414);
+                    (c_type = s422);
                 }
             }
             else
             {
-                printf(s415.ptr, t->kind);
-                assert(false, s416, s417, 2443);
+                printf(s423.ptr, t->kind);
+                assert(false, s424, s425, 2504);
             }
             String_Builder sb = {0};
             sb_push_str(&sb, attributes_to_string(t->attributes));
@@ -6080,11 +6243,11 @@ if ((t->kind == TYPE_VOID_PTR))
             sb_push_str(&sb, c_type);
             if (safe)
             {
-                sb_push_str(&sb, s418);
+                sb_push_str(&sb, s426);
             }
             else
             {
-                sb_push_str(&sb, s419);
+                sb_push_str(&sb, s427);
             }
             string ret = sb_to_string(&sb);
             sb_free(&sb);
@@ -6097,7 +6260,7 @@ if ((t->kind == TYPE_VOID_PTR))
             sb_push_str(&sb, attributes_to_string(t->attributes));
             if ((t->return_type == 0))
             {
-                sb_push_str(&sb, s420);
+                sb_push_str(&sb, s428);
             }
             else
             {
@@ -6128,7 +6291,7 @@ if ((t->kind == TYPE_VOID_PTR))
             sb_push_str(&sb, array_type);
             if (safe)
             {
-                sb_push_str(&sb, s421);
+                sb_push_str(&sb, s429);
             }
             else
             {
@@ -6141,12 +6304,12 @@ if ((t->kind == TYPE_VOID_PTR))
         }
         case 5: {
             Type_Choice* t = &type_._5;
-            todo(s422, s423, 2507);
+            todo(s430, s431, 2568);
             break;
         }
         case 6: {
             Type_Custom_Decl* t = &type_._6;
-            todo(s424, s425, 2510);
+            todo(s432, s433, 2571);
             break;
         }
         case 7: {
@@ -6162,7 +6325,7 @@ if ((t->kind == TYPE_VOID_PTR))
         }
         case 8: {
             Type_Unknown* t = &type_._8;
-            assert(t->resolved, s426, s427, 2522);
+            assert(t->resolved, s434, s435, 2583);
             return get_c_type(t->type_[0], safe);
             break;
         }
@@ -6196,11 +6359,11 @@ void unknown_type_name_error(Token* name)
     {
         String_Builder sb = {0};
         string name_str = name->tok;
-        sb_push_str(&sb, s428);
+        sb_push_str(&sb, s436);
         sb_push_str(&sb, name_str);
-        sb_push_str(&sb, s429);
+        sb_push_str(&sb, s437);
         string msg = sb_to_string(&sb);
-        compile_error(name, msg, s430, 37);
+        compile_error(name, msg, s438, 37);
     }
 Type* create_type_builtin(unsigned char kind)
     {
@@ -6220,47 +6383,7 @@ Type* create_type_pointer(Type* inner)
     }
 Type* get_builtin_proc_type(string name)
     {
-        if (strcmp(name, s431))
-        {
-            return create_type_builtin(TYPE_VOID);
-        }
-        else
-if (strcmp(name, s432))
-        {
-            return create_type_builtin(TYPE_VOID_PTR);
-        }
-        else
-if (strcmp(name, s433))
-        {
-            return create_type_builtin(TYPE_VOID_PTR);
-        }
-        else
-if (strcmp(name, s434))
-        {
-            return create_type_builtin(TYPE_I32);
-        }
-        else
-if (strcmp(name, s435))
-        {
-            return create_type_builtin(TYPE_I32);
-        }
-        else
-if (strcmp(name, s436))
-        {
-            return create_type_builtin(TYPE_VOID);
-        }
-        else
-if (strcmp(name, s437))
-        {
-            return create_type_builtin(TYPE_VOID);
-        }
-        else
-if (strcmp(name, s438))
-        {
-            return create_type_builtin(TYPE_VOID);
-        }
-        else
-if (strcmp(name, s439))
+        if (strcmp(name, s439))
         {
             return create_type_builtin(TYPE_VOID);
         }
@@ -6272,10 +6395,50 @@ if (strcmp(name, s440))
         else
 if (strcmp(name, s441))
         {
-            return create_type_builtin(TYPE_I32);
+            return create_type_builtin(TYPE_VOID_PTR);
         }
         else
 if (strcmp(name, s442))
+        {
+            return create_type_builtin(TYPE_I32);
+        }
+        else
+if (strcmp(name, s443))
+        {
+            return create_type_builtin(TYPE_I32);
+        }
+        else
+if (strcmp(name, s444))
+        {
+            return create_type_builtin(TYPE_VOID);
+        }
+        else
+if (strcmp(name, s445))
+        {
+            return create_type_builtin(TYPE_VOID);
+        }
+        else
+if (strcmp(name, s446))
+        {
+            return create_type_builtin(TYPE_VOID);
+        }
+        else
+if (strcmp(name, s447))
+        {
+            return create_type_builtin(TYPE_VOID);
+        }
+        else
+if (strcmp(name, s448))
+        {
+            return create_type_builtin(TYPE_VOID_PTR);
+        }
+        else
+if (strcmp(name, s449))
+        {
+            return create_type_builtin(TYPE_I32);
+        }
+        else
+if (strcmp(name, s450))
         {
             return create_type_builtin(TYPE_I32);
         }
@@ -6358,7 +6521,7 @@ Type* get_type_definition_from_name(State* s, unsigned int current_scope, Token*
             break;
         }
         }
-        todo(s443, s444, 154);
+        todo(s451, s452, 154);
     }
 Type* lookup_type(State* s, Token* name)
     {
@@ -6427,37 +6590,37 @@ bool match_tags(Struct_Init_Node* init, Type_Choice* choice_type, Type* expr_typ
         switch(expr_type->_tag) {
         case 0: {
             Type_Builtin* et = &expr_type->_0;
-            todo(s445, s446, 193);
+            todo(s453, s454, 193);
             break;
         }
         case 1: {
             Type_Pointer* et = &expr_type->_1;
-            todo(s447, s448, 194);
+            todo(s455, s456, 194);
             break;
         }
         case 2: {
             Type_Proc* et = &expr_type->_2;
-            todo(s449, s450, 195);
+            todo(s457, s458, 195);
             break;
         }
         case 3: {
             Type_Array* et = &expr_type->_3;
-            todo(s451, s452, 196);
+            todo(s459, s460, 196);
             break;
         }
         case 4: {
             Type_Dynamic_Array* et = &expr_type->_4;
-            todo(s453, s454, 197);
+            todo(s461, s462, 197);
             break;
         }
         case 5: {
             Type_Choice* et = &expr_type->_5;
-            todo(s455, s456, 198);
+            todo(s463, s464, 198);
             break;
         }
         case 6: {
             Type_Custom_Decl* et = &expr_type->_6;
-            todo(s457, s458, 199);
+            todo(s465, s466, 199);
             break;
         }
         case 7: {
@@ -6480,7 +6643,7 @@ bool match_tags(Struct_Init_Node* init, Type_Choice* choice_type, Type* expr_typ
         }
         case 8: {
             Type_Unknown* et = &expr_type->_8;
-            assert(et->resolved, s459, s460, 214);
+            assert(et->resolved, s467, s468, 214);
             Type* inner = et->type_;
             return match_tags(init, choice_type, inner);
             break;
@@ -6493,14 +6656,14 @@ void determine_choice_tags(State* s, Struct_Init_Node* init, Type_Choice* choice
         Ast* ast = s->ast;
         Type* types = ast->types;
         int tag = 0;
-        assert(init->is_choice, s461, s462, 226);
-        assert((array_size(init->exprs) == 1), s463, s464, 227);
+        assert(init->is_choice, s469, s470, 226);
+        assert((array_size(init->exprs) == 1), s471, s472, 227);
         Expression expr = init->exprs[0];
         Type* expr_type = match_expression(s, &expr);
         bool success = match_tags(init, choice_type, expr_type);
         if (!success)
         {
-            panic(s465, s466, 233);
+            panic(s473, s474, 233);
         }
     }
 Type* get_proc_return_type(Variable_Decl_Node* p)
@@ -6510,12 +6673,12 @@ Type* get_proc_return_type(Variable_Decl_Node* p)
         switch(proc_var_type._tag) {
         case 0: {
             Type_Builtin* p_ = &proc_var_type._0;
-            panic(s467, s468, 246);
+            panic(s475, s476, 246);
             break;
         }
         case 1: {
             Type_Pointer* p_ = &proc_var_type._1;
-            panic(s469, s470, 247);
+            panic(s477, s478, 247);
             break;
         }
         case 2: {
@@ -6526,32 +6689,32 @@ Type* get_proc_return_type(Variable_Decl_Node* p)
         }
         case 3: {
             Type_Array* p_ = &proc_var_type._3;
-            panic(s471, s472, 252);
+            panic(s479, s480, 252);
             break;
         }
         case 4: {
             Type_Dynamic_Array* p_ = &proc_var_type._4;
-            panic(s473, s474, 253);
+            panic(s481, s482, 253);
             break;
         }
         case 5: {
             Type_Choice* p_ = &proc_var_type._5;
-            panic(s475, s476, 254);
+            panic(s483, s484, 254);
             break;
         }
         case 6: {
             Type_Custom_Decl* p_ = &proc_var_type._6;
-            panic(s477, s478, 255);
+            panic(s485, s486, 255);
             break;
         }
         case 7: {
             Type_Custom* p_ = &proc_var_type._7;
-            panic(s479, s480, 256);
+            panic(s487, s488, 256);
             break;
         }
         case 8: {
             Type_Unknown* p_ = &proc_var_type._8;
-            todo(s481, s482, 258);
+            todo(s489, s490, 258);
             break;
         }
         }
@@ -6563,12 +6726,12 @@ Expression* get_proc_default_values(Variable_Decl_Node* p)
         switch(proc_var_type._tag) {
         case 0: {
             Type_Builtin* p_ = &proc_var_type._0;
-            panic(s483, s484, 272);
+            panic(s491, s492, 272);
             break;
         }
         case 1: {
             Type_Pointer* p_ = &proc_var_type._1;
-            panic(s485, s486, 273);
+            panic(s493, s494, 273);
             break;
         }
         case 2: {
@@ -6579,32 +6742,32 @@ Expression* get_proc_default_values(Variable_Decl_Node* p)
         }
         case 3: {
             Type_Array* p_ = &proc_var_type._3;
-            panic(s487, s488, 278);
+            panic(s495, s496, 278);
             break;
         }
         case 4: {
             Type_Dynamic_Array* p_ = &proc_var_type._4;
-            panic(s489, s490, 279);
+            panic(s497, s498, 279);
             break;
         }
         case 5: {
             Type_Choice* p_ = &proc_var_type._5;
-            panic(s491, s492, 280);
+            panic(s499, s500, 280);
             break;
         }
         case 6: {
             Type_Custom_Decl* p_ = &proc_var_type._6;
-            panic(s493, s494, 281);
+            panic(s501, s502, 281);
             break;
         }
         case 7: {
             Type_Custom* p_ = &proc_var_type._7;
-            panic(s495, s496, 282);
+            panic(s503, s504, 282);
             break;
         }
         case 8: {
             Type_Unknown* p_ = &proc_var_type._8;
-            todo(s497, s498, 284);
+            todo(s505, s506, 284);
             break;
         }
         }
@@ -6616,12 +6779,12 @@ Variable_Decl_Node* get_proc_args(Variable_Decl_Node* p)
         switch(proc_var_type._tag) {
         case 0: {
             Type_Builtin* p_ = &proc_var_type._0;
-            panic(s499, s500, 298);
+            panic(s507, s508, 298);
             break;
         }
         case 1: {
             Type_Pointer* p_ = &proc_var_type._1;
-            panic(s501, s502, 299);
+            panic(s509, s510, 299);
             break;
         }
         case 2: {
@@ -6632,32 +6795,32 @@ Variable_Decl_Node* get_proc_args(Variable_Decl_Node* p)
         }
         case 3: {
             Type_Array* p_ = &proc_var_type._3;
-            panic(s503, s504, 304);
+            panic(s511, s512, 304);
             break;
         }
         case 4: {
             Type_Dynamic_Array* p_ = &proc_var_type._4;
-            panic(s505, s506, 305);
+            panic(s513, s514, 305);
             break;
         }
         case 5: {
             Type_Choice* p_ = &proc_var_type._5;
-            panic(s507, s508, 306);
+            panic(s515, s516, 306);
             break;
         }
         case 6: {
             Type_Custom_Decl* p_ = &proc_var_type._6;
-            panic(s509, s510, 307);
+            panic(s517, s518, 307);
             break;
         }
         case 7: {
             Type_Custom* p_ = &proc_var_type._7;
-            panic(s511, s512, 308);
+            panic(s519, s520, 308);
             break;
         }
         case 8: {
             Type_Unknown* p_ = &proc_var_type._8;
-            todo(s513, s514, 310);
+            todo(s521, s522, 310);
             break;
         }
         }
@@ -6838,9 +7001,9 @@ if ((kind1 == 8))
         else
 if ((kind1 == 9))
         {
-            panic(s515, s516, 381);
+            panic(s523, s524, 381);
         }
-        assert(((kind1 != 69) || (kind2 != 69)), s517, s518, 384);
+        assert(((kind1 != 69) || (kind2 != 69)), s525, s526, 384);
         return false;
     }
 Type* construct_type_custom(Token* name)
@@ -6853,10 +7016,10 @@ Type* construct_type_custom(Token* name)
     }
 void* array_get(int type_size, void* arr, int index)
     {
-        assert((arr != 0), s519, s520, 400);
+        assert((arr != 0), s527, s528, 400);
         if (((index >= array_size(arr)) || (index < 0)))
         {
-            panic(s521, s522, 402);
+            panic(s529, s530, 402);
         }
         return (arr + (index * type_size));
     }
@@ -6893,6 +7056,9 @@ Type* deep_copy_type(Type* t)
             (p.name = tt->name);
             (p.new_name = 0);
             (p.is_generic = false);
+            (p.is_variadic = tt->is_variadic);
+            (p.variadic_param = tt->variadic_param);
+            (p.variadic_choice_name = tt->variadic_choice_name);
             if ((tt->return_type != 0))
             {
                 (p.return_type = deep_copy_type(tt->return_type));
@@ -6983,7 +7149,7 @@ string derive_generic_proc_name(State* s, string base_name, Variable_Decl_Node* 
                 switch(ct->_tag) {
                 case 0: {
                     Type_Builtin* t = &ct->_0;
-                    todo(s523, s524, 510);
+                    todo(s531, s532, 513);
                     break;
                 }
                 case 1: {
@@ -7028,7 +7194,7 @@ void substitute_generic_arg_types(State* s, Variable_Decl_Node* args, Token** ge
                 switch(ct->_tag) {
                 case 0: {
                     Type_Builtin* t = &ct->_0;
-                    todo(s525, s526, 555);
+                    todo(s533, s534, 558);
                     break;
                 }
                 case 1: {
@@ -7058,7 +7224,7 @@ void substitute_generic_var_types(State* s, Variable_Decl_Node* var, Token* type
         switch(ct->_tag) {
         case 0: {
             Type_Builtin* t = &ct->_0;
-            todo(s527, s528, 585);
+            todo(s535, s536, 588);
             break;
         }
         case 1: {
@@ -7099,12 +7265,12 @@ Type* unwrap_one(Type* t_outer)
         }
         case 0: {
             Type_Builtin* t = &t_outer->_0;
-            unreachable(s529, s530, 612);
+            unreachable(s537, s538, 615);
             break;
         }
         case 2: {
             Type_Proc* t = &t_outer->_2;
-            unreachable(s531, s532, 613);
+            unreachable(s539, s540, 616);
             break;
         }
         case 3: {
@@ -7119,22 +7285,22 @@ Type* unwrap_one(Type* t_outer)
         }
         case 5: {
             Type_Choice* t = &t_outer->_5;
-            unreachable(s533, s534, 616);
+            unreachable(s541, s542, 619);
             break;
         }
         case 6: {
             Type_Custom_Decl* t = &t_outer->_6;
-            unreachable(s535, s536, 617);
+            unreachable(s543, s544, 620);
             break;
         }
         case 7: {
             Type_Custom* t = &t_outer->_7;
-            unreachable(s537, s538, 618);
+            unreachable(s545, s546, 621);
             break;
         }
         case 8: {
             Type_Unknown* t = &t_outer->_8;
-            unreachable(s539, s540, 619);
+            unreachable(s547, s548, 622);
             break;
         }
         }
@@ -7154,7 +7320,7 @@ Type* underlying_substitution_type(Type* param_type, Type* arg_type)
         }
         case 2: {
             Type_Proc* t = &param_type->_2;
-            todo(s541, s542, 629);
+            todo(s549, s550, 632);
             break;
         }
         case 3: {
@@ -7169,12 +7335,12 @@ Type* underlying_substitution_type(Type* param_type, Type* arg_type)
         }
         case 5: {
             Type_Choice* t = &param_type->_5;
-            unreachable(s543, s544, 636);
+            unreachable(s551, s552, 639);
             break;
         }
         case 6: {
             Type_Custom_Decl* t = &param_type->_6;
-            unreachable(s545, s546, 637);
+            unreachable(s553, s554, 640);
             break;
         }
         case 7: {
@@ -7184,7 +7350,7 @@ Type* underlying_substitution_type(Type* param_type, Type* arg_type)
         }
         case 8: {
             Type_Unknown* t = &param_type->_8;
-            unreachable(s547, s548, 639);
+            unreachable(s555, s556, 642);
             break;
         }
         }
@@ -7249,7 +7415,7 @@ void substitute_generic_return_type(Type_Proc* new_proc_type, Variable_Decl_Node
 string* create_new_typed_proc(State* s, Variable_Decl_Node* proc_decl, Type_Proc* proc_type, Call_Node* call)
     {
         Ast* ast = s->ast;
-        assert(proc_type->is_generic, s549, s550, 698);
+        assert(proc_type->is_generic, s557, s558, 701);
         Type* proc_decl_type = &proc_decl->var_type;
         Variable_Decl_Node* new_proc_decl = calloc(1, sizeof(Variable_Decl_Node));
         memcpy(new_proc_decl, proc_decl, sizeof(Variable_Decl_Node));
@@ -7260,12 +7426,12 @@ string* create_new_typed_proc(State* s, Variable_Decl_Node* proc_decl, Type_Proc
         switch(proc_decl_type->_tag) {
         case 1: {
             Type_Pointer* pt = &proc_decl_type->_1;
-            unreachable(s551, s552, 708);
+            unreachable(s559, s560, 711);
             break;
         }
         case 0: {
             Type_Builtin* pt = &proc_decl_type->_0;
-            unreachable(s553, s554, 709);
+            unreachable(s561, s562, 712);
             break;
         }
         case 2: {
@@ -7273,12 +7439,12 @@ string* create_new_typed_proc(State* s, Variable_Decl_Node* proc_decl, Type_Proc
             switch(new_proc_decl_type->_tag) {
             case 1: {
                 Type_Pointer* new_pt = &new_proc_decl_type->_1;
-                unreachable(s555, s556, 712);
+                unreachable(s563, s564, 715);
                 break;
             }
             case 0: {
                 Type_Builtin* new_pt = &new_proc_decl_type->_0;
-                unreachable(s557, s558, 713);
+                unreachable(s565, s566, 716);
                 break;
             }
             case 2: {
@@ -7314,37 +7480,40 @@ string* create_new_typed_proc(State* s, Variable_Decl_Node* proc_decl, Type_Proc
                 (new_pt->attributes = pt->attributes);
                 (new_pt->default_vals = pt->default_vals);
                 (new_pt->name = pt->name);
+                (new_pt->is_variadic = pt->is_variadic);
+                (new_pt->variadic_param = pt->variadic_param);
+                (new_pt->variadic_choice_name = pt->variadic_choice_name);
                 (new_proc_type = new_pt);
                 break;
             }
             case 3: {
                 Type_Array* new_pt = &new_proc_decl_type->_3;
-                unreachable(s559, s560, 752);
+                unreachable(s567, s568, 758);
                 break;
             }
             case 4: {
                 Type_Dynamic_Array* new_pt = &new_proc_decl_type->_4;
-                unreachable(s561, s562, 753);
+                unreachable(s569, s570, 759);
                 break;
             }
             case 5: {
                 Type_Choice* new_pt = &new_proc_decl_type->_5;
-                unreachable(s563, s564, 754);
+                unreachable(s571, s572, 760);
                 break;
             }
             case 6: {
                 Type_Custom_Decl* new_pt = &new_proc_decl_type->_6;
-                unreachable(s565, s566, 755);
+                unreachable(s573, s574, 761);
                 break;
             }
             case 7: {
                 Type_Custom* new_pt = &new_proc_decl_type->_7;
-                unreachable(s567, s568, 756);
+                unreachable(s575, s576, 762);
                 break;
             }
             case 8: {
                 Type_Unknown* new_pt = &new_proc_decl_type->_8;
-                unreachable(s569, s570, 757);
+                unreachable(s577, s578, 763);
                 break;
             }
             }
@@ -7352,37 +7521,37 @@ string* create_new_typed_proc(State* s, Variable_Decl_Node* proc_decl, Type_Proc
         }
         case 3: {
             Type_Array* pt = &proc_decl_type->_3;
-            unreachable(s571, s572, 760);
+            unreachable(s579, s580, 766);
             break;
         }
         case 4: {
             Type_Dynamic_Array* pt = &proc_decl_type->_4;
-            unreachable(s573, s574, 761);
+            unreachable(s581, s582, 767);
             break;
         }
         case 5: {
             Type_Choice* pt = &proc_decl_type->_5;
-            unreachable(s575, s576, 762);
+            unreachable(s583, s584, 768);
             break;
         }
         case 6: {
             Type_Custom_Decl* pt = &proc_decl_type->_6;
-            unreachable(s577, s578, 763);
+            unreachable(s585, s586, 769);
             break;
         }
         case 7: {
             Type_Custom* pt = &proc_decl_type->_7;
-            unreachable(s579, s580, 764);
+            unreachable(s587, s588, 770);
             break;
         }
         case 8: {
             Type_Unknown* pt = &proc_decl_type->_8;
-            unreachable(s581, s582, 765);
+            unreachable(s589, s590, 771);
             break;
         }
         }
-        assert((array_size(new_proc_type->default_vals) == 0), s583, s584, 772);
-        assert((new_proc_type != 0), s585, s586, 773);
+        assert((array_size(new_proc_type->default_vals) == 0), s591, s592, 778);
+        assert((new_proc_type != 0), s593, s594, 779);
         (new_proc_type->is_generic = false);
         Token* new_name = new_proc_type->new_name;
         (new_name->tok = derive_generic_proc_name(s, new_name->tok, new_proc_type->args, generic_type_symbols, call));
@@ -7392,7 +7561,7 @@ string* create_new_typed_proc(State* s, Variable_Decl_Node* proc_decl, Type_Proc
         (new_proc_decl->symbol = new_name);
         string tmp = new_name->tok;
         string* ret = &new_name->tok;
-        Proc_Header_Node new_proc_header = (Proc_Header_Node){new_proc_decl->symbol,new_proc_type->args,new_proc_type->return_type,new_proc_type->attributes,false};
+        Proc_Header_Node new_proc_header = (Proc_Header_Node){new_proc_decl->symbol,new_proc_type->args,new_proc_type->return_type,new_proc_type->attributes,false,false,0,0};
         array_append(ast->procs, new_proc_header);
         Block_Node* root_block = &ast->root_block;
         Statement* statements = root_block->statements;
@@ -7437,7 +7606,7 @@ string* create_new_typed_proc(State* s, Variable_Decl_Node* proc_decl, Type_Proc
                 }
                 case 5: {
                     Reserve_Statement* st = &stmt->_5;
-                    todo(s587, s588, 818);
+                    todo(s595, s596, 824);
                     break;
                 }
                 }
@@ -7485,12 +7654,12 @@ Concrete_Type* find_underlying_type(Type* big_type)
         }
         case 5: {
             Type_Choice* t = &big_type->_5;
-            unreachable(s589, s590, 855);
+            unreachable(s597, s598, 861);
             break;
         }
         case 6: {
             Type_Custom_Decl* t = &big_type->_6;
-            unreachable(s591, s592, 856);
+            unreachable(s599, s600, 862);
             break;
         }
         case 7: {
@@ -7504,7 +7673,7 @@ Concrete_Type* find_underlying_type(Type* big_type)
         }
         case 8: {
             Type_Unknown* t = &big_type->_8;
-            unreachable(s593, s594, 864);
+            unreachable(s601, s602, 870);
             break;
         }
         }
@@ -7538,12 +7707,12 @@ void replace_underlying_type(Type* t1, Type* t2)
         }
         case 5: {
             Type_Choice* t = &t2->_5;
-            unreachable(s595, s596, 882);
+            unreachable(s603, s604, 888);
             break;
         }
         case 6: {
             Type_Custom_Decl* t = &t2->_6;
-            unreachable(s597, s598, 883);
+            unreachable(s605, s606, 889);
             break;
         }
         case 7: {
@@ -7552,7 +7721,7 @@ void replace_underlying_type(Type* t1, Type* t2)
         }
         case 8: {
             Type_Unknown* t = &t2->_8;
-            assert(t->resolved, s599, s600, 886);
+            assert(t->resolved, s607, s608, 892);
             (t2 = t->type_);
             break;
         }
@@ -7591,12 +7760,12 @@ void replace_underlying_type(Type* t1, Type* t2)
         }
         case 5: {
             Type_Choice* t = &t1->_5;
-            unreachable(s601, s602, 910);
+            unreachable(s609, s610, 916);
             break;
         }
         case 6: {
             Type_Custom_Decl* t = &t1->_6;
-            unreachable(s603, s604, 911);
+            unreachable(s611, s612, 917);
             break;
         }
         case 7: {
@@ -7606,7 +7775,7 @@ void replace_underlying_type(Type* t1, Type* t2)
         }
         case 8: {
             Type_Unknown* t = &t1->_8;
-            unreachable(s605, s606, 916);
+            unreachable(s613, s614, 922);
             break;
         }
         }
@@ -7620,12 +7789,12 @@ bool handle_generic_procs(State* s, Variable_Decl_Node* proc_decl, Call_Node* ca
         switch(proc_type->_tag) {
         case 1: {
             Type_Pointer* pt = &proc_type->_1;
-            unreachable(s607, s608, 929);
+            unreachable(s615, s616, 935);
             break;
         }
         case 0: {
             Type_Builtin* pt = &proc_type->_0;
-            unreachable(s609, s610, 930);
+            unreachable(s617, s618, 936);
             break;
         }
         case 2: {
@@ -7640,36 +7809,36 @@ bool handle_generic_procs(State* s, Variable_Decl_Node* proc_decl, Call_Node* ca
         }
         case 3: {
             Type_Array* pt = &proc_type->_3;
-            unreachable(s611, s612, 941);
+            unreachable(s619, s620, 947);
             break;
         }
         case 4: {
             Type_Dynamic_Array* pt = &proc_type->_4;
-            unreachable(s613, s614, 942);
+            unreachable(s621, s622, 948);
             break;
         }
         case 5: {
             Type_Choice* pt = &proc_type->_5;
-            unreachable(s615, s616, 943);
+            unreachable(s623, s624, 949);
             break;
         }
         case 6: {
             Type_Custom_Decl* pt = &proc_type->_6;
-            unreachable(s617, s618, 944);
+            unreachable(s625, s626, 950);
             break;
         }
         case 7: {
             Type_Custom* pt = &proc_type->_7;
-            unreachable(s619, s620, 945);
+            unreachable(s627, s628, 951);
             break;
         }
         case 8: {
             Type_Unknown* pt = &proc_type->_8;
-            unreachable(s621, s622, 946);
+            unreachable(s629, s630, 952);
             break;
         }
         }
-        unreachable(s623, s624, 948);
+        unreachable(s631, s632, 954);
     }
 Type* lookup_field_type(State* s, Type* base, Token* field_name)
     {
@@ -8088,8 +8257,52 @@ Type* match_expression(State* s, Expression* _expr)
             }
             if ((var_decl == 0))
             {
-                printf(s625.ptr, name.ptr);
-                panic(s626, s627, 1171);
+                printf(s633.ptr, name.ptr);
+                panic(s634, s635, 1177);
+            }
+            bool proc_is_variadic = false;
+            switch(var_decl->var_type._tag) {
+            case 2: {
+                Type_Proc* vt = &var_decl->var_type._2;
+                (proc_is_variadic = vt->is_variadic);
+                break;
+            }
+            case 0: {
+                Type_Builtin* vt = &var_decl->var_type._0;
+                break;
+            }
+            case 1: {
+                Type_Pointer* vt = &var_decl->var_type._1;
+                break;
+            }
+            case 3: {
+                Type_Array* vt = &var_decl->var_type._3;
+                break;
+            }
+            case 4: {
+                Type_Dynamic_Array* vt = &var_decl->var_type._4;
+                break;
+            }
+            case 5: {
+                Type_Choice* vt = &var_decl->var_type._5;
+                break;
+            }
+            case 6: {
+                Type_Custom_Decl* vt = &var_decl->var_type._6;
+                break;
+            }
+            case 7: {
+                Type_Custom* vt = &var_decl->var_type._7;
+                break;
+            }
+            case 8: {
+                Type_Unknown* vt = &var_decl->var_type._8;
+                break;
+            }
+            }
+            if (proc_is_variadic)
+            {
+                return sa_handle_variadic_call(s, e, var_decl, name_tok);
             }
             bool is_generic = handle_generic_procs(s, var_decl, e);
             if (is_generic)
@@ -8106,7 +8319,7 @@ Type* match_expression(State* s, Expression* _expr)
             {
                 if (((default_vals_len + call_args_len) < proc_args_len))
                 {
-                    compile_error(name_tok, s628, s629, 1191);
+                    compile_error(name_tok, s636, s637, 1212);
                 }
                 else
                 {
@@ -8120,7 +8333,7 @@ Type* match_expression(State* s, Expression* _expr)
             else
 if ((provided_args < 0))
             {
-                compile_error(name_tok, s630, s631, 1198);
+                compile_error(name_tok, s638, s639, 1219);
             }
             for(int i = 0;
 (i < array_size(default_vals));(i = (i + 1)))
@@ -8198,7 +8411,7 @@ if ((e->op == OP_ARRAY_INDEX))
             }
             case 6: {
                 Type_Custom_Decl* t = &type_def->_6;
-                assert((array_size(e->exprs) <= array_size(t->fields)), s632, s633, 1257);
+                assert((array_size(e->exprs) <= array_size(t->fields)), s640, s641, 1278);
                 break;
             }
             case 7: {
@@ -8248,42 +8461,42 @@ Type* sa_find_custom_type_def(State* s, Token* name)
             }
             case 1: {
                 Type_Pointer* t = &t_->_1;
-                todo(s634, s635, 1291);
+                todo(s642, s643, 1312);
                 break;
             }
             case 2: {
                 Type_Proc* t = &t_->_2;
-                todo(s636, s637, 1294);
+                todo(s644, s645, 1315);
                 break;
             }
             case 3: {
                 Type_Array* t = &t_->_3;
-                todo(s638, s639, 1297);
+                todo(s646, s647, 1318);
                 break;
             }
             case 4: {
                 Type_Dynamic_Array* t = &t_->_4;
-                todo(s640, s641, 1300);
+                todo(s648, s649, 1321);
                 break;
             }
             case 5: {
                 Type_Choice* t = &t_->_5;
-                todo(s642, s643, 1303);
+                todo(s650, s651, 1324);
                 break;
             }
             case 6: {
                 Type_Custom_Decl* t = &t_->_6;
-                panic(s644, s645, 1306);
+                panic(s652, s653, 1327);
                 break;
             }
             case 7: {
                 Type_Custom* t = &t_->_7;
-                todo(s646, s647, 1309);
+                todo(s654, s655, 1330);
                 break;
             }
             case 8: {
                 Type_Unknown* t = &t_->_8;
-                panic(s648, s649, 1312);
+                panic(s656, s657, 1333);
                 break;
             }
             }
@@ -8304,7 +8517,7 @@ void sa_walk_var_decl(State* s, Variable_Decl_Node* v)
         }
         case 2: {
             Type_Proc* t = &var_type->_2;
-            if (((t->block != 0) && !t->is_generic))
+            if (((t->block != 0) && (!t->is_generic && !t->is_variadic)))
             {
                 sa_walk_block(s, t->block);
             }
@@ -8324,7 +8537,7 @@ void sa_walk_var_decl(State* s, Variable_Decl_Node* v)
         }
         case 6: {
             Type_Custom_Decl* t = &var_type->_6;
-            unreachable(s650, s651, 1341);
+            unreachable(s658, s659, 1362);
             break;
         }
         case 7: {
@@ -8341,7 +8554,7 @@ void sa_walk_var_decl(State* s, Variable_Decl_Node* v)
             Type* resolved_type = match_expression(s, v->rhs);
             if ((resolved_type == 0))
             {
-                compile_error(v->symbol, s652, s653, 1354);
+                compile_error(v->symbol, s660, s661, 1375);
             }
             (t->resolved = true);
             (t->type_ = resolved_type);
@@ -8419,42 +8632,42 @@ void sa_match_subject_inference(State* s, Variable_Decl_Node* v)
         switch(subject_type_container._tag) {
         case 0: {
             Type_Builtin* subject_type = &subject_type_container._0;
-            panic(s654, s655, 1408);
+            panic(s662, s663, 1429);
             break;
         }
         case 1: {
             Type_Pointer* subject_type = &subject_type_container._1;
-            panic(s656, s657, 1409);
+            panic(s664, s665, 1430);
             break;
         }
         case 2: {
             Type_Proc* subject_type = &subject_type_container._2;
-            panic(s658, s659, 1410);
+            panic(s666, s667, 1431);
             break;
         }
         case 3: {
             Type_Array* subject_type = &subject_type_container._3;
-            panic(s660, s661, 1411);
+            panic(s668, s669, 1432);
             break;
         }
         case 4: {
             Type_Dynamic_Array* subject_type = &subject_type_container._4;
-            panic(s662, s663, 1412);
+            panic(s670, s671, 1433);
             break;
         }
         case 5: {
             Type_Choice* subject_type = &subject_type_container._5;
-            panic(s664, s665, 1413);
+            panic(s672, s673, 1434);
             break;
         }
         case 6: {
             Type_Custom_Decl* subject_type = &subject_type_container._6;
-            panic(s666, s667, 1414);
+            panic(s674, s675, 1435);
             break;
         }
         case 7: {
             Type_Custom* subject_type = &subject_type_container._7;
-            panic(s668, s669, 1415);
+            panic(s676, s677, 1436);
             break;
         }
         case 8: {
@@ -8482,47 +8695,47 @@ Type* get_type_unknown_inner(Type* type_unknown)
         switch(type_unknown->_tag) {
         case 0: {
             Type_Builtin* t = &type_unknown->_0;
-            unreachable(s670, s671, 1436);
+            unreachable(s678, s679, 1457);
             break;
         }
         case 1: {
             Type_Pointer* t = &type_unknown->_1;
-            unreachable(s672, s673, 1437);
+            unreachable(s680, s681, 1458);
             break;
         }
         case 2: {
             Type_Proc* t = &type_unknown->_2;
-            unreachable(s674, s675, 1438);
+            unreachable(s682, s683, 1459);
             break;
         }
         case 3: {
             Type_Array* t = &type_unknown->_3;
-            unreachable(s676, s677, 1439);
+            unreachable(s684, s685, 1460);
             break;
         }
         case 4: {
             Type_Dynamic_Array* t = &type_unknown->_4;
-            unreachable(s678, s679, 1440);
+            unreachable(s686, s687, 1461);
             break;
         }
         case 5: {
             Type_Choice* t = &type_unknown->_5;
-            unreachable(s680, s681, 1441);
+            unreachable(s688, s689, 1462);
             break;
         }
         case 6: {
             Type_Custom_Decl* t = &type_unknown->_6;
-            unreachable(s682, s683, 1442);
+            unreachable(s690, s691, 1463);
             break;
         }
         case 7: {
             Type_Custom* t = &type_unknown->_7;
-            unreachable(s684, s685, 1443);
+            unreachable(s692, s693, 1464);
             break;
         }
         case 8: {
             Type_Unknown* t = &type_unknown->_8;
-            assert(t->resolved, s686, s687, 1445);
+            assert(t->resolved, s694, s695, 1466);
             return t->type_;
             break;
         }
@@ -8533,27 +8746,27 @@ Type_Choice* get_type_choice_inner(Type* type_choice)
         switch(type_choice->_tag) {
         case 0: {
             Type_Builtin* t = &type_choice->_0;
-            panic(s688, s689, 1454);
+            panic(s696, s697, 1475);
             break;
         }
         case 1: {
             Type_Pointer* t = &type_choice->_1;
-            panic(s690, s691, 1455);
+            panic(s698, s699, 1476);
             break;
         }
         case 2: {
             Type_Proc* t = &type_choice->_2;
-            panic(s692, s693, 1456);
+            panic(s700, s701, 1477);
             break;
         }
         case 3: {
             Type_Array* t = &type_choice->_3;
-            panic(s694, s695, 1457);
+            panic(s702, s703, 1478);
             break;
         }
         case 4: {
             Type_Dynamic_Array* t = &type_choice->_4;
-            panic(s696, s697, 1458);
+            panic(s704, s705, 1479);
             break;
         }
         case 5: {
@@ -8563,17 +8776,17 @@ Type_Choice* get_type_choice_inner(Type* type_choice)
         }
         case 6: {
             Type_Custom_Decl* t = &type_choice->_6;
-            panic(s698, s699, 1463);
+            panic(s706, s707, 1484);
             break;
         }
         case 7: {
             Type_Custom* t = &type_choice->_7;
-            unreachable(s700, s701, 1465);
+            unreachable(s708, s709, 1486);
             break;
         }
         case 8: {
             Type_Unknown* t = &type_choice->_8;
-            unreachable(s702, s703, 1466);
+            unreachable(s710, s711, 1487);
             break;
         }
         }
@@ -8584,37 +8797,37 @@ Type_Custom* get_custom_type_from_pointer_inner(Type_Pointer* type_pointer)
         switch(t_inner->_tag) {
         case 0: {
             Type_Builtin* t = &t_inner->_0;
-            panic(s704, s705, 1475);
+            panic(s712, s713, 1496);
             break;
         }
         case 1: {
             Type_Pointer* t = &t_inner->_1;
-            panic(s706, s707, 1476);
+            panic(s714, s715, 1497);
             break;
         }
         case 2: {
             Type_Proc* t = &t_inner->_2;
-            panic(s708, s709, 1477);
+            panic(s716, s717, 1498);
             break;
         }
         case 3: {
             Type_Array* t = &t_inner->_3;
-            panic(s710, s711, 1478);
+            panic(s718, s719, 1499);
             break;
         }
         case 4: {
             Type_Dynamic_Array* t = &t_inner->_4;
-            panic(s712, s713, 1479);
+            panic(s720, s721, 1500);
             break;
         }
         case 5: {
             Type_Choice* t = &t_inner->_5;
-            panic(s714, s715, 1481);
+            panic(s722, s723, 1502);
             break;
         }
         case 6: {
             Type_Custom_Decl* t = &t_inner->_6;
-            panic(s716, s717, 1484);
+            panic(s724, s725, 1505);
             break;
         }
         case 7: {
@@ -8624,7 +8837,7 @@ Type_Custom* get_custom_type_from_pointer_inner(Type_Pointer* type_pointer)
         }
         case 8: {
             Type_Unknown* t = &t_inner->_8;
-            unreachable(s718, s719, 1489);
+            unreachable(s726, s727, 1510);
             break;
         }
         }
@@ -8635,27 +8848,27 @@ Type_Choice* get_choice_type_from_pointer_inner(Type_Pointer* type_pointer)
         switch(t_inner->_tag) {
         case 0: {
             Type_Builtin* t = &t_inner->_0;
-            panic(s720, s721, 1498);
+            panic(s728, s729, 1519);
             break;
         }
         case 1: {
             Type_Pointer* t = &t_inner->_1;
-            panic(s722, s723, 1499);
+            panic(s730, s731, 1520);
             break;
         }
         case 2: {
             Type_Proc* t = &t_inner->_2;
-            panic(s724, s725, 1500);
+            panic(s732, s733, 1521);
             break;
         }
         case 3: {
             Type_Array* t = &t_inner->_3;
-            panic(s726, s727, 1501);
+            panic(s734, s735, 1522);
             break;
         }
         case 4: {
             Type_Dynamic_Array* t = &t_inner->_4;
-            panic(s728, s729, 1502);
+            panic(s736, s737, 1523);
             break;
         }
         case 5: {
@@ -8665,17 +8878,17 @@ Type_Choice* get_choice_type_from_pointer_inner(Type_Pointer* type_pointer)
         }
         case 6: {
             Type_Custom_Decl* t = &t_inner->_6;
-            panic(s730, s731, 1507);
+            panic(s738, s739, 1528);
             break;
         }
         case 7: {
             Type_Custom* t = &t_inner->_7;
-            unreachable(s732, s733, 1509);
+            unreachable(s740, s741, 1530);
             break;
         }
         case 8: {
             Type_Unknown* t = &t_inner->_8;
-            unreachable(s734, s735, 1510);
+            unreachable(s742, s743, 1531);
             break;
         }
         }
@@ -8690,27 +8903,27 @@ bool sa_check_custom_type_exists(Ast* ast, Token* type_name)
             switch(type_declaration->_tag) {
             case 0: {
                 Type_Builtin* t_inner = &type_declaration->_0;
-                panic(s736, s737, 1521);
+                panic(s744, s745, 1542);
                 break;
             }
             case 1: {
                 Type_Pointer* t_inner = &type_declaration->_1;
-                panic(s738, s739, 1524);
+                panic(s746, s747, 1545);
                 break;
             }
             case 2: {
                 Type_Proc* t_inner = &type_declaration->_2;
-                panic(s740, s741, 1527);
+                panic(s748, s749, 1548);
                 break;
             }
             case 3: {
                 Type_Array* t_inner = &type_declaration->_3;
-                panic(s742, s743, 1530);
+                panic(s750, s751, 1551);
                 break;
             }
             case 4: {
                 Type_Dynamic_Array* t_inner = &type_declaration->_4;
-                panic(s744, s745, 1533);
+                panic(s752, s753, 1554);
                 break;
             }
             case 5: {
@@ -8737,19 +8950,19 @@ bool sa_check_custom_type_exists(Ast* ast, Token* type_name)
             }
             case 7: {
                 Type_Custom* t_inner = &type_declaration->_7;
-                panic(s746, s747, 1552);
+                panic(s754, s755, 1573);
                 break;
             }
             case 8: {
                 Type_Unknown* t_inner = &type_declaration->_8;
-                panic(s748, s749, 1555);
+                panic(s756, s757, 1576);
                 break;
             }
             }
         }
         return false;
     }
-void sa_create_match_statement_rhs(Variable_Decl_Node* var_decl, Field* field, Expression* subject_rhs, bool needs_deref)
+void sa_create_match_statement_rhs(Variable_Decl_Node* var_decl, Field* field, Expression* subject_rhs, bool needs_deref, bool by_value)
     {
         Expression lhs_tmp = subject_rhs[0];
         Expression* lhs = calloc(1, sizeof(Expression));
@@ -8759,7 +8972,7 @@ void sa_create_match_statement_rhs(Variable_Decl_Node* var_decl, Field* field, E
         sb_push_int(&sb, field->tag);
         string tag_name = sb_to_string(&sb);
         sb_free(&sb);
-        Token tag_token_tmp = create_token((0 - 1), (0 - 1), tag_name, s750);
+        Token tag_token_tmp = create_token((0 - 1), (0 - 1), tag_name, s758);
         Token* tag_token = calloc(1, sizeof(Token));
         memcpy(tag_token, &tag_token_tmp, sizeof(Token));
         Variable_Node tag = (Variable_Node){tag_token,true};
@@ -8770,11 +8983,18 @@ void sa_create_match_statement_rhs(Variable_Decl_Node* var_decl, Field* field, E
         Expression bin_expr_tmp = (Expression){._tag = 0,._0=bin};
         Expression* bin_expr = calloc(1, sizeof(Expression));
         memcpy(bin_expr, &bin_expr_tmp, sizeof(Expression));
-        Unary_Node unary = (Unary_Node){OP_REFERENCE,bin_expr,0};
-        Expression* final_expr = calloc(1, sizeof(Expression));
-        Expression final_expr_tmp = (Expression){._tag = 5,._5=unary};
-        memcpy(final_expr, &final_expr_tmp, sizeof(Expression));
-        (var_decl->rhs = final_expr);
+        if (by_value)
+        {
+            (var_decl->rhs = bin_expr);
+        }
+        else
+        {
+            Unary_Node unary = (Unary_Node){OP_REFERENCE,bin_expr,0};
+            Expression* final_expr = calloc(1, sizeof(Expression));
+            Expression final_expr_tmp = (Expression){._tag = 5,._5=unary};
+            memcpy(final_expr, &final_expr_tmp, sizeof(Expression));
+            (var_decl->rhs = final_expr);
+        }
     }
 void sa_add_statement_to_match_blocks(Ast* ast, Match_Node* m, Type_Choice* choice_type)
     {
@@ -8785,21 +9005,46 @@ void sa_add_statement_to_match_blocks(Ast* ast, Match_Node* m, Type_Choice* choi
             Field field = m->fields[i];
             Block_Node* current_block = &m->blocks[i];
             unsigned int current_scope_id = current_block->scope;
-            bool exists = sa_check_custom_type_exists(ast, field.name);
-            if (!exists)
-            {
-                compile_error(field.name, s751, s752, 1623);
-            }
-            Type_Custom var_type_custom = (Type_Custom){field.name,0};
             Type var_type = {0};
-            Type* inner = calloc(1, sizeof(Type));
-            Type inner_tmp = (Type){._tag = 7,._7=var_type_custom};
-            memcpy(inner, &inner_tmp, sizeof(Type));
-            Type_Pointer var_type_pointer = (Type_Pointer){inner};
-            Type tmp = (Type){._tag = 1,._1=var_type_pointer};
-            (var_type = tmp);
+            bool by_value = false;
+            if (choice_type->is_variadic)
+            {
+                (by_value = true);
+                Token* field_name_tok = field.name;
+                Type* payload_type = 0;
+                for(int j = 0;
+(j < array_size(choice_type->fields));(j = (j + 1)))
+                {
+                    Field* cf = &choice_type->fields[j];
+                    Token* cf_name = cf->name;
+                    if (strcmp(cf_name->tok, field_name_tok->tok))
+                    {
+                        (payload_type = &cf->type_name);
+                    }
+                }
+                if ((payload_type == 0))
+                {
+                    compile_error(field.name, s759, s760, 1658);
+                }
+                (var_type = payload_type[0]);
+            }
+            else
+            {
+                bool exists = sa_check_custom_type_exists(ast, field.name);
+                if (!exists)
+                {
+                    compile_error(field.name, s761, s762, 1665);
+                }
+                Type_Custom var_type_custom = (Type_Custom){field.name,0};
+                Type* inner = calloc(1, sizeof(Type));
+                Type inner_tmp = (Type){._tag = 7,._7=var_type_custom};
+                memcpy(inner, &inner_tmp, sizeof(Type));
+                Type_Pointer var_type_pointer = (Type_Pointer){inner};
+                Type tmp = (Type){._tag = 1,._1=var_type_pointer};
+                (var_type = tmp);
+            }
             Variable_Decl_Node var_decl = (Variable_Decl_Node){subject->symbol,0,var_type,false};
-            sa_create_match_statement_rhs(&var_decl, &field, subject->rhs, m->needs_deref);
+            sa_create_match_statement_rhs(&var_decl, &field, subject->rhs, m->needs_deref, by_value);
             Decl_Node decl = (Decl_Node){._tag = 0,._0=var_decl};
             Statement stmt_tmp = (Statement){._tag = 1,._1=decl};
             Statement* stmt = calloc(1, sizeof(Statement));
@@ -8853,7 +9098,7 @@ void sa_walk_statement(State* s, Statement* statement_)
         }
         case 5: {
             Reserve_Statement* st = &statement->_5;
-            panic(s753, s754, 1680);
+            panic(s763, s764, 1719);
             break;
         }
         }
@@ -8916,7 +9161,7 @@ void sa_walk_expression_statement_with_block(State* s, Expression_Statement_With
             switch(subject_type_container->_tag) {
             case 0: {
                 Type_Builtin* subject_type = &subject_type_container->_0;
-                panic(s755, s756, 1747);
+                panic(s765, s766, 1786);
                 break;
             }
             case 1: {
@@ -8929,27 +9174,27 @@ void sa_walk_expression_statement_with_block(State* s, Expression_Statement_With
             }
             case 2: {
                 Type_Proc* subject_type = &subject_type_container->_2;
-                panic(s757, s758, 1754);
+                panic(s767, s768, 1793);
                 break;
             }
             case 3: {
                 Type_Array* subject_type = &subject_type_container->_3;
-                panic(s759, s760, 1755);
+                panic(s769, s770, 1794);
                 break;
             }
             case 4: {
                 Type_Dynamic_Array* subject_type = &subject_type_container->_4;
-                panic(s761, s762, 1756);
+                panic(s771, s772, 1795);
                 break;
             }
             case 5: {
                 Type_Choice* subject_type = &subject_type_container->_5;
-                panic(s763, s764, 1757);
+                panic(s773, s774, 1796);
                 break;
             }
             case 6: {
                 Type_Custom_Decl* subject_type = &subject_type_container->_6;
-                panic(s765, s766, 1758);
+                panic(s775, s776, 1797);
                 break;
             }
             case 7: {
@@ -8960,18 +9205,53 @@ void sa_walk_expression_statement_with_block(State* s, Expression_Statement_With
             }
             case 8: {
                 Type_Unknown* subject_type = &subject_type_container->_8;
-                unreachable(s767, s768, 1764);
+                unreachable(s777, s778, 1803);
                 break;
             }
             }
-            assert(((choice_type != 0) && (subject_type_def != 0)), s769, s770, 1769);
+            assert(((choice_type != 0) && (subject_type_def != 0)), s779, s780, 1808);
+            if (choice_type->is_variadic)
+            {
+                for(int i = 0;
+(i < array_size(eswb->fields));(i = (i + 1)))
+                {
+                    Field* arm_field = &eswb->fields[i];
+                    Token* arm_name = arm_field->name;
+                    bool found_arm = false;
+                    for(int j = 0;
+(j < array_size(choice_type->fields));(j = (j + 1)))
+                    {
+                        Field* cf = &choice_type->fields[j];
+                        Token* cf_name = cf->name;
+                        if (strcmp(cf_name->tok, arm_name->tok))
+                        {
+                            (found_arm = true);
+                        }
+                    }
+                    if (!found_arm)
+                    {
+                        Type* arm_type = variant_type_from_label(s, arm_name);
+                        if ((arm_type == 0))
+                        {
+                            compile_error(arm_name, s781, s782, 1824);
+                        }
+                        int new_tag = array_size(choice_type->fields);
+                        Field new_field = (Field){arm_name,arm_type[0],new_tag};
+                        array_append(choice_type->fields, new_field);
+                    }
+                }
+            }
             if ((array_size(eswb->blocks) != array_size(choice_type->fields)))
             {
-                compile_error(eswb->token, s771, s772, 1771);
+                if (choice_type->is_variadic)
+                {
+                    compile_error(eswb->token, s783, s784, 1834);
+                }
+                compile_error(eswb->token, s785, s786, 1836);
             }
             if ((array_size(eswb->fields) != array_size(choice_type->fields)))
             {
-                compile_error(eswb->token, s773, s774, 1777);
+                compile_error(eswb->token, s787, s788, 1842);
             }
             for(int i = 0;
 (i < array_size(eswb->fields));(i = (i + 1)))
@@ -8992,7 +9272,7 @@ void sa_walk_expression_statement_with_block(State* s, Expression_Statement_With
                 }
                 if (!found)
                 {
-                    compile_error(field_name, s775, s776, 1793);
+                    compile_error(field_name, s789, s790, 1858);
                 }
             }
             sa_add_statement_to_match_blocks(ast, eswb, choice_type);
@@ -9030,8 +9310,8 @@ void sa_check_call_result_is_used(State* s, Expression* expr)
             Type* builtin = get_builtin_proc_type(name);
             if (((var_decl == 0) && (builtin == 0)))
             {
-                printf(s777.ptr, name.ptr);
-                panic(s778, s779, 1822);
+                printf(s791.ptr, name.ptr);
+                panic(s792, s793, 1887);
             }
             else
 if (((var_decl == 0) && (builtin != 0)))
@@ -9094,7 +9374,7 @@ if (((var_decl == 0) && (builtin != 0)))
             if (((ret_type != 0) && !is_void))
             {
                 string filename = name_tok->filename;
-                printf(s780.ptr, filename.ptr, name_tok->y, name_tok->x, name.ptr);
+                printf(s794.ptr, filename.ptr, name_tok->y, name_tok->x, name.ptr);
             }
             break;
         }
@@ -9167,7 +9447,566 @@ void sa_walk_block(State* s, Block_Node* block)
             }
             case 5: {
                 Reserve_Statement* st = &statement->_5;
-                panic(s781, s782, 1903);
+                panic(s795, s796, 1968);
+                break;
+            }
+            }
+        }
+    }
+Type* normalize_variadic_type(Type* t)
+    {
+        if ((t == 0))
+        {
+            return 0;
+        }
+        Type* resolved_ret = 0;
+        switch(t->_tag) {
+        case 8: {
+            Type_Unknown* tt = &t->_8;
+            if (tt->resolved)
+            {
+                (resolved_ret = normalize_variadic_type(tt->type_));
+            }
+            break;
+        }
+        case 0: {
+            Type_Builtin* tt = &t->_0;
+            break;
+        }
+        case 1: {
+            Type_Pointer* tt = &t->_1;
+            break;
+        }
+        case 2: {
+            Type_Proc* tt = &t->_2;
+            break;
+        }
+        case 3: {
+            Type_Array* tt = &t->_3;
+            break;
+        }
+        case 4: {
+            Type_Dynamic_Array* tt = &t->_4;
+            break;
+        }
+        case 5: {
+            Type_Choice* tt = &t->_5;
+            break;
+        }
+        case 6: {
+            Type_Custom_Decl* tt = &t->_6;
+            break;
+        }
+        case 7: {
+            Type_Custom* tt = &t->_7;
+            break;
+        }
+        }
+        if ((resolved_ret != 0))
+        {
+            return resolved_ret;
+        }
+        return t;
+    }
+string variant_label_from_type(Type* t)
+    {
+        Type* nt = normalize_variadic_type(t);
+        if ((nt == 0))
+        {
+            return s797;
+        }
+        string label = s798;
+        switch(nt->_tag) {
+        case 0: {
+            Type_Builtin* tt = &nt->_0;
+            unsigned char kind = tt->kind;
+            if ((kind == TYPE_U8))
+            {
+                (label = s799);
+            }
+            else
+if ((kind == TYPE_U16))
+            {
+                (label = s800);
+            }
+            else
+if ((kind == TYPE_U32))
+            {
+                (label = s801);
+            }
+            else
+if ((kind == TYPE_U64))
+            {
+                (label = s802);
+            }
+            else
+if ((kind == TYPE_I8))
+            {
+                (label = s803);
+            }
+            else
+if ((kind == TYPE_I16))
+            {
+                (label = s804);
+            }
+            else
+if ((kind == TYPE_I32))
+            {
+                (label = s805);
+            }
+            else
+if ((kind == TYPE_I64))
+            {
+                (label = s806);
+            }
+            else
+if ((kind == TYPE_BOOL))
+            {
+                (label = s807);
+            }
+            else
+if ((kind == TYPE_STRING))
+            {
+                (label = s808);
+            }
+            else
+if ((kind == TYPE_VOID_PTR))
+            {
+                (label = s809);
+            }
+            break;
+        }
+        case 7: {
+            Type_Custom* tt = &nt->_7;
+            Token* name_tok = tt->name;
+            (label = name_tok->tok);
+            break;
+        }
+        case 1: {
+            Type_Pointer* tt = &nt->_1;
+            break;
+        }
+        case 2: {
+            Type_Proc* tt = &nt->_2;
+            break;
+        }
+        case 3: {
+            Type_Array* tt = &nt->_3;
+            break;
+        }
+        case 4: {
+            Type_Dynamic_Array* tt = &nt->_4;
+            break;
+        }
+        case 5: {
+            Type_Choice* tt = &nt->_5;
+            break;
+        }
+        case 6: {
+            Type_Custom_Decl* tt = &nt->_6;
+            break;
+        }
+        case 8: {
+            Type_Unknown* tt = &nt->_8;
+            break;
+        }
+        }
+        return label;
+    }
+Type* variant_type_from_label(State* s, Token* label)
+    {
+        string name = label->tok;
+        if (strcmp(name, s810))
+        {
+            return create_type_builtin(TYPE_U8);
+        }
+        else
+if (strcmp(name, s811))
+        {
+            return create_type_builtin(TYPE_U16);
+        }
+        else
+if (strcmp(name, s812))
+        {
+            return create_type_builtin(TYPE_U32);
+        }
+        else
+if (strcmp(name, s813))
+        {
+            return create_type_builtin(TYPE_U64);
+        }
+        else
+if (strcmp(name, s814))
+        {
+            return create_type_builtin(TYPE_I8);
+        }
+        else
+if (strcmp(name, s815))
+        {
+            return create_type_builtin(TYPE_I16);
+        }
+        else
+if (strcmp(name, s816))
+        {
+            return create_type_builtin(TYPE_I32);
+        }
+        else
+if (strcmp(name, s817))
+        {
+            return create_type_builtin(TYPE_I64);
+        }
+        else
+if (strcmp(name, s818))
+        {
+            return create_type_builtin(TYPE_BOOL);
+        }
+        else
+if (strcmp(name, s819))
+        {
+            return create_type_builtin(TYPE_STRING);
+        }
+        else
+if (strcmp(name, s820))
+        {
+            return create_type_builtin(TYPE_VOID_PTR);
+        }
+        Type* decl = lookup_type(s, label);
+        if ((decl != 0))
+        {
+            bool good = false;
+            switch(decl->_tag) {
+            case 6: {
+                Type_Custom_Decl* d = &decl->_6;
+                (good = true);
+                break;
+            }
+            case 5: {
+                Type_Choice* d = &decl->_5;
+                (good = true);
+                break;
+            }
+            case 0: {
+                Type_Builtin* d = &decl->_0;
+                break;
+            }
+            case 1: {
+                Type_Pointer* d = &decl->_1;
+                break;
+            }
+            case 2: {
+                Type_Proc* d = &decl->_2;
+                break;
+            }
+            case 3: {
+                Type_Array* d = &decl->_3;
+                break;
+            }
+            case 4: {
+                Type_Dynamic_Array* d = &decl->_4;
+                break;
+            }
+            case 7: {
+                Type_Custom* d = &decl->_7;
+                break;
+            }
+            case 8: {
+                Type_Unknown* d = &decl->_8;
+                break;
+            }
+            }
+            if (good)
+            {
+                return construct_type_custom(label);
+            }
+        }
+        return 0;
+    }
+int get_or_add_variadic_variant(State* s, Type_Choice* ct, Type* arg_type, Token* err_tok)
+    {
+        string label = variant_label_from_type(arg_type);
+        if ((label.length == 0))
+        {
+            compile_error(err_tok, s821, s822, 2100);
+            return (0 - 1);
+        }
+        for(int i = 0;
+(i < array_size(ct->fields));(i = (i + 1)))
+        {
+            Field* f = &ct->fields[i];
+            Token* fname = f->name;
+            if (strcmp(fname->tok, label))
+            {
+                return f->tag;
+            }
+        }
+        Token tok_tmp = create_token((0 - 1), (0 - 1), label, s823);
+        Token* label_tok = calloc(1, sizeof(Token));
+        memcpy(label_tok, &tok_tmp, sizeof(Token));
+        int new_tag = array_size(ct->fields);
+        Type* norm_type = normalize_variadic_type(arg_type);
+        Field new_field = (Field){label_tok,norm_type[0],new_tag};
+        array_append(ct->fields, new_field);
+        return new_tag;
+    }
+Type* sa_handle_variadic_call(State* s, Call_Node* e, Variable_Decl_Node* proc_decl, Token* name_tok)
+    {
+        Type_Proc* proc_type = 0;
+        switch(proc_decl->var_type._tag) {
+        case 2: {
+            Type_Proc* pt = &proc_decl->var_type._2;
+            (proc_type = pt);
+            break;
+        }
+        case 0: {
+            Type_Builtin* pt = &proc_decl->var_type._0;
+            break;
+        }
+        case 1: {
+            Type_Pointer* pt = &proc_decl->var_type._1;
+            break;
+        }
+        case 3: {
+            Type_Array* pt = &proc_decl->var_type._3;
+            break;
+        }
+        case 4: {
+            Type_Dynamic_Array* pt = &proc_decl->var_type._4;
+            break;
+        }
+        case 5: {
+            Type_Choice* pt = &proc_decl->var_type._5;
+            break;
+        }
+        case 6: {
+            Type_Custom_Decl* pt = &proc_decl->var_type._6;
+            break;
+        }
+        case 7: {
+            Type_Custom* pt = &proc_decl->var_type._7;
+            break;
+        }
+        case 8: {
+            Type_Unknown* pt = &proc_decl->var_type._8;
+            break;
+        }
+        }
+        if ((proc_type == 0))
+        {
+            panic(s824, s825, 2134);
+        }
+        Variable_Decl_Node* proc_args = proc_type->args;
+        int fixed_count = array_size(proc_args);
+        int call_count = array_size(e->args);
+        if ((call_count < fixed_count))
+        {
+            compile_error(name_tok, s826, s827, 2140);
+        }
+        Token* choice_tok = proc_type->variadic_choice_name;
+        Type* choice_def = lookup_type(s, choice_tok);
+        if ((choice_def == 0))
+        {
+            panic(s828, s829, 2145);
+        }
+        Type_Choice* ct = get_type_choice_inner(choice_def);
+        (e->variadic_choice_name = choice_tok);
+        (e->variadic_fixed_count = fixed_count);
+        (e->variadic_tags = array_new(int));
+        for(int i = 0;
+(i < fixed_count);(i = (i + 1)))
+        {
+            Expression* fixed_arg = &e->args[i];
+            match_expression(s, fixed_arg);
+        }
+        for(int i = fixed_count;
+(i < call_count);(i = (i + 1)))
+        {
+            Expression* varg = &e->args[i];
+            Type* arg_type = match_expression(s, varg);
+            if ((arg_type == 0))
+            {
+                compile_error(name_tok, s830, s831, 2159);
+            }
+            int tag = get_or_add_variadic_variant(s, ct, arg_type, name_tok);
+            array_append(e->variadic_tags, tag);
+        }
+        return get_proc_return_type(proc_decl);
+    }
+void register_variadic_proc_types(State* s)
+    {
+        Ast* ast = s->ast;
+        Block_Node* rb = &ast->root_block;
+        for(int i = 0;
+(i < array_size(rb->statements));(i = (i + 1)))
+        {
+            Statement* stmt = &rb->statements[i];
+            switch(stmt->_tag) {
+            case 1: {
+                Decl_Node* st = &stmt->_1;
+                Decl_Node* decl = st;
+                switch(decl->_tag) {
+                case 0: {
+                    Variable_Decl_Node* d = &decl->_0;
+                    Type* vtype = &d->var_type;
+                    switch(vtype->_tag) {
+                    case 2: {
+                        Type_Proc* vt = &vtype->_2;
+                        if (vt->is_variadic)
+                        {
+                            Token* choice_tok = vt->variadic_choice_name;
+                            Type* existing = lookup_type(s, choice_tok);
+                            if ((existing == 0))
+                            {
+                                Field* fields = array_new(Field);
+                                Attribute* attrs = array_new(Attribute);
+                                Type_Choice choice_decl = (Type_Choice){choice_tok,fields,attrs,true};
+                                Type choice_wrapped = (Type){._tag = 5,._5=choice_decl};
+                                array_append(ast->types, choice_wrapped);
+                            }
+                        }
+                        break;
+                    }
+                    case 0: {
+                        Type_Builtin* vt = &vtype->_0;
+                        break;
+                    }
+                    case 1: {
+                        Type_Pointer* vt = &vtype->_1;
+                        break;
+                    }
+                    case 3: {
+                        Type_Array* vt = &vtype->_3;
+                        break;
+                    }
+                    case 4: {
+                        Type_Dynamic_Array* vt = &vtype->_4;
+                        break;
+                    }
+                    case 5: {
+                        Type_Choice* vt = &vtype->_5;
+                        break;
+                    }
+                    case 6: {
+                        Type_Custom_Decl* vt = &vtype->_6;
+                        break;
+                    }
+                    case 7: {
+                        Type_Custom* vt = &vtype->_7;
+                        break;
+                    }
+                    case 8: {
+                        Type_Unknown* vt = &vtype->_8;
+                        break;
+                    }
+                    }
+                    break;
+                }
+                }
+                break;
+            }
+            case 0: {
+                Expression_Statement* st = &stmt->_0;
+                break;
+            }
+            case 2: {
+                Return_Node* st = &stmt->_2;
+                break;
+            }
+            case 3: {
+                Continue_Node* st = &stmt->_3;
+                break;
+            }
+            case 4: {
+                Break_Node* st = &stmt->_4;
+                break;
+            }
+            case 5: {
+                Reserve_Statement* st = &stmt->_5;
+                break;
+            }
+            }
+        }
+    }
+void walk_variadic_bodies(State* s)
+    {
+        Ast* ast = s->ast;
+        Block_Node* rb = &ast->root_block;
+        for(int i = 0;
+(i < array_size(rb->statements));(i = (i + 1)))
+        {
+            Statement* stmt = &rb->statements[i];
+            switch(stmt->_tag) {
+            case 1: {
+                Decl_Node* st = &stmt->_1;
+                Decl_Node* decl = st;
+                switch(decl->_tag) {
+                case 0: {
+                    Variable_Decl_Node* d = &decl->_0;
+                    Type* vtype = &d->var_type;
+                    switch(vtype->_tag) {
+                    case 2: {
+                        Type_Proc* vt = &vtype->_2;
+                        if ((vt->is_variadic && (vt->block != 0)))
+                        {
+                            sa_walk_block(s, vt->block);
+                        }
+                        break;
+                    }
+                    case 0: {
+                        Type_Builtin* vt = &vtype->_0;
+                        break;
+                    }
+                    case 1: {
+                        Type_Pointer* vt = &vtype->_1;
+                        break;
+                    }
+                    case 3: {
+                        Type_Array* vt = &vtype->_3;
+                        break;
+                    }
+                    case 4: {
+                        Type_Dynamic_Array* vt = &vtype->_4;
+                        break;
+                    }
+                    case 5: {
+                        Type_Choice* vt = &vtype->_5;
+                        break;
+                    }
+                    case 6: {
+                        Type_Custom_Decl* vt = &vtype->_6;
+                        break;
+                    }
+                    case 7: {
+                        Type_Custom* vt = &vtype->_7;
+                        break;
+                    }
+                    case 8: {
+                        Type_Unknown* vt = &vtype->_8;
+                        break;
+                    }
+                    }
+                    break;
+                }
+                }
+                break;
+            }
+            case 0: {
+                Expression_Statement* st = &stmt->_0;
+                break;
+            }
+            case 2: {
+                Return_Node* st = &stmt->_2;
+                break;
+            }
+            case 3: {
+                Continue_Node* st = &stmt->_3;
+                break;
+            }
+            case 4: {
+                Break_Node* st = &stmt->_4;
+                break;
+            }
+            case 5: {
+                Reserve_Statement* st = &stmt->_5;
                 break;
             }
             }
@@ -9176,7 +10015,9 @@ void sa_walk_block(State* s, Block_Node* block)
 void start_analysis(Ast* ast)
     {
         State s = (State){0,ast};
+        register_variadic_proc_types(&s);
         sa_walk_block(&s, &ast->root_block);
+        walk_variadic_bodies(&s);
     }
 void generate_types(Generator* g)
     {
@@ -9187,67 +10028,67 @@ void generate_types(Generator* g)
             switch(new_type._tag) {
             case 0: {
                 Type_Builtin* t = &new_type._0;
-                unreachable(s783, s784, 24);
+                unreachable(s832, s833, 26);
                 break;
             }
             case 1: {
                 Type_Pointer* t = &new_type._1;
-                unreachable(s785, s786, 27);
+                unreachable(s834, s835, 29);
                 break;
             }
             case 2: {
                 Type_Proc* t = &new_type._2;
-                unreachable(s787, s788, 30);
+                unreachable(s836, s837, 32);
                 break;
             }
             case 3: {
                 Type_Array* t = &new_type._3;
-                unreachable(s789, s790, 33);
+                unreachable(s838, s839, 35);
                 break;
             }
             case 4: {
                 Type_Dynamic_Array* t = &new_type._4;
-                unreachable(s791, s792, 36);
+                unreachable(s840, s841, 38);
                 break;
             }
             case 5: {
                 Type_Choice* t = &new_type._5;
                 if ((array_size(t->attributes) > 0))
                 {
-                    todo(s793, s794, 40);
+                    todo(s842, s843, 42);
                 }
-                sb_push_str(g->output, s795);
+                sb_push_str(g->output, s844);
                 Token* struct_name = t->name;
                 string struct_name_str = struct_name->tok;
                 sb_push_str(g->output, struct_name_str);
                 sb_push(g->output, 32);
                 sb_push_str(g->output, struct_name_str);
-                sb_push_str(g->output, s796);
+                sb_push_str(g->output, s845);
                 break;
             }
             case 6: {
                 Type_Custom_Decl* t = &new_type._6;
                 if ((array_size(t->attributes) > 0))
                 {
-                    todo(s797, s798, 53);
+                    todo(s846, s847, 55);
                 }
-                sb_push_str(g->output, s799);
+                sb_push_str(g->output, s848);
                 Token* struct_name = t->name;
                 string struct_name_str = struct_name->tok;
                 sb_push_str(g->output, struct_name_str);
                 sb_push(g->output, 32);
                 sb_push_str(g->output, struct_name_str);
-                sb_push_str(g->output, s800);
+                sb_push_str(g->output, s849);
                 break;
             }
             case 7: {
                 Type_Custom* t = &new_type._7;
-                unreachable(s801, s802, 64);
+                unreachable(s850, s851, 66);
                 break;
             }
             case 8: {
                 Type_Unknown* t = &new_type._8;
-                unreachable(s803, s804, 67);
+                unreachable(s852, s853, 69);
                 break;
             }
             }
@@ -9259,45 +10100,45 @@ void generate_types(Generator* g)
             switch(new_type._tag) {
             case 0: {
                 Type_Builtin* t = &new_type._0;
-                unreachable(s805, s806, 76);
+                unreachable(s854, s855, 78);
                 break;
             }
             case 1: {
                 Type_Pointer* t = &new_type._1;
-                unreachable(s807, s808, 79);
+                unreachable(s856, s857, 81);
                 break;
             }
             case 2: {
                 Type_Proc* t = &new_type._2;
-                unreachable(s809, s810, 82);
+                unreachable(s858, s859, 84);
                 break;
             }
             case 3: {
                 Type_Array* t = &new_type._3;
-                unreachable(s811, s812, 85);
+                unreachable(s860, s861, 87);
                 break;
             }
             case 4: {
                 Type_Dynamic_Array* t = &new_type._4;
-                unreachable(s813, s814, 88);
+                unreachable(s862, s863, 90);
                 break;
             }
             case 5: {
                 Type_Choice* t = &new_type._5;
                 if ((array_size(t->attributes) > 0))
                 {
-                    todo(s815, s816, 92);
+                    todo(s864, s865, 94);
                 }
-                sb_push_str(g->output, s817);
+                sb_push_str(g->output, s866);
                 Token* choice_name = t->name;
                 string choice_name_str = choice_name->tok;
                 sb_push_str(g->output, choice_name_str);
-                sb_push_str(g->output, s818);
+                sb_push_str(g->output, s867);
                 (g->indentation_level = (g->indentation_level + 1));
                 output_indentations(g);
-                sb_push_str(g->output, s819);
+                sb_push_str(g->output, s868);
                 output_indentations(g);
-                sb_push_str(g->output, s820);
+                sb_push_str(g->output, s869);
                 (g->indentation_level = (g->indentation_level + 1));
                 for(int i = 0;
 (i < array_size(t->fields));(i = (i + 1)))
@@ -9307,28 +10148,28 @@ void generate_types(Generator* g)
                     string c_type = get_c_type(field.type_name, false);
                     Token* field_name = field.name;
                     sb_push_str(g->output, c_type);
-                    sb_push_str(g->output, s821);
+                    sb_push_str(g->output, s870);
                     sb_push_int(g->output, i);
-                    sb_push_str(g->output, s822);
+                    sb_push_str(g->output, s871);
                 }
                 (g->indentation_level = (g->indentation_level - 1));
                 output_indentations(g);
-                sb_push_str(g->output, s823);
+                sb_push_str(g->output, s872);
                 (g->indentation_level = (g->indentation_level - 1));
-                sb_push_str(g->output, s824);
+                sb_push_str(g->output, s873);
                 break;
             }
             case 6: {
                 Type_Custom_Decl* t = &new_type._6;
                 if ((array_size(t->attributes) > 0))
                 {
-                    todo(s825, s826, 124);
+                    todo(s874, s875, 126);
                 }
-                sb_push_str(g->output, s827);
+                sb_push_str(g->output, s876);
                 Token* struct_name = t->name;
                 string struct_name_str = struct_name->tok;
                 sb_push_str(g->output, struct_name_str);
-                sb_push_str(g->output, s828);
+                sb_push_str(g->output, s877);
                 (g->indentation_level = (g->indentation_level + 1));
                 for(int i = 0;
 (i < array_size(t->fields));(i = (i + 1)))
@@ -9340,20 +10181,20 @@ void generate_types(Generator* g)
                     sb_push_str(g->output, c_type);
                     sb_push(g->output, 32);
                     sb_push_str(g->output, field_name->tok);
-                    sb_push_str(g->output, s829);
+                    sb_push_str(g->output, s878);
                 }
                 (g->indentation_level = (g->indentation_level - 1));
-                sb_push_str(g->output, s830);
+                sb_push_str(g->output, s879);
                 break;
             }
             case 7: {
                 Type_Custom* t = &new_type._7;
-                unreachable(s831, s832, 146);
+                unreachable(s880, s881, 148);
                 break;
             }
             case 8: {
                 Type_Unknown* t = &new_type._8;
-                unreachable(s833, s834, 149);
+                unreachable(s882, s883, 151);
                 break;
             }
             }
@@ -9361,17 +10202,17 @@ void generate_types(Generator* g)
     }
 void write_start(Generator* g)
     {
-        sb_push_str(g->output, s835);
-        sb_push_str(g->output, s836);
-        sb_push_str(g->output, s837);
-        sb_push_str(g->output, s838);
-        sb_push_str(g->output, s839);
-        sb_push_str(g->output, s840);
-        sb_push_str(g->output, s841);
-        sb_push_str(g->output, s842);
-        sb_push_str(g->output, s843);
-        sb_push_str(g->output, s844);
-        sb_push_str(g->output, s845);
+        sb_push_str(g->output, s884);
+        sb_push_str(g->output, s885);
+        sb_push_str(g->output, s886);
+        sb_push_str(g->output, s887);
+        sb_push_str(g->output, s888);
+        sb_push_str(g->output, s889);
+        sb_push_str(g->output, s890);
+        sb_push_str(g->output, s891);
+        sb_push_str(g->output, s892);
+        sb_push_str(g->output, s893);
+        sb_push_str(g->output, s894);
         string cel_main_call;
         generate_types(g);
         for(int i = 0;
@@ -9383,22 +10224,22 @@ void write_start(Generator* g)
                 continue;
             }
             Token* procedure_name = procedure->name;
-            if (strcmp(procedure_name->tok, s846))
+            if (strcmp(procedure_name->tok, s895))
             {
                 String_Builder sb_sig = {0};
                 String_Builder sb_call = {0};
                 int arg_count = array_size(procedure->args);
-                sb_push_str(&sb_sig, s847);
-                sb_push_str(&sb_call, s848);
+                sb_push_str(&sb_sig, s896);
+                sb_push_str(&sb_call, s897);
                 for(int j = 0;
 (j < arg_count);(j = (j + 1)))
                 {
                     Variable_Decl_Node* main_arg = &procedure->args[j];
                     Token* main_arg_sym = main_arg->symbol;
                     string main_arg_type = get_c_type(main_arg->var_type, false);
-                    if (strcmp(main_arg_sym->tok, s849))
+                    if (strcmp(main_arg_sym->tok, s898))
                     {
-                        (main_arg_type = s850);
+                        (main_arg_type = s899);
                     }
                     sb_push_str(&sb_sig, main_arg_type);
                     sb_push(&sb_sig, 32);
@@ -9406,15 +10247,15 @@ void write_start(Generator* g)
                     sb_push_str(&sb_call, main_arg_sym->tok);
                     if ((j != (arg_count - 1)))
                     {
-                        sb_push_str(&sb_sig, s851);
-                        sb_push_str(&sb_call, s852);
+                        sb_push_str(&sb_sig, s900);
+                        sb_push_str(&sb_call, s901);
                     }
                 }
                 sb_push(&sb_sig, 41);
-                sb_push_str(&sb_call, s853);
+                sb_push_str(&sb_call, s902);
                 (g->main_declaration = sb_to_string(&sb_sig));
                 sb_push_str(g->output, g->main_declaration);
-                sb_push_str(g->output, s854);
+                sb_push_str(g->output, s903);
                 (cel_main_call = sb_to_string(&sb_call));
                 continue;
             }
@@ -9422,7 +10263,7 @@ void write_start(Generator* g)
             sb_push_str(g->output, attr_string);
             if ((procedure->return_type == 0))
             {
-                sb_push_str(g->output, s855);
+                sb_push_str(g->output, s904);
             }
             else
             {
@@ -9440,31 +10281,45 @@ void write_start(Generator* g)
                 walk_variable_decl(g, arg);
                 if ((i != (array_size(procedure->args) - 1)))
                 {
-                    sb_push_str(g->output, s856);
+                    sb_push_str(g->output, s905);
                 }
             }
-            sb_push_str(g->output, s857);
+            if (procedure->is_variadic)
+            {
+                if ((array_size(procedure->args) > 0))
+                {
+                    sb_push_str(g->output, s906);
+                }
+                Token* v_choice = procedure->variadic_choice_name;
+                Token* v_param = procedure->variadic_param;
+                sb_push_str(g->output, v_choice->tok);
+                sb_push_str(g->output, s907);
+                sb_push_str(g->output, v_param->tok);
+                sb_push_str(g->output, s908);
+                sb_push_str(g->output, v_param->tok);
+            }
+            sb_push_str(g->output, s909);
         }
         for(int i = 0;
 (i < array_size(g->strings));(i = (i + 1)))
         {
-            sb_push_str(g->output, s858);
+            sb_push_str(g->output, s910);
             string index = itostr(i);
             sb_push(g->output, 115);
             sb_push_str(g->output, index);
             String_Literal string_literal = g->strings[i];
             string str = string_literal.str;
-            sb_push_str(g->output, s859);
+            sb_push_str(g->output, s911);
             string length_str = itostr(str.length);
             sb_push_str(g->output, length_str);
-            sb_push_str(g->output, s860);
+            sb_push_str(g->output, s912);
             sb_push_str(g->output, length_str);
-            sb_push_str(g->output, s861);
+            sb_push_str(g->output, s913);
             for(int j = 0;
 (j < str.length);(j = (j + 1)))
             {
                 unsigned char ch = str.ptr[j];
-                sb_push_str(g->output, s862);
+                sb_push_str(g->output, s914);
                 if ((ch == 92))
                 {
                     sb_push(g->output, ch);
@@ -9481,52 +10336,52 @@ if ((ch == 39))
                 {
                     sb_push(g->output, ch);
                 }
-                sb_push_str(g->output, s863);
+                sb_push_str(g->output, s915);
                 if ((j < (str.length - 1)))
                 {
-                    sb_push_str(g->output, s864);
+                    sb_push_str(g->output, s916);
                 }
             }
-            sb_push_str(g->output, s865);
+            sb_push_str(g->output, s917);
         }
-        sb_push_str(g->output, s866);
+        sb_push_str(g->output, s918);
         sb_push_str(g->output, cel_main_call);
-        sb_push_str(g->output, s867);
+        sb_push_str(g->output, s919);
         write_runtime(g);
     }
 void compile(int _x)
     {
         int args_len = 7;
-        unsigned char* args[8] = {s868.ptr,s869.ptr,s870.ptr,s871.ptr,s872.ptr,s873.ptr,s874.ptr,0};
-        int res = run_process(s875, args);
+        unsigned char* args[8] = {s920.ptr,s921.ptr,s922.ptr,s923.ptr,s924.ptr,s925.ptr,s926.ptr,0};
+        int res = run_process(s927, args);
     }
 void output_indentations(Generator* g)
     {
         for(int i = 0;
 (i < g->indentation_level);(i = (i + 1)))
         {
-            sb_push_str(g->output, s876);
+            sb_push_str(g->output, s928);
         }
     }
 string get_attribute_string(Attribute* attribute)
     {
         if ((attribute->kind == ATTRIBUTE_EXTERN))
         {
-            return s877;
+            return s929;
         }
         else
 if ((attribute->kind == ATTRIBUTE_STATIC))
         {
-            return s878;
+            return s930;
         }
         else
 if ((attribute->kind == ATTRIBUTE_CONST))
         {
-            return s879;
+            return s931;
         }
         else
         {
-            unreachable(s880, s881, 305);
+            unreachable(s932, s933, 319);
         }
     }
 string attributes_to_string(Attribute* attributes)
@@ -9549,43 +10404,43 @@ string attributes_to_string(Attribute* attributes)
     }
 void write_runtime(Generator* g)
     {
-        sb_push_str(g->output, s882);
-        sb_push_str(g->output, s883);
-        sb_push_str(g->output, s884);
-        sb_push_str(g->output, s885);
-        sb_push_str(g->output, s886);
-        sb_push_str(g->output, s887);
-        sb_push_str(g->output, s888);
-        sb_push_str(g->output, s889);
-        sb_push_str(g->output, s890);
-        sb_push_str(g->output, s891);
-        sb_push_str(g->output, s892);
-        sb_push_str(g->output, s893);
-        sb_push_str(g->output, s894);
-        sb_push_str(g->output, s895);
-        sb_push_str(g->output, s896);
-        sb_push_str(g->output, s897);
-        sb_push_str(g->output, s898);
-        sb_push_str(g->output, s899);
-        sb_push_str(g->output, s900);
-        sb_push_str(g->output, s901);
-        sb_push_str(g->output, s902);
-        sb_push_str(g->output, s903);
-        sb_push_str(g->output, s904);
-        sb_push_str(g->output, s905);
-        sb_push_str(g->output, s906);
-        sb_push_str(g->output, s907);
-        sb_push_str(g->output, s908);
-        sb_push_str(g->output, s909);
-        sb_push_str(g->output, s910);
-        sb_push_str(g->output, s911);
-        sb_push_str(g->output, s912);
-        sb_push_str(g->output, s913);
-        sb_push_str(g->output, s914);
-        sb_push_str(g->output, s915);
-        sb_push_str(g->output, s916);
-        sb_push_str(g->output, s917);
-        sb_push_str(g->output, s918);
+        sb_push_str(g->output, s934);
+        sb_push_str(g->output, s935);
+        sb_push_str(g->output, s936);
+        sb_push_str(g->output, s937);
+        sb_push_str(g->output, s938);
+        sb_push_str(g->output, s939);
+        sb_push_str(g->output, s940);
+        sb_push_str(g->output, s941);
+        sb_push_str(g->output, s942);
+        sb_push_str(g->output, s943);
+        sb_push_str(g->output, s944);
+        sb_push_str(g->output, s945);
+        sb_push_str(g->output, s946);
+        sb_push_str(g->output, s947);
+        sb_push_str(g->output, s948);
+        sb_push_str(g->output, s949);
+        sb_push_str(g->output, s950);
+        sb_push_str(g->output, s951);
+        sb_push_str(g->output, s952);
+        sb_push_str(g->output, s953);
+        sb_push_str(g->output, s954);
+        sb_push_str(g->output, s955);
+        sb_push_str(g->output, s956);
+        sb_push_str(g->output, s957);
+        sb_push_str(g->output, s958);
+        sb_push_str(g->output, s959);
+        sb_push_str(g->output, s960);
+        sb_push_str(g->output, s961);
+        sb_push_str(g->output, s962);
+        sb_push_str(g->output, s963);
+        sb_push_str(g->output, s964);
+        sb_push_str(g->output, s965);
+        sb_push_str(g->output, s966);
+        sb_push_str(g->output, s967);
+        sb_push_str(g->output, s968);
+        sb_push_str(g->output, s969);
+        sb_push_str(g->output, s970);
     }
 void walk_proc(Generator* g, Type_Proc* proc_)
     {
@@ -9597,7 +10452,19 @@ void walk_proc(Generator* g, Type_Proc* proc_)
         {
             (name = proc_->new_name);
         }
-        if (strcmp(name->tok, s919))
+        bool prev_in_variadic = g->in_variadic_proc;
+        string prev_variadic_param = g->variadic_param_name;
+        if (proc_->is_variadic)
+        {
+            Token* vp_tok = proc_->variadic_param;
+            (g->in_variadic_proc = true);
+            (g->variadic_param_name = vp_tok->tok);
+        }
+        else
+        {
+            (g->in_variadic_proc = false);
+        }
+        if (strcmp(name->tok, s971))
         {
             sb_push_str(g->output, g->main_declaration);
         }
@@ -9613,10 +10480,10 @@ void walk_proc(Generator* g, Type_Proc* proc_)
             }
             else
             {
-                sb_push_str(g->output, s920);
+                sb_push_str(g->output, s972);
             }
             sb_push_str(g->output, name->tok);
-            sb_push_str(g->output, s921);
+            sb_push_str(g->output, s973);
             for(int i = 0;
 (i < array_size(proc_->args));(i = (i + 1)))
             {
@@ -9624,16 +10491,30 @@ void walk_proc(Generator* g, Type_Proc* proc_)
                 walk_variable_decl(g, arg);
                 if ((i != (array_size(proc_->args) - 1)))
                 {
-                    sb_push_str(g->output, s922);
+                    sb_push_str(g->output, s974);
                 }
+            }
+            if (proc_->is_variadic)
+            {
+                if ((array_size(proc_->args) > 0))
+                {
+                    sb_push_str(g->output, s975);
+                }
+                Token* v_choice = proc_->variadic_choice_name;
+                Token* v_param = proc_->variadic_param;
+                sb_push_str(g->output, v_choice->tok);
+                sb_push_str(g->output, s976);
+                sb_push_str(g->output, v_param->tok);
+                sb_push_str(g->output, s977);
+                sb_push_str(g->output, v_param->tok);
             }
             if ((proc_->block != 0))
             {
-                sb_push_str(g->output, s923);
+                sb_push_str(g->output, s978);
             }
             else
             {
-                sb_push_str(g->output, s924);
+                sb_push_str(g->output, s979);
             }
         }
         if ((proc_->block != 0))
@@ -9642,8 +10523,10 @@ void walk_proc(Generator* g, Type_Proc* proc_)
         }
         else
         {
-            sb_push_str(g->output, s925);
+            sb_push_str(g->output, s980);
         }
+        (g->in_variadic_proc = prev_in_variadic);
+        (g->variadic_param_name = prev_variadic_param);
     }
 string itostr(long i)
     {
@@ -9652,7 +10535,7 @@ string itostr(long i)
         int index = 0;
         if ((i == 0))
         {
-            return s926;
+            return s981;
         }
         while((i != 0))
         {
@@ -9683,11 +10566,11 @@ void walk_member_rhs(Generator* g, Expression* expr_)
                 walk_expression(g, e->lhs);
                 if (e->needs_ptr_deref)
                 {
-                    sb_push_str(g->output, s927);
+                    sb_push_str(g->output, s982);
                 }
                 else
                 {
-                    sb_push_str(g->output, s928);
+                    sb_push_str(g->output, s983);
                 }
                 walk_member_rhs(g, e->rhs);
             }
@@ -9745,153 +10628,153 @@ void walk_expression(Generator* g, Expression* expr_)
                 walk_expression(g, e->lhs);
                 if (e->needs_ptr_deref)
                 {
-                    sb_push_str(g->output, s929);
+                    sb_push_str(g->output, s984);
                 }
                 else
                 {
-                    sb_push_str(g->output, s930);
+                    sb_push_str(g->output, s985);
                 }
                 walk_member_rhs(g, e->rhs);
                 return;            }
-            sb_push_str(g->output, s931);
+            sb_push_str(g->output, s986);
             walk_expression(g, e->lhs);
             if ((e->op == OP_ADD))
             {
-                sb_push_str(g->output, s932);
+                sb_push_str(g->output, s987);
             }
             else
 if ((e->op == OP_SUB))
             {
-                sb_push_str(g->output, s933);
+                sb_push_str(g->output, s988);
             }
             else
 if ((e->op == OP_MUL))
             {
-                sb_push_str(g->output, s934);
+                sb_push_str(g->output, s989);
             }
             else
 if ((e->op == OP_DIV))
             {
-                sb_push_str(g->output, s935);
+                sb_push_str(g->output, s990);
             }
             else
 if ((e->op == OP_OR))
             {
-                sb_push_str(g->output, s936);
+                sb_push_str(g->output, s991);
             }
             else
 if ((e->op == OP_LOGICAL_OR))
             {
-                sb_push_str(g->output, s937);
+                sb_push_str(g->output, s992);
             }
             else
 if ((e->op == OP_LOGICAL_AND))
             {
-                sb_push_str(g->output, s938);
+                sb_push_str(g->output, s993);
             }
             else
 if ((e->op == OP_GT))
             {
-                sb_push_str(g->output, s939);
+                sb_push_str(g->output, s994);
             }
             else
 if ((e->op == OP_GTE))
             {
-                sb_push_str(g->output, s940);
+                sb_push_str(g->output, s995);
             }
             else
 if ((e->op == OP_LT))
             {
-                sb_push_str(g->output, s941);
+                sb_push_str(g->output, s996);
             }
             else
 if ((e->op == OP_LTE))
             {
-                sb_push_str(g->output, s942);
+                sb_push_str(g->output, s997);
             }
             else
 if ((e->op == OP_EQUAL))
             {
-                sb_push_str(g->output, s943);
+                sb_push_str(g->output, s998);
             }
             else
 if ((e->op == OP_NOT_EQUAL))
             {
-                sb_push_str(g->output, s944);
+                sb_push_str(g->output, s999);
             }
             else
 if ((e->op == OP_REFERENCE))
             {
-                sb_push_str(g->output, s945);
+                sb_push_str(g->output, s1000);
             }
             else
 if ((e->op == OP_ASSIGN))
             {
-                sb_push_str(g->output, s946);
+                sb_push_str(g->output, s1001);
             }
             else
 if ((e->op == OP_ACCESS))
             {
                 if (e->needs_ptr_deref)
                 {
-                    sb_push_str(g->output, s947);
+                    sb_push_str(g->output, s1002);
                 }
                 else
                 {
-                    sb_push_str(g->output, s948);
+                    sb_push_str(g->output, s1003);
                 }
             }
             else
 if ((e->op == OP_ARRAY_INDEX))
             {
-                unreachable(s949, s950, 522);
+                unreachable(s1004, s1005, 559);
             }
             else
 if ((e->op == OP_NOT))
             {
-                unreachable(s951, s952, 524);
+                unreachable(s1006, s1007, 561);
             }
             else
 if ((e->op == OP_AND))
             {
-                unreachable(s953, s954, 526);
+                unreachable(s1008, s1009, 563);
             }
             else
 if ((e->op == OP_LEFT_SHIFT))
             {
-                sb_push_str(g->output, s955);
+                sb_push_str(g->output, s1010);
             }
             else
 if ((e->op == OP_RIGHT_SHIFT))
             {
-                sb_push_str(g->output, s956);
+                sb_push_str(g->output, s1011);
             }
             else
 if ((e->op == OP_BITWISE_XOR))
             {
-                sb_push_str(g->output, s957);
+                sb_push_str(g->output, s1012);
             }
             else
 if ((e->op == OP_ADD_ASSIGN))
             {
-                sb_push_str(g->output, s958);
+                sb_push_str(g->output, s1013);
             }
             else
 if ((e->op == OP_SUB_ASSIGN))
             {
-                sb_push_str(g->output, s959);
+                sb_push_str(g->output, s1014);
             }
             else
 if ((e->op == OP_MOD))
             {
-                sb_push_str(g->output, s960);
+                sb_push_str(g->output, s1015);
             }
             else
             {
-                panic(s961, s962, 540);
+                panic(s1016, s1017, 577);
             }
             walk_expression(g, e->rhs);
-            sb_push_str(g->output, s963);
+            sb_push_str(g->output, s1018);
             break;
         }
         case 1: {
@@ -9914,18 +10797,110 @@ if ((e->op == OP_MOD))
             {
                 (str = e->new_name[0]);
             }
-            sb_push_str(g->output, str);
-            sb_push_str(g->output, s964);
-            for(int i = 0;
-(i < array_size(e->args));(i = (i + 1)))
+            if ((g->in_variadic_proc && (strcmp(str, s1019) && (array_size(e->args) == 1))))
             {
-                walk_expression(g, &e->args[i]);
-                if ((i != (array_size(e->args) - 1)))
-                {
-                    sb_push_str(g->output, s965);
+                Expression* first_arg = &e->args[0];
+                switch(first_arg->_tag) {
+                case 2: {
+                    Variable_Node* fa = &first_arg->_2;
+                    Token* sym_tok = fa->symbol;
+                    if (strcmp(sym_tok->tok, g->variadic_param_name))
+                    {
+                        sb_push_str(g->output, s1020);
+                        sb_push_str(g->output, g->variadic_param_name);
+                        return;                    }
+                    break;
+                }
+                case 0: {
+                    Binary_Node* fa = &first_arg->_0;
+                    break;
+                }
+                case 1: {
+                    Number_Node* fa = &first_arg->_1;
+                    break;
+                }
+                case 3: {
+                    Call_Node* fa = &first_arg->_3;
+                    break;
+                }
+                case 4: {
+                    String_Literal* fa = &first_arg->_4;
+                    break;
+                }
+                case 5: {
+                    Unary_Node* fa = &first_arg->_5;
+                    break;
+                }
+                case 6: {
+                    Struct_Init_Node* fa = &first_arg->_6;
+                    break;
+                }
+                case 7: {
+                    Array_Literal* fa = &first_arg->_7;
+                    break;
+                }
                 }
             }
-            sb_push_str(g->output, s966);
+            sb_push_str(g->output, str);
+            sb_push_str(g->output, s1021);
+            if ((e->variadic_choice_name != 0))
+            {
+                Token* choice_tok = e->variadic_choice_name;
+                string choice_name = choice_tok->tok;
+                int fixed_count = e->variadic_fixed_count;
+                int total_count = array_size(e->args);
+                for(int i = 0;
+(i < fixed_count);(i = (i + 1)))
+                {
+                    walk_expression(g, &e->args[i]);
+                    sb_push_str(g->output, s1022);
+                }
+                if ((total_count > fixed_count))
+                {
+                    sb_push_str(g->output, s1023);
+                    sb_push_str(g->output, choice_name);
+                    sb_push_str(g->output, s1024);
+                    for(int i = fixed_count;
+(i < total_count);(i = (i + 1)))
+                    {
+                        int tag_i = e->variadic_tags[(i - fixed_count)];
+                        sb_push_str(g->output, s1025);
+                        sb_push_str(g->output, choice_name);
+                        sb_push_str(g->output, s1026);
+                        sb_push_int(g->output, tag_i);
+                        sb_push_str(g->output, s1027);
+                        sb_push_int(g->output, tag_i);
+                        sb_push_str(g->output, s1028);
+                        walk_expression(g, &e->args[i]);
+                        sb_push_str(g->output, s1029);
+                        if ((i != (total_count - 1)))
+                        {
+                            sb_push_str(g->output, s1030);
+                        }
+                    }
+                    sb_push_str(g->output, s1031);
+                    sb_push_int(g->output, (total_count - fixed_count));
+                }
+                else
+                {
+                    sb_push_str(g->output, s1032);
+                    sb_push_str(g->output, choice_name);
+                    sb_push_str(g->output, s1033);
+                }
+            }
+            else
+            {
+                for(int i = 0;
+(i < array_size(e->args));(i = (i + 1)))
+                {
+                    walk_expression(g, &e->args[i]);
+                    if ((i != (array_size(e->args) - 1)))
+                    {
+                        sb_push_str(g->output, s1034);
+                    }
+                }
+            }
+            sb_push_str(g->output, s1035);
             break;
         }
         case 4: {
@@ -9940,53 +10915,53 @@ if ((e->op == OP_MOD))
             Unary_Node* e = &expr->_5;
             if ((e->op == OP_BITWISE_XOR))
             {
-                sb_push_str(g->output, s967);
+                sb_push_str(g->output, s1036);
             }
             else
 if ((e->op == OP_AND))
             {
-                sb_push_str(g->output, s968);
+                sb_push_str(g->output, s1037);
             }
             else
 if ((e->op == OP_NOT))
             {
-                sb_push_str(g->output, s969);
+                sb_push_str(g->output, s1038);
             }
             else
 if ((e->op == OP_BITWISE_NOT))
             {
-                sb_push_str(g->output, s970);
+                sb_push_str(g->output, s1039);
             }
             else
 if ((e->op == OP_REFERENCE))
             {
-                sb_push_str(g->output, s971);
+                sb_push_str(g->output, s1040);
             }
             else
 if ((e->op == OP_ARRAY_INDEX))
             {
                 walk_expression(g, e->base);
-                sb_push_str(g->output, s972);
+                sb_push_str(g->output, s1041);
                 walk_expression(g, e->expr);
-                sb_push_str(g->output, s973);
+                sb_push_str(g->output, s1042);
                 return;            }
             else
 if ((e->op == OP_DEREF))
             {
-                sb_push_str(g->output, s974);
+                sb_push_str(g->output, s1043);
             }
             else
 if ((e->op == OP_CAST))
             {
                 string cast_to = get_c_type(e->cast_to[0], false);
-                sb_push_str(g->output, s975);
+                sb_push_str(g->output, s1044);
                 sb_push_str(g->output, cast_to);
-                sb_push_str(g->output, s976);
+                sb_push_str(g->output, s1045);
             }
             else
             {
-                printf(s977.ptr, e->op);
-                panic(s978, s979, 602);
+                printf(s1046.ptr, e->op);
+                panic(s1047, s1048, 696);
             }
             walk_expression(g, e->base);
             break;
@@ -10000,11 +10975,11 @@ if ((e->op == OP_CAST))
             if (e->is_choice)
             {
                 sb_push(g->output, 123);
-                assert((array_size(e->exprs) == 1), s980, s981, 613);
-                sb_push_str(g->output, s982);
+                assert((array_size(e->exprs) == 1), s1049, s1050, 707);
+                sb_push_str(g->output, s1051);
                 sb_push_int(g->output, e->tag);
                 sb_push(g->output, 44);
-                sb_push_str(g->output, s983);
+                sb_push_str(g->output, s1052);
                 sb_push_int(g->output, e->tag);
                 sb_push(g->output, 61);
                 walk_expression(g, &e->exprs[0]);
@@ -10094,12 +11069,12 @@ void walk_variable_decl(Generator* g, Variable_Decl_Node* variable_decl)
         }
         case 5: {
             Type_Choice* t = &var_type._5;
-            todo(s984, s985, 691);
+            todo(s1053, s1054, 785);
             break;
         }
         case 6: {
             Type_Custom_Decl* t = &var_type._6;
-            unreachable(s986, s987, 694);
+            unreachable(s1055, s1056, 788);
             break;
         }
         case 7: {
@@ -10112,7 +11087,7 @@ void walk_variable_decl(Generator* g, Variable_Decl_Node* variable_decl)
         }
         case 8: {
             Type_Unknown* t = &var_type._8;
-            assert(t->resolved, s988, s989, 703);
+            assert(t->resolved, s1057, s1058, 797);
             string c_type_str = get_c_type(t->type_[0], false);
             sb_push_str(g->output, c_type_str);
             sb_push(g->output, 32);
@@ -10133,27 +11108,27 @@ void walk_variable_decl(Generator* g, Variable_Decl_Node* variable_decl)
                 }
                 if ((variable_decl->rhs != 0))
                 {
-                    sb_push_str(g->output, s990);
+                    sb_push_str(g->output, s1059);
                     walk_expression(g, variable_decl->rhs);
                 }
                 else
                 {
                     if (is_arr)
                     {
-                        sb_push_str(g->output, s991);
+                        sb_push_str(g->output, s1060);
                     }
                     else
 if (is_dyn_arr)
                     {
                         string inner_type_str = get_c_type(dyn_inner_type[0], false);
-                        sb_push_str(g->output, s992);
+                        sb_push_str(g->output, s1061);
                         sb_push_str(g->output, inner_type_str);
                         sb_push(g->output, 41);
                     }
                     else
 if (is_type_custom)
                     {
-                        sb_push_str(g->output, s993);
+                        sb_push_str(g->output, s1062);
                     }
                 }
             }
@@ -10170,12 +11145,12 @@ void walk_decl(Generator* g, Decl_Node* decl_)
             switch(var_type._tag) {
             case 0: {
                 Type_Builtin* _n = &var_type._0;
-                sb_push_str(g->output, s994);
+                sb_push_str(g->output, s1063);
                 break;
             }
             case 1: {
                 Type_Pointer* _n = &var_type._1;
-                sb_push_str(g->output, s995);
+                sb_push_str(g->output, s1064);
                 break;
             }
             case 2: {
@@ -10184,32 +11159,32 @@ void walk_decl(Generator* g, Decl_Node* decl_)
             }
             case 3: {
                 Type_Array* _n = &var_type._3;
-                sb_push_str(g->output, s996);
+                sb_push_str(g->output, s1065);
                 break;
             }
             case 4: {
                 Type_Dynamic_Array* _n = &var_type._4;
-                sb_push_str(g->output, s997);
+                sb_push_str(g->output, s1066);
                 break;
             }
             case 5: {
                 Type_Choice* _n = &var_type._5;
-                sb_push_str(g->output, s998);
+                sb_push_str(g->output, s1067);
                 break;
             }
             case 6: {
                 Type_Custom_Decl* _n = &var_type._6;
-                sb_push_str(g->output, s999);
+                sb_push_str(g->output, s1068);
                 break;
             }
             case 7: {
                 Type_Custom* _n = &var_type._7;
-                sb_push_str(g->output, s1000);
+                sb_push_str(g->output, s1069);
                 break;
             }
             case 8: {
                 Type_Unknown* _n = &var_type._8;
-                sb_push_str(g->output, s1001);
+                sb_push_str(g->output, s1070);
                 break;
             }
             }
@@ -10222,18 +11197,18 @@ void walk_if_node(Generator* g, If_Node* if_node)
         if (if_node->is_else)
         {
             output_indentations(g);
-            sb_push_str(g->output, s1002);
+            sb_push_str(g->output, s1071);
         }
         if ((if_node->condition != 0))
         {
-            sb_push_str(g->output, s1003);
+            sb_push_str(g->output, s1072);
             walk_expression(g, if_node->condition);
-            sb_push_str(g->output, s1004);
+            sb_push_str(g->output, s1073);
             walk_block(g, &if_node->block, false);
         }
         else
         {
-            assert(if_node->is_else, s1005, s1006, 789);
+            assert(if_node->is_else, s1074, s1075, 883);
             walk_block(g, &if_node->block, false);
         }
         if ((if_node->next != 0))
@@ -10245,29 +11220,29 @@ void walk_for_node(Generator* g, For_Node* for_node)
     {
         if (for_node->is_classic_for)
         {
-            sb_push_str(g->output, s1007);
-            assert((for_node->init != 0), s1008, s1009, 800);
-            assert((for_node->condition != 0), s1010, s1011, 801);
-            assert((for_node->post != 0), s1012, s1013, 802);
+            sb_push_str(g->output, s1076);
+            assert((for_node->init != 0), s1077, s1078, 894);
+            assert((for_node->condition != 0), s1079, s1080, 895);
+            assert((for_node->post != 0), s1081, s1082, 896);
             walk_statement(g, for_node->init);
             walk_expression(g, for_node->condition);
-            sb_push_str(g->output, s1014);
+            sb_push_str(g->output, s1083);
             walk_expression(g, for_node->post);
-            sb_push_str(g->output, s1015);
+            sb_push_str(g->output, s1084);
             walk_block(g, &for_node->block, false);
         }
         else
         {
-            sb_push_str(g->output, s1016);
+            sb_push_str(g->output, s1085);
             if ((for_node->condition == 0))
             {
-                sb_push_str(g->output, s1017);
+                sb_push_str(g->output, s1086);
             }
             else
             {
                 walk_expression(g, for_node->condition);
             }
-            sb_push_str(g->output, s1018);
+            sb_push_str(g->output, s1087);
             walk_block(g, &for_node->block, false);
         }
     }
@@ -10275,15 +11250,15 @@ void walk_match_node(Generator* g, Match_Node* m)
     {
         Variable_Decl_Node* subject = m->subject;
         Token* subject_symbol = subject->symbol;
-        sb_push_str(g->output, s1019);
+        sb_push_str(g->output, s1088);
         walk_expression(g, subject->rhs);
         if (m->needs_deref)
         {
-            sb_push_str(g->output, s1020);
+            sb_push_str(g->output, s1089);
         }
         else
         {
-            sb_push_str(g->output, s1021);
+            sb_push_str(g->output, s1090);
         }
         for(int i = 0;
 (i < array_size(m->blocks));(i = (i + 1)))
@@ -10291,19 +11266,19 @@ void walk_match_node(Generator* g, Match_Node* m)
             Field* field = &m->fields[i];
             Token* field_name = field->name;
             output_indentations(g);
-            sb_push_str(g->output, s1022);
+            sb_push_str(g->output, s1091);
             sb_push_int(g->output, field->tag);
-            sb_push_str(g->output, s1023);
+            sb_push_str(g->output, s1092);
             walk_block(g, &m->blocks[i], true);
             (g->indentation_level = (g->indentation_level + 1));
             output_indentations(g);
-            sb_push_str(g->output, s1024);
+            sb_push_str(g->output, s1093);
             (g->indentation_level = (g->indentation_level - 1));
             output_indentations(g);
-            sb_push_str(g->output, s1025);
+            sb_push_str(g->output, s1094);
         }
         output_indentations(g);
-        sb_push_str(g->output, s1026);
+        sb_push_str(g->output, s1095);
     }
 void walk_expression_with_block(Generator* g, Expression_Statement_With_Block* expr_block_)
     {
@@ -10337,7 +11312,7 @@ void walk_statement(Generator* g, Statement* s)
             case 0: {
                 Expression* e = &es->_0;
                 walk_expression(g, e);
-                sb_push_str(g->output, s1027);
+                sb_push_str(g->output, s1096);
                 break;
             }
             case 1: {
@@ -10357,24 +11332,24 @@ void walk_statement(Generator* g, Statement* s)
             Return_Node* n = &statement->_2;
             if ((n->expr == 0))
             {
-                sb_push_str(g->output, s1028);
+                sb_push_str(g->output, s1097);
             }
             else
             {
-                sb_push_str(g->output, s1029);
+                sb_push_str(g->output, s1098);
                 walk_expression(g, n->expr);
-                sb_push_str(g->output, s1030);
+                sb_push_str(g->output, s1099);
             }
             break;
         }
         case 3: {
             Continue_Node* n = &statement->_3;
-            sb_push_str(g->output, s1031);
+            sb_push_str(g->output, s1100);
             break;
         }
         case 4: {
             Break_Node* n = &statement->_4;
-            sb_push_str(g->output, s1032);
+            sb_push_str(g->output, s1101);
             break;
         }
         case 5: {
@@ -10388,7 +11363,7 @@ void walk_block(Generator* g, Block_Node* block, bool skip_braces)
         if (((block->scope != 0) && !skip_braces))
         {
             output_indentations(g);
-            sb_push_str(g->output, s1033);
+            sb_push_str(g->output, s1102);
         }
         unsigned int save = g->current_scope;
         (g->indentation_level = (g->indentation_level + 1));
@@ -10406,7 +11381,7 @@ void walk_block(Generator* g, Block_Node* block, bool skip_braces)
         if (((block->scope != 0) && !skip_braces))
         {
             output_indentations(g);
-            sb_push_str(g->output, s1034);
+            sb_push_str(g->output, s1103);
         }
     }
 void codegen_start(Ast* ast)
@@ -10421,7 +11396,7 @@ void codegen_start(Ast* ast)
         (g->scopes = ast->scopes);
         write_start(g);
         walk_block(g, &ast->root_block, false);
-        write_string_builder_to_file(sb, s1035);
+        write_string_builder_to_file(sb, s1104);
         compile(0);
         free(sb);
         free(g);
@@ -10434,7 +11409,7 @@ string source_contents[64] = {0};
 int source_files_count = 0;
 void register_source(string filename, string src)
     {
-        assert((source_files_count < MAX_SOURCE_FILES), s1036, s1037, 15);
+        assert((source_files_count < MAX_SOURCE_FILES), s1105, s1106, 15);
         (source_filenames[source_files_count] = filename);
         (source_contents[source_files_count] = src);
         (source_files_count = (source_files_count + 1));
@@ -10459,7 +11434,7 @@ bool color_enabled()
         {
             return false;
         }
-        unsigned char* env = getenv(s1038.ptr);
+        unsigned char* env = getenv(s1107.ptr);
         if ((env != 0))
         {
             return false;
@@ -10554,21 +11529,21 @@ void report_error_at(string file, int line_no, int col, int length, string msg)
         if (on)
         {
             sb_push(&sb, 27);
-            sb_push_str(&sb, s1039);
+            sb_push_str(&sb, s1108);
         }
-        sb_push_str(&sb, s1040);
+        sb_push_str(&sb, s1109);
         sb_push_str(&sb, msg);
         if (on)
         {
             sb_push(&sb, 27);
-            sb_push_str(&sb, s1041);
+            sb_push_str(&sb, s1110);
         }
         sb_push(&sb, 10);
         string error_line = get_line(src, line_no);
         if ((error_line.ptr == 0))
         {
             string out = sb_to_string(&sb);
-            printf(s1042.ptr, out.ptr);
+            printf(s1111.ptr, out.ptr);
             sb_free(&sb);
             return;        }
         int error_line_len = error_line.length;
@@ -10612,7 +11587,7 @@ void report_error_at(string file, int line_no, int col, int length, string msg)
                 if ((n == line_no))
                 {
                     sb_push(&sb, 27);
-                    sb_push_str(&sb, s1043);
+                    sb_push_str(&sb, s1112);
                 }
             }
             sb_push_int(&sb, n);
@@ -10621,10 +11596,10 @@ void report_error_at(string file, int line_no, int col, int length, string msg)
                 if ((n == line_no))
                 {
                     sb_push(&sb, 27);
-                    sb_push_str(&sb, s1044);
+                    sb_push_str(&sb, s1113);
                 }
             }
-            sb_push_str(&sb, s1045);
+            sb_push_str(&sb, s1114);
             if ((n == line_no))
             {
                 int ctx_len = ctx_line.length;
@@ -10632,13 +11607,13 @@ void report_error_at(string file, int line_no, int col, int length, string msg)
                 if (on)
                 {
                     sb_push(&sb, 27);
-                    sb_push_str(&sb, s1046);
+                    sb_push_str(&sb, s1115);
                 }
                 sb_push_range(&sb, ctx_line, start, end);
                 if (on)
                 {
                     sb_push(&sb, 27);
-                    sb_push_str(&sb, s1047);
+                    sb_push_str(&sb, s1116);
                 }
                 sb_push_range(&sb, ctx_line, end, ctx_len);
             }
@@ -10651,7 +11626,7 @@ void report_error_at(string file, int line_no, int col, int length, string msg)
             (n = (n + 1));
         }
         string out = sb_to_string(&sb);
-        printf(s1048.ptr, out.ptr);
+        printf(s1117.ptr, out.ptr);
         sb_free(&sb);
     }
 void report_error(Token* token, string msg)
@@ -10663,7 +11638,7 @@ void compile_error(Token* token, string msg, string file, int line)
     {
         if (DEBUG_MODE)
         {
-            printf(s1049.ptr, file.ptr, line, msg.ptr);
+            printf(s1118.ptr, file.ptr, line, msg.ptr);
         }
         string token_str = token->tok;
         report_error_at(token->filename, token->y, token->x, token_str.length, msg);
@@ -10671,8 +11646,8 @@ void compile_error(Token* token, string msg, string file, int line)
     }
 void print_usage(int i)
     {
-        string PROGRAM_NAME = s1050;
-        printf(s1051.ptr, PROGRAM_NAME.ptr);
+        string PROGRAM_NAME = s1119;
+        printf(s1120.ptr, PROGRAM_NAME.ptr);
     }
 void _lace_main(int argc, char** argv)    {
         if ((argc != 2))

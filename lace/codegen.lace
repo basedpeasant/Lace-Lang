@@ -7,7 +7,9 @@ Generator: type struct {
     strings: [+]String_Literal,
     types: [+]Type,
     indentation_level: i32,
-    main_declaration: string // NOTE: this is for when different args are provided for argc/argv
+    main_declaration: string, // NOTE: this is for when different args are provided for argc/argv
+    in_variadic_proc: bool,
+    variadic_param_name: string
 }
 
 generate_types: proc(g: *Generator) {
@@ -227,6 +229,18 @@ write_start: proc(g: *Generator) {
                 sb_push_str(g.output, ", ");
             }
         }
+        if procedure.is_variadic {
+            if array_size(procedure.args) > 0 {
+                sb_push_str(g.output, ", ");
+            }
+            v_choice: *Token = procedure.variadic_choice_name;
+            v_param: *Token = procedure.variadic_param;
+            sb_push_str(g.output, v_choice.tok);
+            sb_push_str(g.output, "* ");
+            sb_push_str(g.output, v_param.tok);
+            sb_push_str(g.output, ", int __lace_count_");
+            sb_push_str(g.output, v_param.tok);
+        }
         sb_push_str(g.output, ");\n");
     }
 
@@ -374,6 +388,15 @@ walk_proc: proc(g: *Generator, proc_: *Type_Proc) {
     if proc_.new_name != 0 {
         name = proc_.new_name;
     }
+    prev_in_variadic: bool = g.in_variadic_proc;
+    prev_variadic_param: string = g.variadic_param_name;
+    if proc_.is_variadic {
+        vp_tok: *Token = proc_.variadic_param;
+        g.in_variadic_proc = true;
+        g.variadic_param_name = vp_tok.tok;
+    } else {
+        g.in_variadic_proc = false;
+    }
     if strcmp(name.tok, "main") {
         sb_push_str(g.output, g.main_declaration);
     } else {
@@ -396,6 +419,18 @@ walk_proc: proc(g: *Generator, proc_: *Type_Proc) {
                 sb_push_str(g.output, ", ");
             }
         }
+        if proc_.is_variadic {
+            if array_size(proc_.args) > 0 {
+                sb_push_str(g.output, ", ");
+            }
+            v_choice: *Token = proc_.variadic_choice_name;
+            v_param: *Token = proc_.variadic_param;
+            sb_push_str(g.output, v_choice.tok);
+            sb_push_str(g.output, "* ");
+            sb_push_str(g.output, v_param.tok);
+            sb_push_str(g.output, ", int __lace_count_");
+            sb_push_str(g.output, v_param.tok);
+        }
         if proc_.block != 0 {
             sb_push_str(g.output, ")\n");
         } else {
@@ -408,6 +443,8 @@ walk_proc: proc(g: *Generator, proc_: *Type_Proc) {
         // this should be a forward declaration
         sb_push_str(g.output, ";\n");
     }
+    g.in_variadic_proc = prev_in_variadic;
+    g.variadic_param_name = prev_variadic_param;
 }
 
 // converts int to an allocated string 
@@ -556,12 +593,69 @@ walk_expression: proc(g: *Generator, expr_: *Expression) {
             if e.new_name != 0 {
                 str = e.new_name[0];
             }
+            if g.in_variadic_proc && strcmp(str, "array_size") && array_size(e.args) == 1 {
+                first_arg: *Expression = &e.args[0];
+                match fa := first_arg {
+                    Variable_Node => {
+                        sym_tok: *Token = fa.symbol;
+                        if strcmp(sym_tok.tok, g.variadic_param_name) {
+                            sb_push_str(g.output, "__lace_count_");
+                            sb_push_str(g.output, g.variadic_param_name);
+                            return;
+                        }
+                    },
+                    Binary_Node => {},
+                    Number_Node => {},
+                    Call_Node => {},
+                    String_Literal => {},
+                    Unary_Node => {},
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+            }
             sb_push_str(g.output, str);
             sb_push_str(g.output, "(");
-            for i: i32 = 0; i < array_size(e.args); i = i + 1 {
-                walk_expression(g, &e.args[i]);
-                if i != array_size(e.args) - 1 {
+            if e.variadic_choice_name != 0 {
+                choice_tok: *Token = e.variadic_choice_name;
+                choice_name: string = choice_tok.tok;
+                fixed_count: i32 = e.variadic_fixed_count;
+                total_count: i32 = array_size(e.args);
+                for i: i32 = 0; i < fixed_count; i = i + 1 {
+                    walk_expression(g, &e.args[i]);
                     sb_push_str(g.output, ", ");
+                }
+                if total_count > fixed_count {
+                    sb_push_str(g.output, "(");
+                    sb_push_str(g.output, choice_name);
+                    sb_push_str(g.output, "[]){");
+                    for i: i32 = fixed_count; i < total_count; i = i + 1 {
+                        tag_i: i32 = e.variadic_tags[i - fixed_count];
+                        sb_push_str(g.output, "(");
+                        sb_push_str(g.output, choice_name);
+                        sb_push_str(g.output, "){._tag = ");
+                        sb_push_int(g.output, tag_i);
+                        sb_push_str(g.output, ", ._");
+                        sb_push_int(g.output, tag_i);
+                        sb_push_str(g.output, " = ");
+                        walk_expression(g, &e.args[i]);
+                        sb_push_str(g.output, "}");
+                        if i != total_count - 1 {
+                            sb_push_str(g.output, ", ");
+                        }
+                    }
+                    sb_push_str(g.output, "}, ");
+                    sb_push_int(g.output, total_count - fixed_count);
+                } else {
+                    sb_push_str(g.output, "(");
+                    sb_push_str(g.output, choice_name);
+                    sb_push_str(g.output, "*)0, 0");
+                }
+            } else {
+                for i: i32 = 0; i < array_size(e.args); i = i + 1 {
+                    walk_expression(g, &e.args[i]);
+                    if i != array_size(e.args) - 1 {
+                        sb_push_str(g.output, ", ");
+                    }
                 }
             }
             sb_push_str(g.output, ")");

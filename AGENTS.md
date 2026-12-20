@@ -38,6 +38,13 @@ decisions. This file describes the overall design and current state.
 - **Procedures:** `name: proc(arg: T) -> R { ... }`; procedures without a
   return type return `void`. Simple generic procedures (monomorphized) and
   trailing default arguments are implemented; generic structs are parse-only.
+  A final variadic parameter is written `args: ...`: the compiler synthesizes a
+  choice type whose variants are the types passed at call sites plus the type
+  names matched in the procedure body. `args[i]` / `array_size(args)` work in
+  the body and match arms bind payloads by value (`i32`, `string`, struct name,
+  ...). Supported variants are builtin scalar/string types and named custom
+  types (not pointers/arrays yet); variadic procedures must have a body and are
+  not generic/defaulted. Real library printing built on this is next.
 - **Control flow:** `if`/`else`, classic `for`, while-style `for`,
   `continue`/`break`, `return`, and `match` over choice types (exhaustiveness
   is checked). `defer` is not implemented in the self-hosted parser.
@@ -141,8 +148,10 @@ Notes:
 - Compiler debug output is gated by `DEBUG_MODE` in `lace/main.lace` (currently
   `false`). Keep generated code free of debug noise.
 - Test cases live in `tests/cases/<name>/` with `main.lace`, `expected.stdout`,
-  and optional `expected.exit`. The runner copies `lace/core.lace` into each
-  test's temp directory so cases can `include "core.lace";`.
+  and optional `expected.exit`; a case with `expect_compile_error.txt` expects
+  compilation to fail and the compiler output to contain that text. The runner
+  copies `lace/core.lace` into each test's temp directory so cases can
+  `include "core.lace";`.
 - `samples/` contains standalone example programs (they include
   `../lace/core.lace` so they resolve from the repo root).
 
@@ -183,5 +192,10 @@ Notes:
   can be off by the number of escapes.
 - Choice initialization compiles to C compound literals with explicit `_tag`;
   source-level choice construction checks are basic.
+- Variadic generated choices are collected during a two-pass static analysis
+  (non-variadic bodies first, then variadic bodies). Calls to a variadic
+  procedure from inside another variadic procedure are not covered by an
+  exhaustiveness re-check yet, and extra match arms in a variadic body add
+  variants even if no call site passes that type.
 - Fixed arrays without an initializer are emitted as `{0}`; variable-length
   array initializers are not supported.

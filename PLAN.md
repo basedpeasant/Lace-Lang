@@ -37,6 +37,24 @@ before this unless they are strictly required by the compiler source.
       `archive/rust/` for historical reference only.
 - [x] Remove or clearly mark `cel2/` as experimental (not present in the tree).
 
+## Priority 1.5 — Language surface / ergonomics (before safety)
+
+Goal: make everyday programs pleasant enough and freeze the syntax/type surface
+before adding safety checks. Keep the bootstrap fixed point green throughout.
+
+- [x] Variadic parameters (`args: ...`) lowered to a generated choice type from
+      call-site types + match-arm types, exhaustive match, by-value bindings,
+      and compiler-synthesized array/count parameters.
+- [ ] Implement `print` (and formatting helpers) in Lace on top of variadic
+      arguments (`%` placeholder consumes next argument; `%%` literal).
+- [ ] Proper `import` / module system (namespacing, load-once, cycles,
+      codegen symbol mangling).
+- [ ] Generic structs (instantiation syntax, monomorphization, nested/pointer
+      uses, tests) and finish generic-procedure edge cases.
+- [ ] `defer` in the self-hosted parser/codegen.
+- [ ] Paper cuts: escaped-string literal length/indexing, `array_append` with
+      rvalue expressions, negative literals if still missing.
+
 ## Priority 2 — Safety design decisions to validate before implementation
 
 These are the design choices for the Ada-like safety model. Each must be
