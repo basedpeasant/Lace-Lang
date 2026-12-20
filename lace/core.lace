@@ -310,3 +310,136 @@ run_process: proc(name: string, args: **u8) -> i32 {
 }
 
 
+
+__print_i64: proc(value: i64) {
+    if value == 0 {
+        putc('0');
+        return;
+    }
+    if value < 0 {
+        putc('-');
+        value = 0 - value;
+    }
+    buf: [20]u8;
+    len: i32 = 0;
+    for i: i32 = 0; value > 0; i = i + 1 {
+        remainder: i64 = value % 10;
+        buf[i] = '0' + remainder;
+        value = value / 10;
+        len = len + 1;
+    }
+    for i: i32 = len - 1; i >= 0; i = i - 1 {
+        putc(buf[i]);
+    }
+}
+
+__print_u64: proc(value: u64) {
+    if value == 0 {
+        putc('0');
+        return;
+    }
+    buf: [20]u8;
+    len: i32 = 0;
+    for i: i32 = 0; value > 0; i = i + 1 {
+        remainder: u64 = value % 10;
+        buf[i] = '0' + remainder;
+        value = value / 10;
+        len = len + 1;
+    }
+    for i: i32 = len - 1; i >= 0; i = i - 1 {
+        putc(buf[i]);
+    }
+}
+
+__print_string: proc(value: string) {
+    for i: i32 = 0; i < value.length; i = i + 1 {
+        c: u8 = value.ptr[i];
+        if c == 0 {
+            break;
+        }
+        putc(c);
+    }
+}
+
+print: proc(args: ...) {
+    for i: i32 = 0; i < array_size(args); i = i + 1 {
+        match v := args[i] {
+            i8 => {
+                __print_i64(v);
+            },
+            i16 => {
+                __print_i64(v);
+            },
+            i32 => {
+                __print_i64(v);
+            },
+            i64 => {
+                __print_i64(v);
+            },
+            u8 => {
+                __print_u64(v);
+            },
+            u16 => {
+                __print_u64(v);
+            },
+            u32 => {
+                __print_u64(v);
+            },
+            u64 => {
+                __print_u64(v);
+            },
+            bool => {
+                if v {
+                    __print_string("true");
+                } else {
+                    __print_string("false");
+                }
+            },
+            string => {
+                __print_string(v);
+            }
+        }
+    }
+}
+
+println: proc(args: ...) {
+    for i: i32 = 0; i < array_size(args); i = i + 1 {
+        match v := args[i] {
+            i8 => {
+                __print_i64(v);
+            },
+            i16 => {
+                __print_i64(v);
+            },
+            i32 => {
+                __print_i64(v);
+            },
+            i64 => {
+                __print_i64(v);
+            },
+            u8 => {
+                __print_u64(v);
+            },
+            u16 => {
+                __print_u64(v);
+            },
+            u32 => {
+                __print_u64(v);
+            },
+            u64 => {
+                __print_u64(v);
+            },
+            bool => {
+                if v {
+                    __print_string("true");
+                } else {
+                    __print_string("false");
+                }
+            },
+            string => {
+                __print_string(v);
+            }
+        }
+    }
+    putc('\n');
+}

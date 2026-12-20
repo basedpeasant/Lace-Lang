@@ -1,0 +1,12 @@
+include "core.lace";
+
+main: proc() {
+    n: i32 = 0 - 42;
+    z: i64 = 0;
+    u: u64 = 4000000000;
+    print("n=", n, " z=", z, " u=", u, " false=", false);
+    println();
+    println();
+    print();
+    print("done");
+}

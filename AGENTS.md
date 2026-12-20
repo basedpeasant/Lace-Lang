@@ -44,7 +44,10 @@ decisions. This file describes the overall design and current state.
   the body and match arms bind payloads by value (`i32`, `string`, struct name,
   ...). Supported variants are builtin scalar/string types and named custom
   types (not pointers/arrays yet); variadic procedures must have a body and are
-  not generic/defaulted. Real library printing built on this is next.
+  not generic/defaulted. `core.lace` provides Pascal-style `print(...)` and
+  `println(...)` built on this: arguments are concatenated with no separator,
+  integers/bools/strings are formatted by type, and unsupported custom types
+  fail the generated-choice exhaustiveness check.
 - **Control flow:** `if`/`else`, classic `for`, while-style `for`,
   `continue`/`break`, `return`, and `match` over choice types (exhaustiveness
   is checked). `defer` is not implemented in the self-hosted parser.

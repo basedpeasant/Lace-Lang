@@ -143,7 +143,7 @@ The Ada-inspired safety model (checked ranges, strong types, bounds checks, `uns
 | choice types (tagged unions) | done |
 | exhaustive `match` | done |
 | generic procedures, default arguments | done for the bootstrap subset |
-| variadic procedures (`args: ...` → generated choice, by-value `match`) | done (compiler support; `print` library next) |
+| variadic procedures (`args: ...` → generated choice, by-value `match`) and Pascal-style `print`/`println` | done |
 | `if`/`else`, classic and while-style `for`, `continue`/`break` | done |
 | `defer` | not implemented in the self-hosted parser |
 | type inference (`x := expr`) | done |

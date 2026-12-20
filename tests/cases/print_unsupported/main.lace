@@ -1,0 +1,11 @@
+include "core.lace";
+
+Point: type struct {
+    x: i32,
+    y: i32
+}
+
+main: proc() {
+    p: Point = Point{ 1, 2 };
+    print(p);
+}

@@ -1,0 +1,8 @@
+include "core.lace";
+
+main: proc() {
+    print("hello", 39);
+    println();
+    print("x=", 12, " ok=", true, " s=", "LOL");
+    println();
+}

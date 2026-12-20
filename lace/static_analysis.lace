@@ -1154,6 +1154,12 @@ match_expression: proc(s: *State, _expr: *Expression) -> *Type {
             name: string = name_tok.tok;
             var_decl: *Variable_Decl_Node = lookup_name(ast.scopes, ast.current_scope, name);
             if var_decl == 0 {
+                if strcmp(name, "true") {
+                    return create_type_builtin(TYPE_BOOL);
+                }
+                if strcmp(name, "false") {
+                    return create_type_builtin(TYPE_BOOL);
+                }
                 return 0;
             }
             return &var_decl.var_type;
