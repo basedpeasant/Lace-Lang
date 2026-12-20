@@ -159,6 +159,46 @@ Order chosen to keep the bootstrap working at each step.
 - [ ] Fuzz/sanitizer runs of the self-hosted compiler.
 - [ ] Re-bootstrap after every safety phase and confirm fixed point still holds.
 
+### Phase E — Project/build tooling (deferred until after safety profile work)
+
+Language-native build tooling in the spirit of `build.zig`/`first.jai`, written
+in Lace. Do not start this until Phase A has settled compiler flags, build
+profiles (debug/release check and sanitizer policy), and the process/filesystem
+helpers needed by a build driver. Keep the minimal first version intentionally
+small; no package manager or dependency fetching initially.
+
+Prerequisites:
+- [ ] Compiler CLI flags beyond `-I`/`-o`: C compiler/cc flags, profile
+      (`Debug`/`ReleaseSafe`/`ReleaseFast` or equivalent), emit-C-only, etc.,
+      aligned with Phase A safety-check lowering.
+- [ ] `std/os`-style helpers: run process with argument array and clean exit
+      code, environment/cwd control, directory creation/copy, and locating the
+      compiler executable for recursive builds.
+
+Minimal build system:
+- [ ] `lace build` subcommand that compiles and runs `build.lace` using the
+      compiler itself (plus a convenience wrapper for the repository compiler).
+- [ ] `std/build` module with a simple target API: target name, main source
+      file, module include directories (`-I`), output path (`-o`), and raw
+      compiler/C flags.
+- [ ] `build.lace` for the Lace compiler itself (eventually; bootstrap seed
+      script remains for clean-checkout bootstrap).
+
+Later build features (only when needed):
+- [ ] Multiple targets and test targets (`build test`), run convenience
+      (`lace run`), incremental/timestamp-based rebuilds.
+- [ ] Link libraries, cross-compilation/cc selection, install rules.
+- [ ] Decide whether packages/dependency locking belong in scope at all; if so,
+      design them separately from the core build driver.
+
+Details to decide when implementing:
+- [ ] Build file name/location (`build.lace` vs `first.lace`), working
+      directory and module search roots for build scripts.
+- [ ] Whether build scripts invoke the compiler as a subprocess initially or
+      call compiler internals in-process.
+- [ ] How `build.lace` discovers/uses the installed compiler vs repository
+      bootstrap seed.
+
 ## Priority 4 — Cleanup and documentation
 - [x] Update `README.md` once self-hosting and safety semantics are decided.
 - [x] Keep `AGENTS.md` as the design overview; move only actionable/open
