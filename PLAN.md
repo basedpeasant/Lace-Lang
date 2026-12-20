@@ -46,7 +46,9 @@ before adding safety checks. Keep the bootstrap fixed point green throughout.
       call-site types + match-arm types, exhaustive match, by-value bindings,
       and compiler-synthesized array/count parameters.
 - [x] Implement Pascal-style `print`/`println` in Lace on top of variadic
-      arguments (comma-separated values formatted by type, no format string).
+      arguments (comma-separated values formatted by type, no format string);
+      buffer output in `String_Builder` and migrate compiler diagnostics/panics
+      off `printf` to typed printing.
 - [ ] Proper `import` / module system (namespacing, load-once, cycles,
       codegen symbol mangling).
 - [ ] Generic structs (instantiation syntax, monomorphization, nested/pointer

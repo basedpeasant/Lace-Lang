@@ -47,7 +47,11 @@ decisions. This file describes the overall design and current state.
   not generic/defaulted. `core.lace` provides Pascal-style `print(...)` and
   `println(...)` built on this: arguments are concatenated with no separator,
   integers/bools/strings are formatted by type, and unsupported custom types
-  fail the generated-choice exhaustiveness check.
+  fail the generated-choice exhaustiveness check. Printing buffers each call
+  in a `String_Builder` and writes once. Compiler diagnostics/panic messages
+  use `print`/`println`; the C-varargs `printf`/`sprintf` builtins remain only
+  for user programs/tests and legacy unused `core2.lace` until the typed
+  formatting safety phase.
 - **Control flow:** `if`/`else`, classic `for`, while-style `for`,
   `continue`/`break`, `return`, and `match` over choice types (exhaustiveness
   is checked). `defer` is not implemented in the self-hosted parser.

@@ -692,7 +692,7 @@ walk_expression: proc(g: *Generator, expr_: *Expression) {
                 sb_push_str(g.output, cast_to);
                 sb_push_str(g.output, ")");
             } else {
-                printf("%d\n".ptr, e.op);
+                println(e.op);
                 panic("not implemented unary operation yet or invalid unary operation", #FILE, #LINE);
             }
             walk_expression(g, e.base);

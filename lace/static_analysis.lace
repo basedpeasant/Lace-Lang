@@ -1179,7 +1179,7 @@ match_expression: proc(s: *State, _expr: *Expression) -> *Type {
                 return builtin;
             }
             if var_decl == 0 {
-                printf("%s\n".ptr, name.ptr);
+                println(name);
                 panic("Could not find proc (lookup_name)\n", #FILE, #LINE);
             }
             proc_is_variadic: bool = false;
@@ -1889,7 +1889,7 @@ sa_check_call_result_is_used: proc(s: *State, expr: *Expression) {
             var_decl: *Variable_Decl_Node = lookup_name(ast.scopes, ast.current_scope, name);
             builtin: *Type = get_builtin_proc_type(name);
             if var_decl == 0 && builtin == 0 {
-                printf("%s\n".ptr, name.ptr);
+                println(name);
                 panic("Could not find proc (lookup_name)\n", #FILE, #LINE);
             } else if var_decl == 0 && builtin != 0 {
                 match b := builtin {
@@ -1923,11 +1923,8 @@ sa_check_call_result_is_used: proc(s: *State, expr: *Expression) {
                 // Sample from Go: ./main.go:10:2: declared and not used: a
                 // TODO: need to change this to support the new compile format in @error
                 filename: string = name_tok.filename;
-                printf("./%s:%d:%d: WARNING: result for call '%s' is not used\n".ptr, 
-                    filename.ptr, 
-                    name_tok.y, 
-                    name_tok.x,
-                    name.ptr);
+                println("./", filename, ":", name_tok.y, ":", name_tok.x,
+                    ": WARNING: result for call '", name, "' is not used");
                 // NOTE: this is not correct actually
             }
 

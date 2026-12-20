@@ -143,7 +143,7 @@ report_error_at: proc(file: string, line_no: i32, col: i32, length: i32, msg: st
     error_line: string = get_line(src, line_no);
     if error_line.ptr == 0 {
         out: string = sb_to_string(&sb);
-        printf("%s".ptr, out.ptr);
+        print(out);
         sb_free(&sb);
         return;
     }
@@ -217,7 +217,7 @@ report_error_at: proc(file: string, line_no: i32, col: i32, length: i32, msg: st
     }
 
     out: string = sb_to_string(&sb);
-    printf("%s".ptr, out.ptr);
+    print(out);
     sb_free(&sb);
 }
 
@@ -229,7 +229,7 @@ report_error: proc(token: *Token, msg: string) {
 // Report a fatal error for a token and stop compilation
 compile_error: proc(token: *Token, msg: string, file: string, line: i32) {
     if DEBUG_MODE {
-        printf("%s:%d: compiler_error: %s\n".ptr, file.ptr, line, msg.ptr);
+        println(file, ":", line, ": compiler_error: ", msg);
     }
     token_str: string = token.tok;
     report_error_at(token.filename, token.y, token.x, token_str.length, msg);

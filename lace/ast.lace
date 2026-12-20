@@ -393,7 +393,7 @@ ast_match: proc(ast: *Ast, tt: u8, file: string, line: i32) {
 		sb_push_str(&sb, "')");
 		msg: string = sb_to_string(&sb);
         if DEBUG_MODE {
-            printf("DEBUG: %s:%d\n".ptr, file.ptr, line);
+            println("DEBUG: ", file, ":", line);
         }
 		compile_error(current_token, msg, #FILE, #LINE);
 	}
@@ -436,7 +436,8 @@ get_type_string: proc(type__: Type) -> string {
            } else if kind == TYPE_VOID_PTR {
                return "void*";
            } else {
-               printf("\n%d\n".ptr, kind);
+               println();
+               println(kind);
                todo("implement get_type_string for Type_Builtin", #FILE, #LINE);
            }
        },
@@ -802,7 +803,7 @@ extract_type: proc(ast: *Ast) -> Type {
                     advance(ast);
                 } else if current_token.tt != TK_CLOSE_CURLY {
                     current_token_str: string = current_token.tok;
-                    printf("%s\n".ptr, current_token_str.ptr);
+                    println(current_token_str);
                     panic("Seems you have missed a comma!", #FILE, #LINE);
                 }
                 field: Field = Field{ name, field_type, tag };
@@ -835,7 +836,7 @@ extract_type: proc(ast: *Ast) -> Type {
                 } else if current_token.tt != TK_CLOSE_CURLY {
                     // TODO: make this error better kek
                     tmp_str: string = current_token.tok;
-                    printf("%s\n".ptr, tmp_str.ptr);
+                    println(tmp_str);
                     panic("Seems you have missed a comma!", #FILE, #LINE);
                 }
 				field: Field = Field{ name, t, tag };
@@ -921,44 +922,8 @@ extract_type: proc(ast: *Ast) -> Type {
         return type_;
     } else {
 		current_token_str: string = current_token.tok;
-		printf("%s\n".ptr, current_token_str.ptr);
+		println(current_token_str);
 		todo("Unexpected Token", #FILE, #LINE);
-	}
-}
-
-print_type: proc(var_type: Type) {
-	v: Type = var_type;
-	// NOTE/TODO: this _x has to be there because of the way the compiler works rn
-	// obviously remove it once the match code supports it not being there
-	match _x := v {
-		Type_Builtin => {
-			todo("printing for Type_Builtin", #FILE, #LINE);
-		}, 
-		Type_Pointer => {
-			todo("printing for Type_Pointer", #FILE, #LINE);
-		},
-		Type_Proc => {
-			printf("Type: Proc\n".ptr);
-			//todo("printing for Type_Proc", #FILE, #LINE);
-		},
-		Type_Array => {
-			todo("printing for Type_Array", #FILE, #LINE);
-		},
-		Type_Dynamic_Array => {
-			todo("printing for Type_Dynamic_Array", #FILE, #LINE);
-		},
-		Type_Choice => {
-			todo("printing for Type_Choice", #FILE, #LINE);
-		},
-        Type_Custom_Decl => {
-			todo("printing for Type_Custom_Decl", #FILE, #LINE);
-        },
-		Type_Custom => {
-			todo("printing for Type_Custom", #FILE, #LINE);
-		},
-        Type_Unknown => {
-			todo("printing for Type_Unknown", #FILE, #LINE);
-        }
 	}
 }
 
@@ -993,7 +958,8 @@ strtoi: proc(str: string) -> i64 {
             } else if c >= 97 && c <= 102 {
                 c_num = c - 87;
             } else {
-                printf("%c\n".ptr, c);
+                putc(c);
+                putc('\n');
                 unreachable("Should not be here because this should get caught in tokenization", #FILE, #LINE);
             }
             num = num + (c_num * pow(base, str.length - i + 1));
@@ -1008,7 +974,7 @@ strtoi: proc(str: string) -> i64 {
 
             c_num: i64 = c - 48;
             if c_num < 0 || c_num > 9 {
-                printf("%zu\n".ptr, c);
+                println(c);
                 panic("invalid digit during strtoi", #FILE, #LINE);
             }
 
@@ -1040,11 +1006,15 @@ validate_char: proc(t: *Token) -> u64 {
             } else if c1 == '\'' {
                 return 39;
             } else {
-                printf("Unrecognized escape: '\\%c'\n".ptr, c1);
+                print("Unrecognized escape: '");
+                putc('\\');
+                putc(c1);
+                putc('\'');
+                putc('\n');
                 todo("Unrecognized escape sequence", #FILE, #LINE);
             }
         } else {
-            printf("Unrecognized character: '%s'\n".ptr, char_str.ptr);
+            println("Unrecognized character: '", char_str, "'");
             todo("Unrecognized escape sequence", #FILE, #LINE);
         }
     } else {
@@ -1328,7 +1298,7 @@ get_op: proc(token: *Token) -> i32 {
         return OP_CAST;
     } else {
         str: string = token.tok;
-        printf("%s\n".ptr, str.ptr);
+        println(str);
         panic("Unknown Operator", #FILE, #LINE);
     }
 }
@@ -1376,7 +1346,7 @@ get_prec: proc(ast: *Ast, token: *Token) -> i32 {
         return PREC_SENTINEL; 
     } else {
         str: string = token.tok;
-        printf("Unknown Operator '%s'\n".ptr, str.ptr);
+        println("Unknown Operator '", str, "'");
         panic("", #FILE, #LINE);
     }
 }
@@ -1819,7 +1789,7 @@ create_statement: proc(ast: *Ast, scope: u32) -> *Statement {
             stmt_ret = copy_statement(stmt);
         } else {
             tmp: string = current_token.tok;
-            printf("Unexpected Token: '%s'\n".ptr, tmp.ptr);
+            println("Unexpected Token: '", tmp, "'");
             print_token(current_token);
             panic("", #FILE, #LINE);
         }
@@ -1966,7 +1936,7 @@ create_statement: proc(ast: *Ast, scope: u32) -> *Statement {
     } else {
         print_token(current_token);
         tmp: string = current_token.tok;
-        printf("Unexpected Token: '%s'\n".ptr, tmp.ptr);
+        println("Unexpected Token: '", tmp, "'");
         panic("", #FILE, #LINE);
     }
     return stmt_ret;
@@ -2012,388 +1982,6 @@ create_block: proc(ast: *Ast, root: bool, parent_scope: u32, reserve: u32) -> Bl
 	}
     ast.current_scope = parent_scope;
 	return block;
-}
-
-print_indentations: proc(n: i32) {
-	sb: String_Builder;
-	for i: i32 = 0; i < n; i = i + 1 {
-		sb_push(&sb, ' ');
-	}
-	sb_push(&sb, 0);
-	printf("%s".ptr, sb.chars);
-	sb_free(&sb);
-}
-
-print_expression: proc(expr_: *Expression, indentations: i32) {
-    expr: *Expression = expr_; // NOTE/TODO: have to do this because of bug with compiler
-    match e := expr {
-        Binary_Node => {
-            print_indentations(indentations);
-            op_str: string = get_op_string(e.op);
-            printf("BinaryOp: %s\n".ptr, op_str.ptr);
-            print_indentations(indentations + 2);
-            printf("lhs:\n".ptr);
-            print_expression(e.lhs, indentations + 4);
-            print_indentations(indentations + 2);
-            printf("rhs:\n".ptr);
-            print_expression(e.rhs, indentations + 4);
-            // print_indentations(indentations);
-            // printf("Binary_Node: %zu\n".ptr, e.val);
-        },
-        Number_Node => {
-            print_indentations(indentations);
-            printf("Number: %zu\n".ptr, e.val);
-        },
-        Variable_Node => {
-            print_indentations(indentations);
-            // NOTE/TODO: redundant variables due to needing being unable to chain access operator together lol
-            token: *Token = e.symbol;
-            str: string = token.tok; 
-            printf("Number: %\n".ptr, str.ptr);
-        },
-        Call_Node => {
-            print_indentations(indentations);
-            name: *Token = e.name;
-            name_str: string = name.tok;
-            printf("Call: %s\n".ptr, name_str.ptr);
-            for i: i32 = 0; i < array_size(e.args); i = i + 1 {
-                arg: Expression = e.args[i];
-                print_expression(&arg, indentations + 2);
-            }
-        },
-        String_Literal => {
-            string_literal: string = e.str;
-            print_indentations(indentations);
-            printf("String: %s\n".ptr, string_literal.ptr);
-        },
-        Unary_Node => {
-            print_indentations(indentations);
-            op_str: string = get_op_string(e.op);
-            printf("UnaryOp: %s\n".ptr, op_str.ptr);
-            print_indentations(indentations + 2);
-            printf("expr:\n".ptr);
-            print_expression(e.base, indentations + 4);
-        },
-        Struct_Init_Node => {
-                //StructDeclaration(Some(Token { x: 23, y: 16, tok: "Vector2", tt: Word, filename: "hello.lace" })):
-                //    Number: 1
-                //    Number: 2
-            print_indentations(indentations);
-            if e.name == 0 {
-                printf("Struct Declaration:\n".ptr);
-            } else {
-                name_tok: *Token = e.name;
-                name_str: string = name_tok.tok;
-                printf("Struct Initialization '%s':\n".ptr, name_str.ptr);
-            }
-            for i: i32 = 0; i < array_size(e.exprs); i = i + 1 {
-                print_expression(&e.exprs[i], indentations + 2);
-            }
-        },
-        Array_Literal => {
-            print_indentations(indentations);
-            printf("ArrayLiteral: [\n".ptr);
-            for i: i32 = 0; i < array_size(e.elements); i = i + 1 {
-                print_expression(&e.elements[i], indentations + 2);
-            }
-            print_indentations(indentations);
-            printf("]\n".ptr);
-        }
-    }
-}
-
-print_decl: proc(decl: *Decl_Node, indentations: i32) {
-    // TODO: this proc has a lot of duplicate code which needs to be refactored
-    //       refactor once dev DX is better lol
-    // TODO: these prints are not actually working, need to fix it
-	tmp: *Decl_Node = decl;
-	match decl_ := tmp {
-		Variable_Decl_Node => {
-			decl_type: Type = decl_.var_type;
-			match var_decl_type := decl_type {
-				Type_Builtin => {
-					print_indentations(indentations + 2);
-					printf("Variable Declaration:\n".ptr);
-					print_indentations(indentations + 4);
-					token_symbol: *Token = decl_.symbol;
-					name_str: string = token_symbol.tok;
-					printf("name: '%s'\n".ptr, name_str.ptr);
-                    // TODO: print the type
-                    if decl_.rhs != 0 {
-                        print_indentations(indentations + 4);
-                        printf("Initializer:\n".ptr);
-                        print_expression(decl_.rhs, indentations + 6);
-                        // todo("Type_Builtin printing rhs (print_decl)", #FILE, #LINE);
-                    } else {
-                        print_indentations(indentations + 4);
-                        printf("Initializer: (none)\n".ptr);
-                    }
-				},
-				Type_Pointer => {
-					print_indentations(indentations + 2);
-					printf("Variable Declaration:\n".ptr);
-					print_indentations(indentations + 4);
-					token_symbol: *Token = decl_.symbol;
-					name_str: string = token_symbol.tok;
-					printf("name: '%s'\n".ptr, name_str.ptr);
-                    // TODO: print the type
-                    if decl_.rhs != 0 {
-                        print_indentations(indentations + 4);
-                        printf("Initializer:\n".ptr);
-                        print_expression(decl_.rhs, indentations + 6);
-                        // todo("Type_Builtin printing rhs (print_decl)", #FILE, #LINE);
-                    } else {
-                        print_indentations(indentations + 4);
-                        printf("Initializer: (none)\n".ptr);
-                    }
-				},
-				Type_Proc => {
-					print_indentations(indentations + 2);
-					printf("Proc Declaration:\n".ptr);
-					print_indentations(indentations + 4);
-					token_symbol: *Token = var_decl_type.name;
-					name_str: string = token_symbol.tok;
-					printf("name: '%s'\n".ptr, name_str.ptr);
-					if var_decl_type.return_type != 0 {
-                        print_indentations(indentations + 4);
-                        // TODO: using [0] for dereference lol
-                        type_string: string = get_type_string(var_decl_type.return_type[0]);
-						printf("return type: %s\n".ptr, type_string.ptr);
-					} else {
-						print_indentations(indentations + 4);
-						printf("return type: (nil)\n".ptr);
-					}
-
-					print_indentations(indentations + 4);
-					printf("body:\n".ptr);
-                    if var_decl_type.block != 0 {
-                        print_block(var_decl_type.block, indentations + 6);
-                    } else {
-                        printf("(Null)\n".ptr);
-                    }
-				},
-				Type_Array => {
-					print_indentations(indentations + 2);
-					printf("Variable Declaration:\n".ptr);
-					print_indentations(indentations + 4);
-					token_symbol: *Token = decl_.symbol;
-					name_str: string = token_symbol.tok;
-					printf("name: '%s'\n".ptr, name_str.ptr);
-                    // TODO: print the type
-                    if decl_.rhs != 0 {
-                        print_indentations(indentations + 4);
-                        printf("Initializer:\n".ptr);
-                        print_expression(decl_.rhs, indentations + 6);
-                        // todo("Type_Builtin printing rhs (print_decl)", #FILE, #LINE);
-                    } else {
-                        print_indentations(indentations + 4);
-                        printf("Initializer: (none)\n".ptr);
-                    }
-				},
-				Type_Dynamic_Array => {
-					print_indentations(indentations + 2);
-					printf("Variable Declaration (DynamicArray):\n".ptr);
-					print_indentations(indentations + 4);
-					token_symbol: *Token = decl_.symbol;
-					name_str: string = token_symbol.tok;
-					printf("name: '%s'\n".ptr, name_str.ptr);
-                    // TODO: print the type
-                    if decl_.rhs != 0 {
-                        print_indentations(indentations + 4);
-                        printf("Initializer:\n".ptr);
-                        print_expression(decl_.rhs, indentations + 6);
-                        // todo("Type_Builtin printing rhs (print_decl)", #FILE, #LINE);
-                    } else {
-                        print_indentations(indentations + 4);
-                        printf("Initializer: (none)\n".ptr);
-                    }
-				},
-				Type_Choice => {
-					todo("Type_Choice not implemented (print_decl)", #FILE, #LINE);
-				},
-                Type_Custom_Decl => {
-                    print_indentations(indentations + 2);
-                    name_tok: *Token = var_decl_type.name;
-                    name_str: string = name_tok.tok;
-                    printf("Type Declaration: %s\n".ptr, name_str.ptr);
-                    for i: i32 = 0; i < array_size(var_decl_type.fields); i = i + 1 {
-                        field: Field = var_decl_type.fields[i];
-                        field_token: *Token = field.name;
-                        field_str: string = field_token.tok;
-                        print_indentations(indentations + 4);
-                        t: string = get_type_string(field.type_name);
-                        printf("%s: %s\n".ptr, field_str.ptr, t.ptr);
-                    }
-                    unreachable("Shouldn't have any struct declarations here", #FILE, #LINE);
-                },
-				Type_Custom => {
-                    print_indentations(indentations + 2);
-                    name_tok: *Token = var_decl_type.name;
-					name_str: string = name_tok.tok;
-					printf("name: '%s'\n".ptr, name_str.ptr);
-                    type_str: string = name_tok.tok;
-                    print_indentations(indentations + 2);
-                    printf("Custom Type: %s\n".ptr, type_str.ptr);
-                    // TODO: print the type
-                    if decl_.rhs != 0 {
-                        print_indentations(indentations + 4);
-                        printf("Initializer:\n".ptr);
-                        print_expression(decl_.rhs, indentations + 6);
-                        // todo("Type_Builtin printing rhs (print_decl)", #FILE, #LINE);
-                    } else {
-                        print_indentations(indentations + 4);
-                        printf("Initializer: (none)\n".ptr);
-                    }
-				},
-                Type_Unknown => {
-					print_indentations(indentations + 2);
-					printf("Variable Declaration (Type_Unknown):\n".ptr);
-					print_indentations(indentations + 4);
-					token_symbol: *Token = decl_.symbol;
-					name_str: string = token_symbol.tok;
-					printf("name: '%s'\n".ptr, name_str.ptr);
-                    // TODO: print the type
-                    if decl_.rhs != 0 {
-                        print_indentations(indentations + 4);
-                        printf("Initializer:\n".ptr);
-                        print_expression(decl_.rhs, indentations + 6);
-                        // todo("Type_Builtin printing rhs (print_decl)", #FILE, #LINE);
-                    } else {
-                        print_indentations(indentations + 4);
-                        printf("Initializer: (none)\n".ptr);
-                    }
-                }
-			}
-		}
-	}
-}
-
-print_if_statement: proc(if_node: *If_Node, indentations: i32) {
-    if if_node.condition != 0 {
-        print_indentations(indentations);
-        printf("If Statement:\n".ptr);
-        print_indentations(indentations + 2);
-        printf("Condition:\n".ptr);
-        print_expression(if_node.condition, indentations + 2);
-    } else {
-        print_indentations(indentations);
-        printf("Else:\n".ptr);
-    }
-    print_block(&if_node.block, indentations + 2);
-    if if_node.next != 0 {
-        print_if_statement(if_node.next, indentations);
-    } 
-}
-
-print_for: proc(for_node: *For_Node, indentations: i32) {
-     print_indentations(indentations);
-     printf("For Statement (TODO):\n".ptr);
-     print_indentations(indentations);
-     if for_node.is_classic_for {
-         // todo("printing for classical for loops", #FILE, #LINE);
-     }
-     printf("Condition:\n".ptr);
-     if for_node.condition {
-        print_expression(for_node.condition, indentations + 2);
-     } else {
-        printf("(none)\n".ptr);
-     }
-     print_block(&for_node.block, indentations);
-}
-
-print_expression_with_block: proc(expr_block_: *Expression_Statement_With_Block, indentations: i32) {
-    print_indentations(indentations);
-    printf("Expression Statement (with block): \n".ptr);
-    expr_block: *Expression_Statement_With_Block = expr_block_;
-    match e_block := expr_block {
-        If_Node => {
-            print_if_statement(e_block, indentations);
-        },
-        For_Node => {
-            print_for(e_block, indentations);
-        },
-        Match_Node => {
-            print_indentations(indentations);
-            printf("Match (printing not implemented)\n".ptr);
-        }
-    }
-}
-
-print_block: proc(block: *Block_Node, indentations: i32) {
-	print_indentations(indentations);
-	printf("Block {\n".ptr);
-	for i: i32 = 0; i < array_size(block.statements); i = i + 1 {
-		 print_indentations(indentations + 2);
-		 printf("[%d]\n".ptr, i);
-		 stmt: Statement = block.statements[i];
-		 match type_ := stmt {
-		 	Expression_Statement => {
-                // TODO/NOTE: doing this declaration because type_ is not added in the scope
-                t: *Expression_Statement = type_;
-                print_indentations(indentations + 2);
-                printf("Expression Statement:\n".ptr);
-                match e := t {
-                    Expression => {
-                        print_expression(e, indentations + 4);
-                    },
-                    Expression_Statement_With_Block => {
-                        print_expression_with_block(e, indentations + 4);
-                    }
-                }
-		 	},
-		 	Decl_Node => {
-				print_decl(type_, indentations + 4);
-		 	},
-            Return_Node => {
-                print_indentations(indentations + 4);
-		 		printf("Return: \n".ptr);
-                if type_.expr == 0 {
-                    print_indentations(indentations + 6);
-                    printf("(none)\n".ptr);
-                } else {
-                    print_expression(type_.expr, indentations + 6);
-                }
-            },
-            Continue_Node => {
-                print_indentations(indentations + 4);
-                printf("Continue\n".ptr);
-            },
-            Break_Node => {
-                print_indentations(indentations + 4);
-                printf("Break\n".ptr);
-            },
-            Reserve_Statement => {}
-		 }
-	}	
-	print_indentations(indentations);
-	printf("}\n".ptr);
-}
-
-print_ast: proc(root: Block_Node) {
-	printf("===== PRINTING AST ======\n".ptr);
-	indentations: i32 = 0;
-
-	for i: i32 = 0; i < array_size(root.statements); i = i + 1 {
-		 print_indentations(indentations + 2);
-		 printf("[%d]\n".ptr, i);
-		 stmt: Statement = root.statements[i];
-		 match type_ := stmt {
-		 	Expression_Statement => {
-		 		todo("print_ast for Expression_Statement", #FILE, #LINE);
-		 	},
-		 	Decl_Node => {
-				print_decl(type_, indentations + 2);
-		 	},
-            Return_Node => {
-                unreachable("There should not be returns at the top level scope", #FILE, #LINE);
-            },
-            Continue_Node => {},
-            Break_Node => {},
-            Reserve_Statement => {}
-		 }
-	}	
-	
-	printf("=========================\n".ptr);
 }
 
 add_buildtin_procs: proc(a: *Ast) {
@@ -2500,7 +2088,7 @@ get_c_type: proc(type__: Type, safe: bool) -> string {
                     c_type = "void*";
                 }
             } else {
-                printf("UNKNOWN TYPE %d\n".ptr, t.kind);
+                println("UNKNOWN TYPE ", t.kind);
                 assert(false, "Unhandled TYPE", #FILE, #LINE);
             }
             sb: String_Builder;

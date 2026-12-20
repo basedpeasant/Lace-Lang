@@ -479,18 +479,17 @@ tokenize: proc(src: *string, filename: string) -> [+]Token {
 				array_append(ret, token);
 				sb_clear(&current_string);
 			} else if strcmp(tmp, "LINE") {
-				tmp_num: [20]u8;
-				len: i32 = sprintf(tmp_num, "%d".ptr, y);
-				buf: *u8 = calloc(len, sizeof(char));
-				for i: i32 = 0; i < len; i = i + 1 {
-					buf[i] = tmp_num[i];
-				}
-				buf_string: string = string{len, buf};
+				num_sb: String_Builder;
+				sb_push_i64(&num_sb, y);
+				buf_string: string = sb_to_string(&num_sb);
 				token: Token = create_token(token_start_x, y, buf_string, filename);
 				array_append(ret, token);
+				free(buf_string.ptr);
+				sb_free(&num_sb);
 				sb_clear(&current_string);
 			} else {
-				printf("%s".ptr, current_string.chars);
+				dir_s: string = string{current_string.length, current_string.chars};
+				print(dir_s);
                 panic("Not implemented directive for this: ", #FILE, #LINE);
 			}
 			free(tmp.ptr);
@@ -715,7 +714,7 @@ get_tt_string_repr: proc(tt: u8) -> string {
     } else if tt == TK_FAT_ARROW {
         return "TK_FAT_ARROW";
 	} else {
-        printf("%d\n".ptr, tt);
+        println(tt);
 		panic("unreachable (get_tt_string_repr)", #FILE, #LINE);
 	}
 }
@@ -725,7 +724,7 @@ print_token: proc(token: *Token) {
 	tt_str: string = get_tt_string_repr(token.tt);
     filename: string = token.filename;
     if DEBUG_MODE {
-        printf("[DEBUG]::=> Token: %s [%s](%d:%d)(%s)\n".ptr, t.ptr, tt_str.ptr, token.y, token.x, filename.ptr);
+        println("[DEBUG]::=> Token: ", t, " [", tt_str, "](", token.y, ":", token.x, ")(", filename, ")");
     }
 }
 
@@ -734,7 +733,7 @@ print_tokens: proc(tokens: [+]Token) {
 	for i: i32 = 0; i < len; i = i + 1 {
 		token: Token = tokens[i];
 		tt_str: string = get_tt_string_repr(token.tt);
-		printf("Token: %s [%s](%d:%d)(%s)\n".ptr, token.tok.ptr, tt_str.ptr, token.y, token.x, token.filename.ptr);
+		println("Token: ", token.tok, " [", tt_str, "](", token.y, ":", token.x, ")(", token.filename, ")");
 	}
 }
 
