@@ -15,6 +15,7 @@ The long-term goal is a safe systems language with Ada-like checking (ranges, st
 - **Full pipeline.** Hand-written lexer, recursive-descent parser with precedence climbing, static analysis / type inference, exhaustive `match` checking, module/import loader, and C code generation.
 - **Type system:** primitives, pointers, fixed/dynamic arrays, structs, choice types (tagged unions), generic procedures and generic structs, default arguments, and short variable declarations with type inference.
 - **Codegen to C.** Compiles to readable C99 with FFI support via `@extern`.
+- **Phase A safety baseline.** Inline checked integer arithmetic/division/shifts and integer casts, bounds checks for fixed/dynamic arrays, recursive zero/default initialization, invalid choice-tag traps on `match`, typed `print`/`println`/`eprintln`, a shared stderr panic runtime (exit code 101), and an explicit `unchecked { ... }` / `@unchecked proc` boundary for raw pointers, FFI, manual allocation, and choice union access.
 
 ## Examples
 
@@ -49,7 +50,10 @@ main: proc() {
 
     a: i32 = 69;
     d := &a;           // *i32, inferred
-    e: i32 = d.*;      // pointer dereference
+    e: i32;
+    unchecked {
+        e = d.*;       // raw pointer dereference requires unchecked
+    }
 
     msg := "hello\n";
     println(msg);      // strings are {length, ptr}
@@ -70,7 +74,7 @@ Type: type choice {
     Type_Pointer,
 }
 
-print_type: proc(t: *Type) {
+print_type: @unchecked proc(t: *Type) {
     match t_ := t {
         Type_Builtin => {
             println("builtin");
@@ -82,12 +86,17 @@ print_type: proc(t: *Type) {
 }
 ```
 
-Extern FFI:
+Extern FFI (`@extern` declarations are callable only from `unchecked` blocks
+or `@unchecked` procedure bodies; `core.lace` wraps its libc bindings this way):
 
 ```c
 write:  @extern proc(fd: i32, buf: *u8, count: i32) -> i32;
 exit:   @extern proc(code: i32);
 calloc: @extern proc(n: u64, size: u64) -> void_ptr;
+
+raw_write: @unchecked proc(fd: i32, buf: *u8, count: i32) -> i32 {
+    return write(fd, buf, count);
+}
 ```
 
 ## Project layout
@@ -127,7 +136,7 @@ cc -std=c99 -fno-builtin bootstrap/lace.c -o /tmp/lace-compiler
 
 The compiler is **self-hosting**: `scripts/bootstrap.sh` verifies that stage 2 and stage 3 generated C are byte-identical. The original Rust compiler is archived under `archive/rust/` for historical reference; it is not used and should not be built or extended.
 
-The Ada-inspired safety model (checked ranges, strong types, bounds checks, `unsafe` boundaries, pools/finalization, contracts) is designed in `PLAN.md` / `AGENTS.md` but **not yet implemented**. Generated C still has C's unsafe behavior: unchecked array indexing, implicit numeric conversions, raw pointer dereferences, and unchecked arithmetic.
+Phase A of the Ada-inspired safety model is implemented in the self-hosted compiler: checked integer arithmetic, division/modulo/shift and integer casts lowered inline with a cold panic path; fixed/dynamic array bounds checks and compile-time constant checks/folding; recursive zero/default initialization with invalid choice-tag traps; typed formatting; a shared stderr panic runtime with exit code 101; and the `unchecked` boundary (`unchecked { ... }` blocks and `@unchecked proc` trusted bodies) for raw pointers, pointer arithmetic/indexing/casts, direct choice union access, manual allocation, and `@extern` FFI. Compiler/core implementation code currently uses `@unchecked` bodies for its raw-pointer internals. Ranges, strong/distinct/modular types, slices, non-null pointers, pools/finalization, contracts, and definite-init analysis for non-zeroable types remain planned in `PLAN.md`.
 
 ### Language features
 
@@ -140,11 +149,13 @@ The Ada-inspired safety model (checked ranges, strong types, bounds checks, `uns
 | choice types (tagged unions) | done |
 | exhaustive `match` | done |
 | generic procedures, default arguments | done for the bootstrap subset |
-| variadic procedures (`args: ...` → generated choice, by-value `match`) and Pascal-style `print`/`println` | done |
+| variadic procedures (`args: ...` → generated choice, by-value `match`) and Pascal-style `print`/`println`/`eprintln` | done |
 | `if`/`else`, classic and while-style `for`, `continue`/`break` | done |
 | `defer` (LIFO cleanup on block exit/return/break/continue) | done |
 | type inference (`x := expr`) | done |
-| `@extern` FFI, `@static`, `@const` | done |
+| `@extern` FFI, `@unchecked proc`, `unchecked { ... }` boundary, `@static`, `@const` | done (Phase A) |
+| checked arithmetic, division/modulo/shifts, integer casts, bounds checks, panic exit 101 | done (Phase A) |
+| recursive zero/default init, choice `_tag = -1` sentinel traps, typed `eprintln` | done (Phase A) |
 | `import` modules (namespace, relative path, selective, aliases, `-I`/`LACE_PATH`, implicit `core`) | done |
 | `#FILE`, `#LINE` (legacy internal `include`) | done |
 | slices (`[]T`) | planned |

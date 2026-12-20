@@ -1,0 +1,8 @@
+S: type struct { d: [+]i32, n: i32 }
+main: proc() {
+    s: S;
+    array_append(s.d, 5);
+    array_append(s.d, 7);
+    println(array_size(s.d), " ", s.d[0], " ", s.d[1], " ", s.n);
+    array_free(s.d);
+}

@@ -94,8 +94,10 @@ before committing to syntax or semantics.
       dynamic arrays and `*T`.
 - [ ] Nullable vs non-null access types (`*T`, `?*T`, `Option[*T]`), and
       interaction with `void_ptr`, `0`/null literals, and FFI.
-- [ ] Choice tag safety: no union access without matching, construction checks,
-      exhaustive `match`, behavior on corrupted/missing tags.
+- [x] Choice tag safety: direct choice union `_tag`/payload access requires
+      `unchecked`; `match` is exhaustive and traps via `__lace_panic` on an
+      invalid tag (including the `_tag = -1` uninitialized sentinel);
+      construction checks pick valid variant tags.
 - [x] Definite-initialization and default-zero rules: all locals, structs,
       and arrays are deterministically zero/default-initialized (`0`, `false`,
       null pointers/`void_ptr`, zero `string`, recursively zeroed aggregates).
@@ -127,8 +129,12 @@ before committing to syntax or semantics.
       tag/payload access, manual allocation/deallocation (`malloc`/`calloc`/
       `free`/`realloc`), and `@extern`/C-varargs FFI. Syntax: `unchecked { ... }`
       blocks and `@unchecked proc` declarations (safe signature, trusted body).
-- [ ] How much of `core.lace` (libc bindings, string/array helpers) moves behind
-      safe wrappers/`@extern` shims.
+- [x] `core.lace` FFI split for Phase A: libc functions remain `@extern`
+      declarations whose calls require `unchecked`; `core` helper procedures
+      (`print`/`println`/`eprintln`, string/dynamic-array/diagnostic helpers)
+      are `@unchecked` trusted bodies with safe signatures. Safe callers cannot
+      invoke the raw `@extern` procedures directly; later pool/finalization work
+      can replace the manual allocation helpers.
 - [ ] Deterministic finalization order and interaction with existing `defer`.
 
 ### Contracts and verification
@@ -160,26 +166,36 @@ before committing to syntax or semantics.
 Order chosen to keep the bootstrap working at each step.
 
 ### Phase A — Hardening and unchecked boundary
-- [ ] Add `unchecked { ... }` blocks and `@unchecked proc` declarations;
+- [x] Add `unchecked { ... }` blocks and `@unchecked proc` declarations;
       classify raw pointer deref/arithmetic, pointer/integer casts, unchecked
       indexing, direct choice union access, manual alloc/free, and
       `@extern`/C-varargs calls as requiring `unchecked`; wrap `core.lace` FFI
       helpers in `@unchecked` procs so safe code cannot reach them directly.
-- [ ] Bounds checks for fixed arrays and dynamic arrays/slices (inline
-      comparison + cold panic branch).
-- [ ] Checked arithmetic and explicit checked casts, lowered inline via
+- [x] Bounds checks for fixed arrays and dynamic arrays (inline comparison +
+      cold panic branch; fixed-array constant indices checked/folded at compile
+      time; dynamic indexing binds the base once and is null-safe). Slices are
+      still a Phase B feature.
+- [x] Checked arithmetic and explicit checked casts, lowered inline via
       `__builtin_*_overflow`/range checks with operand temporaries and
       compile-time constant folding; division/modulo/shift checks included.
-- [ ] Zero/default-initialize all locals, structs, arrays, and set choice tags
-      to an invalid sentinel; add definite-initialization analysis for
-      non-zeroable values/diagnostics.
-- [ ] Uniform panic runtime: shared cold `__lace_panic` helper, stderr
+      Non-integer/pointer casts require `unchecked`.
+- [x] Zero/default-initialize all locals, structs, struct literals (including
+      omitted fields), and arrays recursively; set choice tags to an invalid
+      `_tag = -1` sentinel and trap invalid tags in `match`. Dynamic-array
+      fields default to an empty/null representation and `array_size`,
+      indexing bounds, `array_free`, `array_append`, and `array_insert` handle
+      it safely.
+- [ ] Definite-initialization analysis for non-zeroable values/diagnostics
+      (deferred until Phase B/C introduce non-null pointers/resources; current
+      types are all zero-initializable and choices trap on use before
+      assignment).
+- [x] Uniform panic runtime: shared cold `__lace_panic` helper, stderr
       diagnostics with file/line, exit code 101; generated checks call it only
-      on failure. (Sanitizer/profile flags moved to Phase E.)
-- [ ] Typed/checked formatting: remove `printf`/`sprintf` from safe builtins and
+      on failure; `panic`/`assert`/`todo`/`unreachable` share the stderr
+      format. (Sanitizer/profile flags moved to Phase E.)
+- [x] Typed/checked formatting: remove `printf`/`sprintf` from safe builtins and
       generated prelude; expose typed formatting helpers (`print`/`println`,
-      later `format`/`eprintln`); C varargs wrappers live in `core` as
-      `@unchecked` FFI only.
+      `eprintln`); C varargs wrappers live in `core` as `@unchecked` FFI only.
 
 ### Phase B — Type-level data safety
 - [ ] Constrained range subtypes, distinct types, modular types.
@@ -200,7 +216,10 @@ Order chosen to keep the bootstrap working at each step.
 
 ### Phase D — Contracts and confidence
 - [ ] `requires`/`ensures` runtime checking; optional proof subset.
-- [ ] Conformance tests for every runtime check and unchecked-boundary rejection.
+- [x] Conformance tests for every Phase A runtime check (arithmetic, division,
+      shifts, bounds, casts, choice tags, panic/assert) and
+      unchecked-boundary rejection; later phases extend coverage to their
+      checks.
 - [ ] Fuzz/sanitizer runs of the self-hosted compiler.
 - [ ] Re-bootstrap after every safety phase and confirm fixed point still holds.
 

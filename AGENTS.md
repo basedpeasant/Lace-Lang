@@ -55,10 +55,11 @@ decisions. This file describes the overall design and current state.
   `println(...)` built on this: arguments are concatenated with no separator,
   integers/bools/strings are formatted by type, and unsupported custom types
   fail the generated-choice exhaustiveness check. Printing buffers each call
-  in a `String_Builder` and writes once. Compiler diagnostics/panic messages
-  use `print`/`println`; the C-varargs `printf`/`sprintf` builtins remain only
-  for FFI/user programs until the typed formatting safety phase. Tests, samples,
-  and README examples use `print`/`println` as the standard output API.
+  in a `String_Builder` and writes once; `eprintln` is the stderr counterpart
+  and `panic`/`assert` route there with the shared runtime-panic format.
+  `printf`/`sprintf` were removed from safe builtins and generated preludes;
+  C-varargs FFI is reachable only through `@extern`/`unchecked`. Tests,
+  samples, and README examples use typed `print`/`println` output.
 - **Control flow:** `if`/`else`, classic `for`, while-style `for`,
   `continue`/`break`, `return`, `match` over choice types (exhaustiveness is
   checked), and `defer <expr>;` (block-scoped LIFO cleanup, runs on normal
@@ -67,7 +68,12 @@ decisions. This file describes the overall design and current state.
 - **Data:** fixed arrays `[N]T`, dynamic arrays `[+]T` (currently represented
   as pointer + library macros), structs, choice/tagged-union types, raw
   pointers `*T`, `&` and `.*`.
-- **FFI and attributes:** `@extern proc(...)`, `@static`, `@const`.
+- **FFI and attributes:** `@extern proc(...)`, `@unchecked proc`, `@static`,
+  `@const`. `@unchecked` marks a trusted procedure body with a safe signature;
+  raw `@extern` calls, manual allocation, pointer operations/casts, pointer
+  indexing, and direct choice union access require an `unchecked { ... }` block
+  or an `@unchecked proc` body. The compiler/core implementation uses
+  `@unchecked` procs for its current raw-pointer/FFI internals.
 - **Modules / imports:** user programs use `import foo;` (namespace
   `foo.symbol`), `import "relative/path.lace";` (relative to importing file,
   namespace = file stem), `import foo as f;` / path aliases, and selective
@@ -84,10 +90,13 @@ decisions. This file describes the overall design and current state.
 - **Strings:** `string` is a struct `{ length: u32, ptr: *u8 }`. String
   literals support `.ptr`, `.length`, indexing, and `strcmp`.
 
-### Target safety model (design direction, not yet implemented)
+### Target safety model (Phase A baseline implemented; later phases planned)
 
 This is the Ada-inspired direction chosen for Lace; it avoids both tracing GC
-and a Rust-style borrow checker.
+and a Rust-style borrow checker. Phase A runtime checks, zero-init, typed
+formatting, panic handling, and the `unchecked` boundary are implemented;
+ranges, distinct/modular types, slices, non-null pointers, pools/finalization,
+and contracts remain to be implemented.
 
 - **Ranges and checked subtypes:** `Percent: type i32 range 0..100;` checked on
   assignment, arguments, returns, fields, and conversions.
@@ -104,8 +113,9 @@ and a Rust-style borrow checker.
   finalization at scope exit. Graphs/shared data use arenas with
   generation-checked handles (`Handle(T)`), or opt-in reference-counted
   `Rc`/`Weak` for acyclic sharing. No GC.
-- **Discriminated choices:** choice tags are checked on access and `match` is
-  exhaustive.
+- **Discriminated choices:** `match` is exhaustive and traps via the panic
+  runtime on invalid tags (including the uninitialized `_tag = -1` sentinel);
+  direct `_tag`/payload access is confined to `unchecked`.
 - **Contracts:** `requires`/`ensures` at the top of procedures, checked in
   development builds and optionally statically provable later (SPARK-like
   subset).
@@ -124,9 +134,10 @@ and a Rust-style borrow checker.
 - **Zero/default initialization:** locals, structs, and arrays are zero/default
   initialized deterministically; choice values use an invalid `_tag = -1`
   sentinel until assigned. No uninitialized-memory UB.
-- **Typed formatting:** safe code uses typed `print`/`println` (later
-  `format`/`eprintln`) instead of C format strings; `printf`/`sprintf` are
-  `@extern` FFI usable only through `@unchecked` wrappers in `core`.
+- **Typed formatting:** safe code uses typed `print`/`println`/`eprintln`
+  (later `format`) instead of C format strings; `printf`/`sprintf` are removed
+  from safe builtins and any C-varargs FFI is usable only through
+  `@extern`/`@unchecked` wrappers in `core`.
 
 ## Compiler architecture
 
@@ -150,9 +161,11 @@ archive/rust/ Historical frozen Rust reference compiler (unused; never built)
   `codegen.lace`, and `error.lace`. `modules.lace` loads/rewrites/concatenates
   the import graph for user programs while `include` remains the internal
   compiler-module concatenation mechanism.
-  `core.lace` contains libc FFI bindings, memory/string helpers, dynamic-array
-  helpers, diagnostics support, and panic/assert utilities. `memory.lace` is a
-  work-in-progress allocator. `error.lace` renders source diagnostics, and
+  `core.lace` contains libc `@extern` FFI bindings, memory/string helpers,
+  dynamic-array helpers, diagnostics support, typed `print`/`println`/`eprintln`,
+  and panic/assert utilities. Its helper bodies are `@unchecked` trusted
+  implementations; raw externs are not callable from safe code. `memory.lace`
+  is a work-in-progress allocator. `error.lace` renders source diagnostics, and
   `hash.lace` provides hashing helpers.
 - **Generated C:** C99 compiled with `-fno-builtin`; procedure `main` becomes
   `_lace_main` and the compiler emits type definitions, prototypes, procedure
@@ -197,7 +210,8 @@ Notes:
 - Compiler debug output is gated by `DEBUG_MODE` in `lace/main.lace` (currently
   `false`). Keep generated code free of debug noise.
 - Test cases live in `tests/cases/<name>/` with `main.lace`, `expected.stdout`,
-  and optional `expected.exit`; a case with `expect_compile_error.txt` expects
+  optional `expected.stderr`, and optional `expected.exit`; a case with
+  `expect_compile_error.txt` expects
   compilation to fail and the compiler output to contain that text. The runner
   copies `lace/core.lace` into each test's temp directory so cases can
   `core.lace` with the test case; test cases can have subdirectories for
@@ -232,12 +246,17 @@ Notes:
 
 - The compiler self-hosts and reaches a byte-identical fixed point, but the
   language surface is still small (no slices `[]T`, no visibility modifiers,
-  generic choices unsupported, generic type arguments must be explicit, no
-  struct field initializer syntax with missing fields beyond C zero-fill).
-- Generated C still exposes C's unsafe behavior directly: unchecked array
-  indexing, implicit numeric conversions, raw pointer dereference, unchecked
-  arithmetic, and untyped `@extern` calls. The Ada-like safety model in
-  `PLAN.md` is not implemented yet.
+  generic choices unsupported, generic type arguments must be explicit;
+  omitted struct fields are default-initialized; fixed-array struct fields are
+  still a codegen limitation).
+- Phase A safety is implemented: checked integer arithmetic/division/shifts,
+  checked integer casts, fixed/dynamic bounds checks, recursive zero/default
+  initialization with choice `_tag = -1` sentinel traps, typed formatting, and
+  the `unchecked` boundary. Still missing: ranges/distinct/modular types,
+  slices, non-null pointers, pools/finalization, contracts, and definite-init
+  diagnostics for non-zeroable types. Implicit numeric conversions and C's
+  fixed-width type model remain for Phase B; compiler/core bodies themselves
+  are largely trusted `@unchecked` code for now.
 - Dynamic arrays `[+]T` are pointer + C runtime macros (`array_append` /
   `array_insert` accept rvalue expressions via a `__typeof__` temporary).
 - String literals decode C-style escapes (`\n`, `\t`, `\r`, `\0`, `\\`, `\'`,
