@@ -1670,6 +1670,72 @@ arith_bits_for_type: @unchecked proc(t: *Type) -> i32 {
     return 0;
 }
 
+cast_value_kind_for_type: @unchecked proc(t: *Type) -> i32 {
+    nt: *Type = normalize_variadic_type(t);
+    if nt == 0 {
+        return 0;
+    }
+    match tt := nt {
+        Type_Builtin => {
+            kind: u8 = tt.kind;
+            if kind == TYPE_I8 || kind == TYPE_I16 || kind == TYPE_I32 || kind == TYPE_I64 {
+                return 1;
+            }
+            if kind == TYPE_U8 || kind == TYPE_U16 || kind == TYPE_U32 || kind == TYPE_U64 {
+                return 2;
+            }
+            if kind == TYPE_BOOL {
+                return 3;
+            }
+        },
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return 0;
+}
+
+cast_value_bits_for_type: @unchecked proc(t: *Type) -> i32 {
+    nt: *Type = normalize_variadic_type(t);
+    if nt == 0 {
+        return 0;
+    }
+    match tt := nt {
+        Type_Builtin => {
+            kind: u8 = tt.kind;
+            if kind == TYPE_I8 || kind == TYPE_U8 {
+                return 8;
+            }
+            if kind == TYPE_I16 || kind == TYPE_U16 {
+                return 16;
+            }
+            if kind == TYPE_I32 || kind == TYPE_U32 {
+                return 32;
+            }
+            if kind == TYPE_I64 || kind == TYPE_U64 {
+                return 64;
+            }
+            if kind == TYPE_BOOL {
+                return 1;
+            }
+        },
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return 0;
+}
+
 arith_kind_for_type: @unchecked proc(t: *Type) -> i32 {
     nt: *Type = normalize_variadic_type(t);
     if nt == 0 {
@@ -2032,8 +2098,22 @@ match_expression: @unchecked proc(s: *State, _expr: *Expression) -> *Type {
                 e.arith_bits = arith_bits_for_type(base_t);
                 return base_t;
             } else if e.op == OP_CAST {
-                // TODO: handle static analysis for when casting occurs
-                // todo("unhandled changing the type of the expression (a.k.a. casting)", #FILE, #LINE);
+                src_t: *Type = match_expression(s, e.base);
+                target_t: *Type = e.cast_to;
+                src_kind: i32 = cast_value_kind_for_type(src_t);
+                dst_kind: i32 = cast_value_kind_for_type(target_t);
+                if src_kind != 0 && dst_kind != 0 {
+                    e.arith_kind = src_kind;
+                    e.arith_bits = cast_value_bits_for_type(src_t);
+                } else {
+                    if is_pointer_like_type(src_t) || is_pointer_like_type(target_t) {
+                        require_unchecked(s, e.token, "pointer cast");
+                    } else {
+                        require_unchecked(s, e.token, "non-integer cast");
+                    }
+                    e.arith_kind = 0;
+                }
+                return target_t;
             } else if e.op == OP_DEREF {
                 base_t: *Type = match_expression(s, e.base);
                 require_unchecked(s, e.token, "pointer dereference");

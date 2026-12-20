@@ -1,0 +1,7 @@
+main: proc() {
+    x: u64 = 922337203685477580;
+    x = x * 10;
+    x = x + 8;
+    y: i64 = cast(i64)x;
+    println(y);
+}

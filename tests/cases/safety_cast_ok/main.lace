@@ -1,0 +1,10 @@
+main: proc() {
+    a: u8 = 200;
+    b: i32 = cast(i32)a;
+    c: u64 = cast(u64)b;
+    d: i8 = cast(i8)(-5);
+    e: u8 = cast(u8)255;
+    f: bool = cast(bool)1;
+    g: i32 = cast(i32)true;
+    println(b, " ", c, " ", d, " ", e, " ", f, " ", g);
+}

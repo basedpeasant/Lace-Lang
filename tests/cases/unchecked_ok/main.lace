@@ -11,6 +11,9 @@ main: proc() {
         r = helper(p);
         mem: void_ptr = calloc(4, 1);
         free(mem);
+        vp: void_ptr = cast(void_ptr)(&a);
+        q: *A = cast(*A)vp;
+        println(q.x);
     }
     println(r);
 }

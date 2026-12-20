@@ -1,0 +1,5 @@
+main: proc() {
+    x: i32 = 256;
+    y: u8 = cast(u8)x;
+    println(y);
+}

@@ -1,0 +1,5 @@
+main: proc() {
+    x: i32 = 2;
+    y: bool = cast(bool)x;
+    println(y);
+}

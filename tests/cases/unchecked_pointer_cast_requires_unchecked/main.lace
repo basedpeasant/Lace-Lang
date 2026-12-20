@@ -1,0 +1,4 @@
+main: proc() {
+    x: i32 = 7;
+    p: void_ptr = cast(void_ptr)(&x);
+}

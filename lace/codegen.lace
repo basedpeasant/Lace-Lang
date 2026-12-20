@@ -384,6 +384,9 @@ write_runtime: @unchecked proc(g: *Generator) {
     sb_push_str(g.output, "#define __lace_shl_s(a, b, bits, file, line) ({ __typeof__(a) __lace_a = (a); unsigned long long __lace_b = (unsigned long long)(b); if (__lace_b >= (unsigned long long)(bits)) __lace_panic(\"shift count out of range\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == 0) { __lace_r = __lace_a; } else if (__lace_b == (unsigned long long)((bits) - 1)) { if (__lace_a == 0) { __lace_r = 0; } else if (__lace_a == -1) { __lace_r = (__typeof__(__lace_a))((unsigned long long)1 << ((bits) - 1)); } else { __lace_panic(\"integer overflow\", file, line); } } else { __typeof__(__lace_a) __lace_m = (__typeof__(__lace_a))((unsigned long long)1 << __lace_b); if (__builtin_mul_overflow(__lace_a, __lace_m, &__lace_r)) __lace_panic(\"integer overflow\", file, line); } __lace_r; })\n");
     sb_push_str(g.output, "#define __lace_shl_u(a, b, bits, file, line) ({ __typeof__(a) __lace_a = (a); unsigned long long __lace_b = (unsigned long long)(b); if (__lace_b >= (unsigned long long)(bits)) __lace_panic(\"shift count out of range\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == 0) { __lace_r = __lace_a; } else { __typeof__(__lace_a) __lace_m = (__typeof__(__lace_a))((unsigned long long)1 << __lace_b); if (__builtin_mul_overflow(__lace_a, __lace_m, &__lace_r)) __lace_panic(\"integer overflow\", file, line); } __lace_r; })\n");
     sb_push_str(g.output, "#define __lace_shr(a, b, bits, file, line) ({ __typeof__(a) __lace_a = (a); unsigned long long __lace_b = (unsigned long long)(b); if (__lace_b >= (unsigned long long)(bits)) __lace_panic(\"shift count out of range\", file, line); __lace_a >> __lace_b; })\n");
+    sb_push_str(g.output, "#define __lace_cast_ss(v, lo, hi, file, line) ({ __typeof__(v) __lace_v = (v); if ((long long)__lace_v < (long long)(lo) || (long long)__lace_v > (long long)(hi)) __lace_panic(\"integer cast out of range\", file, line); __lace_v; })\n");
+    sb_push_str(g.output, "#define __lace_cast_su(v, hi, file, line) ({ __typeof__(v) __lace_v = (v); if ((long long)__lace_v < 0 || (unsigned long long)__lace_v > (unsigned long long)(hi)) __lace_panic(\"integer cast out of range\", file, line); __lace_v; })\n");
+    sb_push_str(g.output, "#define __lace_cast_us(v, hi, file, line) ({ __typeof__(v) __lace_v = (v); if ((unsigned long long)__lace_v > (unsigned long long)(hi)) __lace_panic(\"integer cast out of range\", file, line); __lace_v; })\n");
     sb_push_str(g.output, "#define ARRAY_INITIAL_CAPACITY 10\n");
     sb_push_str(g.output, "typedef struct {\n");
     sb_push_str(g.output, "    unsigned long type_size;\n");
@@ -518,6 +521,96 @@ itostr: @unchecked proc(i: i64) -> string {
 
     ret: string = string{ index , ptr };
     return ret;
+}
+
+cast_target_kind: @unchecked proc(t: Type) -> i32 {
+    match tt := t {
+        Type_Builtin => {
+            kind: u8 = tt.kind;
+            if kind == TYPE_I8 || kind == TYPE_I16 || kind == TYPE_I32 || kind == TYPE_I64 {
+                return 1;
+            }
+            if kind == TYPE_U8 || kind == TYPE_U16 || kind == TYPE_U32 || kind == TYPE_U64 {
+                return 2;
+            }
+            if kind == TYPE_BOOL {
+                return 3;
+            }
+        },
+        Type_Unknown => {
+            if tt.resolved {
+                return cast_target_kind(tt.type_[0]);
+            }
+        },
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {}
+    }
+    return 0;
+}
+
+cast_target_bits: @unchecked proc(t: Type) -> i32 {
+    match tt := t {
+        Type_Builtin => {
+            kind: u8 = tt.kind;
+            if kind == TYPE_I8 || kind == TYPE_U8 {
+                return 8;
+            }
+            if kind == TYPE_I16 || kind == TYPE_U16 {
+                return 16;
+            }
+            if kind == TYPE_I32 || kind == TYPE_U32 {
+                return 32;
+            }
+            if kind == TYPE_I64 || kind == TYPE_U64 {
+                return 64;
+            }
+            if kind == TYPE_BOOL {
+                return 1;
+            }
+        },
+        Type_Unknown => {
+            if tt.resolved {
+                return cast_target_bits(tt.type_[0]);
+            }
+        },
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {}
+    }
+    return 0;
+}
+
+cast_max_literal: @unchecked proc(kind: i32, bits: i32) -> string {
+    if kind == 1 {
+        if bits == 8 { return "127LL"; }
+        if bits == 16 { return "32767LL"; }
+        if bits == 32 { return "2147483647LL"; }
+        if bits == 64 { return "9223372036854775807LL"; }
+    } else {
+        if bits == 1 { return "1ULL"; }
+        if bits == 8 { return "255ULL"; }
+        if bits == 16 { return "65535ULL"; }
+        if bits == 32 { return "4294967295ULL"; }
+        if bits == 64 { return "18446744073709551615ULL"; }
+    }
+    return "0";
+}
+
+cast_min_literal: @unchecked proc(kind: i32, bits: i32) -> string {
+    if bits == 8 { return "-128LL"; }
+    if bits == 16 { return "-32768LL"; }
+    if bits == 32 { return "-2147483648LL"; }
+    if bits == 64 { return "(-9223372036854775807LL - 1)"; }
+    return "0";
 }
 
 arith_c_type_name: @unchecked proc(kind: i32, bits: i32) -> string {
@@ -933,7 +1026,46 @@ walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
                 sb_push_str(g.output, "*");
             } else if e.op == OP_CAST {
                 cast_to: string = get_c_type(e.cast_to[0], false);
-                sb_push_str(g.output, "(");
+                if e.arith_kind != 0 {
+                    target_kind: i32 = cast_target_kind(e.cast_to[0]);
+                    target_bits: i32 = cast_target_bits(e.cast_to[0]);
+                    if target_kind == e.arith_kind && target_bits == e.arith_bits {
+                        sb_push(g.output, '(');
+                        sb_push_str(g.output, cast_to);
+                        sb_push_str(g.output, ")(");
+                        walk_expression(g, e.base);
+                        sb_push(g.output, ')');
+                        return;
+                    }
+                    max_lit: string = cast_max_literal(target_kind, target_bits);
+                    sb_push(g.output, '(');
+                    sb_push_str(g.output, cast_to);
+                    sb_push_str(g.output, ")(");
+                    if e.arith_kind == 1 {
+                        if target_kind == 1 {
+                            sb_push_str(g.output, "__lace_cast_ss(");
+                            walk_expression(g, e.base);
+                            sb_push_str(g.output, ", ");
+                            sb_push_str(g.output, cast_min_literal(target_kind, target_bits));
+                            sb_push_str(g.output, ", ");
+                            sb_push_str(g.output, max_lit);
+                        } else {
+                            sb_push_str(g.output, "__lace_cast_su(");
+                            walk_expression(g, e.base);
+                            sb_push_str(g.output, ", ");
+                            sb_push_str(g.output, max_lit);
+                        }
+                    } else {
+                        sb_push_str(g.output, "__lace_cast_us(");
+                        walk_expression(g, e.base);
+                        sb_push_str(g.output, ", ");
+                        sb_push_str(g.output, max_lit);
+                    }
+                    emit_check_loc(g, e.token);
+                    sb_push_str(g.output, "))");
+                    return;
+                }
+                sb_push(g.output, '(');
                 sb_push_str(g.output, cast_to);
                 sb_push_str(g.output, ")");
             } else {
