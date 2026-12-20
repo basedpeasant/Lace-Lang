@@ -180,8 +180,6 @@ write_start: proc(g: *Generator) {
     sb_push_str(g.output, "#define bool __Bool\n");
     sb_push_str(g.output, "#define false false\n");
     sb_push_str(g.output, "#define true true\n");
-    sb_push_str(g.output, "extern int printf(const char* fmt, ...);\n");
-    sb_push_str(g.output, "extern int sprintf(char* str, const char* format, ...);\n");
     sb_push_str(g.output, "void _start();\n");
     // TODO: remove once you can make your own structs
     // sb_push_str(g.output, "#define breakpoint(dummy) __asm__(\"int3\")");
@@ -345,6 +343,43 @@ attributes_to_string: proc(attributes: [+]Attribute) -> string {
 
 
 write_runtime: proc(g: *Generator) {
+    sb_push_str(g.output, "static void __lace_puts_err(const char* s) {\n");
+    sb_push_str(g.output, "    unsigned long n = 0;\n");
+    sb_push_str(g.output, "    while (s[n] != 0) { n = n + 1; }\n");
+    sb_push_str(g.output, "    (void)write(2, (unsigned char*)s, (int)n);\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_put_int_err(int v) {\n");
+    sb_push_str(g.output, "    char buf[24];\n");
+    sb_push_str(g.output, "    int n = 0;\n");
+    sb_push_str(g.output, "    if (v == 0) { (void)write(2, (unsigned char*)\"0\", 1); return; }\n");
+    sb_push_str(g.output, "    if (v < 0) { (void)write(2, (unsigned char*)\"-\", 1); v = 0 - v; }\n");
+    sb_push_str(g.output, "    while (v > 0) { buf[n] = (char)('0' + (v % 10)); v = v / 10; n = n + 1; }\n");
+    sb_push_str(g.output, "    while (n > 0) { n = n - 1; (void)write(2, (unsigned char*)&buf[n], 1); }\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_panic(const char* kind, const char* file, int line) __attribute__((noreturn));\n");
+    sb_push_str(g.output, "static void __lace_panic(const char* kind, const char* file, int line) {\n");
+    sb_push_str(g.output, "    __lace_puts_err(\"runtime panic: \");\n");
+    sb_push_str(g.output, "    __lace_puts_err(kind);\n");
+    sb_push_str(g.output, "    __lace_puts_err(\" at \");\n");
+    sb_push_str(g.output, "    __lace_puts_err(file);\n");
+    sb_push_str(g.output, "    __lace_puts_err(\":\");\n");
+    sb_push_str(g.output, "    __lace_put_int_err(line);\n");
+    sb_push_str(g.output, "    __lace_puts_err(\"\\n\");\n");
+    sb_push_str(g.output, "    exit(101);\n");
+    sb_push_str(g.output, "    __builtin_unreachable();\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "#define __lace_check_index(idx, len, file, line) ({ __typeof__(idx) __lace_i = (idx); __typeof__(len) __lace_n = (len); if ((unsigned long long)__lace_i >= (unsigned long long)__lace_n) __lace_panic(\"index out of bounds\", file, line); __lace_i; })\n");
+    sb_push_str(g.output, "#define __lace_add(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_add_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer overflow\", file, line); __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_sub(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_sub_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer overflow\", file, line); __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_mul(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_mul_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer overflow\", file, line); __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_neg(a, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(__lace_a) __lace_r; if (__builtin_sub_overflow((__typeof__(__lace_a))0, __lace_a, &__lace_r)) __lace_panic(\"integer overflow\", file, line); __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_div_s(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); if (__lace_b == 0) __lace_panic(\"division by zero\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == -1) { if (__builtin_sub_overflow((__typeof__(__lace_a))0, __lace_a, &__lace_r)) __lace_panic(\"integer overflow\", file, line); } else { __lace_r = __lace_a / __lace_b; } __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_div_u(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); if (__lace_b == 0) __lace_panic(\"division by zero\", file, line); __lace_a / __lace_b; })\n");
+    sb_push_str(g.output, "#define __lace_mod_s(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); if (__lace_b == 0) __lace_panic(\"division by zero\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == -1) { __typeof__(__lace_a) __lace_tmp; if (__builtin_sub_overflow((__typeof__(__lace_a))0, __lace_a, &__lace_tmp)) __lace_panic(\"integer overflow\", file, line); __lace_r = 0; } else { __lace_r = __lace_a % __lace_b; } __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_mod_u(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); if (__lace_b == 0) __lace_panic(\"division by zero\", file, line); __lace_a % __lace_b; })\n");
+    sb_push_str(g.output, "#define __lace_shl_s(a, b, bits, file, line) ({ __typeof__(a) __lace_a = (a); unsigned long long __lace_b = (unsigned long long)(b); if (__lace_b >= (unsigned long long)(bits)) __lace_panic(\"shift count out of range\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == 0) { __lace_r = __lace_a; } else if (__lace_b == (unsigned long long)((bits) - 1)) { if (__lace_a == 0) { __lace_r = 0; } else if (__lace_a == -1) { __lace_r = (__typeof__(__lace_a))((unsigned long long)1 << ((bits) - 1)); } else { __lace_panic(\"integer overflow\", file, line); } } else { __typeof__(__lace_a) __lace_m = (__typeof__(__lace_a))((unsigned long long)1 << __lace_b); if (__builtin_mul_overflow(__lace_a, __lace_m, &__lace_r)) __lace_panic(\"integer overflow\", file, line); } __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_shl_u(a, b, bits, file, line) ({ __typeof__(a) __lace_a = (a); unsigned long long __lace_b = (unsigned long long)(b); if (__lace_b >= (unsigned long long)(bits)) __lace_panic(\"shift count out of range\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == 0) { __lace_r = __lace_a; } else { __typeof__(__lace_a) __lace_m = (__typeof__(__lace_a))((unsigned long long)1 << __lace_b); if (__builtin_mul_overflow(__lace_a, __lace_m, &__lace_r)) __lace_panic(\"integer overflow\", file, line); } __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_shr(a, b, bits, file, line) ({ __typeof__(a) __lace_a = (a); unsigned long long __lace_b = (unsigned long long)(b); if (__lace_b >= (unsigned long long)(bits)) __lace_panic(\"shift count out of range\", file, line); __lace_a >> __lace_b; })\n");
     sb_push_str(g.output, "#define ARRAY_INITIAL_CAPACITY 10\n");
     sb_push_str(g.output, "typedef struct {\n");
     sb_push_str(g.output, "    unsigned long type_size;\n");
@@ -481,6 +516,98 @@ itostr: proc(i: i64) -> string {
     return ret;
 }
 
+arith_c_type_name: proc(kind: i32, bits: i32) -> string {
+    if kind == 1 {
+        if bits == 8 { return "char"; }
+        if bits == 16 { return "short"; }
+        if bits == 32 { return "int"; }
+        if bits == 64 { return "long"; }
+    } else {
+        if bits == 8 { return "unsigned char"; }
+        if bits == 16 { return "unsigned short"; }
+        if bits == 32 { return "unsigned int"; }
+        if bits == 64 { return "unsigned long"; }
+    }
+    return "";
+}
+
+walk_casted_operand: proc(g: *Generator, expr: *Expression, c_type: string) {
+    sb_push(g.output, '(');
+    sb_push_str(g.output, c_type);
+    sb_push_str(g.output, ")(");
+    walk_expression(g, expr);
+    sb_push(g.output, ')');
+}
+
+emit_c_string: proc(g: *Generator, str: string) {
+    sb_push(g.output, '"');
+    for i: i32 = 0; i < str.length; i = i + 1 {
+        c: u8 = str.ptr[i];
+        if c == '"' || c == '\\' {
+            sb_push(g.output, '\\');
+            sb_push(g.output, c);
+        } else {
+            sb_push(g.output, c);
+        }
+    }
+    sb_push(g.output, '"');
+}
+
+emit_check_loc: proc(g: *Generator, tok: *Token) {
+    sb_push_str(g.output, ", ");
+    if tok != 0 {
+        file: string = tok.filename;
+        emit_c_string(g, file);
+        sb_push_str(g.output, ", ");
+        sb_push_int(g.output, tok.y);
+    } else {
+        sb_push_str(g.output, "\"<unknown>\", 0");
+    }
+}
+
+is_variadic_var_expr: proc(g: *Generator, expr: *Expression) -> bool {
+    match e := expr {
+        Variable_Node => {
+            sym_tok: *Token = e.symbol;
+            if g.in_variadic_proc && strcmp(sym_tok.tok, g.variadic_param_name) {
+                return true;
+            }
+        },
+        Binary_Node => {},
+        Number_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Unary_Node => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return false;
+}
+
+is_choice_type_name: proc(g: *Generator, name_tok: *Token) -> bool {
+    name: string = name_tok.tok;
+    for i: i32 = 0; i < array_size(g.types); i = i + 1 {
+        tp: *Type = &g.types[i];
+        match t := tp {
+            Type_Choice => {
+                cn: *Token = t.name;
+                if strcmp(cn.tok, name) {
+                    return true;
+                }
+            },
+            Type_Builtin => {},
+            Type_Pointer => {},
+            Type_Proc => {},
+            Type_Array => {},
+            Type_Dynamic_Array => {},
+            Type_Custom_Decl => {},
+            Type_Custom => {},
+            Type_Unknown => {}
+        }
+    }
+    return false;
+}
+
 // Walks the right side of a member access chain without adding parentheses,
 // so right-associated access chains like a.b.c emit valid C (a.b.c or a->b.c).
 walk_member_rhs: proc(g: *Generator, expr_: *Expression) {
@@ -522,6 +649,69 @@ walk_expression: proc(g: *Generator, expr_: *Expression) {
                 }
                 walk_member_rhs(g, e.rhs);
                 return;
+            }
+            if e.arith_kind != 0 {
+                macro_name: string = "";
+                if e.op == OP_ADD {
+                    macro_name = "__lace_add";
+                } else if e.op == OP_SUB {
+                    macro_name = "__lace_sub";
+                } else if e.op == OP_MUL {
+                    macro_name = "__lace_mul";
+                } else if e.op == OP_DIV {
+                    if e.arith_kind == 1 {
+                        macro_name = "__lace_div_s";
+                    } else {
+                        macro_name = "__lace_div_u";
+                    }
+                } else if e.op == OP_MOD {
+                    if e.arith_kind == 1 {
+                        macro_name = "__lace_mod_s";
+                    } else {
+                        macro_name = "__lace_mod_u";
+                    }
+                } else if e.op == OP_LEFT_SHIFT {
+                    if e.arith_kind == 1 {
+                        macro_name = "__lace_shl_s";
+                    } else {
+                        macro_name = "__lace_shl_u";
+                    }
+                } else if e.op == OP_RIGHT_SHIFT {
+                    macro_name = "__lace_shr";
+                } else if e.op == OP_ADD_ASSIGN || e.op == OP_SUB_ASSIGN {
+                    if e.op == OP_ADD_ASSIGN {
+                        macro_name = "__lace_add";
+                    } else {
+                        macro_name = "__lace_sub";
+                    }
+                    sb_push(g.output, '(');
+                    walk_expression(g, e.lhs);
+                    sb_push_str(g.output, " = ");
+                    sb_push_str(g.output, macro_name);
+                    sb_push(g.output, '(');
+                    cast_name: string = arith_c_type_name(e.arith_kind, e.arith_bits);
+                    walk_casted_operand(g, e.lhs, cast_name);
+                    sb_push_str(g.output, ", ");
+                    walk_casted_operand(g, e.rhs, cast_name);
+                    emit_check_loc(g, e.token);
+                    sb_push_str(g.output, "))");
+                    return;
+                }
+                if macro_name.length > 0 {
+                    sb_push_str(g.output, macro_name);
+                    sb_push(g.output, '(');
+                    cast_name2: string = arith_c_type_name(e.arith_kind, e.arith_bits);
+                    walk_casted_operand(g, e.lhs, cast_name2);
+                    sb_push_str(g.output, ", ");
+                    walk_casted_operand(g, e.rhs, cast_name2);
+                    if e.op == OP_LEFT_SHIFT || e.op == OP_RIGHT_SHIFT {
+                        sb_push_str(g.output, ", ");
+                        sb_push_int(g.output, e.arith_bits);
+                    }
+                    emit_check_loc(g, e.token);
+                    sb_push(g.output, ')');
+                    return;
+                }
             }
             sb_push_str(g.output, "(");
             walk_expression(g, e.lhs);
@@ -684,6 +874,14 @@ walk_expression: proc(g: *Generator, expr_: *Expression) {
         },
         Unary_Node => {
             if e.op == OP_NEG {
+                if e.arith_kind != 0 {
+                    sb_push_str(g.output, "__lace_neg(");
+                    cast_name3: string = arith_c_type_name(e.arith_kind, e.arith_bits);
+                    walk_casted_operand(g, e.base, cast_name3);
+                    emit_check_loc(g, e.token);
+                    sb_push(g.output, ')');
+                    return;
+                }
                 sb_push(g.output, '-');
             } else if e.op == OP_BITWISE_XOR {
                 sb_push_str(g.output, "^");
@@ -696,6 +894,31 @@ walk_expression: proc(g: *Generator, expr_: *Expression) {
             } else if e.op == OP_REFERENCE {
                 sb_push_str(g.output, "&");
             } else if e.op == OP_ARRAY_INDEX {
+                if e.index_check_kind == 1 || e.index_check_kind == 2 {
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, "[__lace_check_index(");
+                    walk_expression(g, e.expr);
+                    sb_push_str(g.output, ", ");
+                    if e.index_check_kind == 1 {
+                        if e.index_bound_expr != 0 {
+                            walk_expression(g, e.index_bound_expr);
+                        } else {
+                            sb_push_str(g.output, "0");
+                        }
+                    } else {
+                        if is_variadic_var_expr(g, e.base) {
+                            sb_push_str(g.output, "__lace_count_");
+                            sb_push_str(g.output, g.variadic_param_name);
+                        } else {
+                            sb_push_str(g.output, "array_size(");
+                            walk_expression(g, e.base);
+                            sb_push(g.output, ')');
+                        }
+                    }
+                    emit_check_loc(g, e.token);
+                    sb_push_str(g.output, ")]");
+                    return;
+                }
                 // TODO: I think this might not work with multi dimensional arrays 
                 walk_expression(g, e.base);
                 sb_push_str(g.output, "[");
@@ -753,6 +976,50 @@ walk_expression: proc(g: *Generator, expr_: *Expression) {
                 }
             }
             sb_push(g.output, '}');
+        }
+    }
+}
+
+zero_init_type: proc(g: *Generator, var_type: Type) {
+    match t := var_type {
+        Type_Builtin => {
+            kind: u8 = t.kind;
+            if kind == TYPE_STRING {
+                sb_push_str(g.output, " = {0}");
+            } else {
+                sb_push_str(g.output, " = 0");
+            }
+        },
+        Type_Pointer => {
+            sb_push_str(g.output, " = 0");
+        },
+        Type_Custom => {
+            name_tok: *Token = t.name;
+            if is_choice_type_name(g, name_tok) {
+                sb_push_str(g.output, " = {._tag = -1}");
+            } else {
+                sb_push_str(g.output, " = {0}");
+            }
+        },
+        Type_Unknown => {
+            if t.resolved {
+                zero_init_type(g, t.type_[0]);
+            } else {
+                sb_push_str(g.output, " = 0");
+            }
+        },
+        Type_Proc => {},
+        Type_Array => {
+            sb_push_str(g.output, " = {0}");
+        },
+        Type_Dynamic_Array => {
+            sb_push_str(g.output, " = {0}");
+        },
+        Type_Choice => {
+            sb_push_str(g.output, " = {._tag = -1}");
+        },
+        Type_Custom_Decl => {
+            sb_push_str(g.output, " = {0}");
         }
     }
 }
@@ -838,8 +1105,8 @@ walk_variable_decl: proc(g: *Generator, variable_decl: *Variable_Decl_Node) {
                     sb_push_str(g.output, " = array_new(");
                     sb_push_str(g.output, inner_type_str);
                     sb_push(g.output, ')');
-                } else if is_type_custom {
-                    sb_push_str(g.output, " = {0}");
+                } else {
+                    zero_init_type(g, var_type);
                 }
             }
         }
@@ -966,8 +1233,19 @@ walk_match_node: proc(g: *Generator, m: *Match_Node) {
         sb_push_str(g.output, "}\n");
     }
     output_indentations(g);
+    sb_push_str(g.output, "default: {\n");
+    g.indentation_level = g.indentation_level + 1;
+    output_indentations(g);
+    sb_push_str(g.output, "__lace_panic(\"invalid choice tag\"");
+    emit_check_loc(g, m.token);
+    sb_push_str(g.output, ");\n");
+    output_indentations(g);
+    sb_push_str(g.output, "break;\n");
+    g.indentation_level = g.indentation_level - 1;
+    output_indentations(g);
     sb_push_str(g.output, "}\n");
-    // TODO: consider adding "default: (?)"
+    output_indentations(g);
+    sb_push_str(g.output, "}\n");
 }
 
 walk_expression_with_block: proc(g: *Generator, expr_block_: *Expression_Statement_With_Block) {

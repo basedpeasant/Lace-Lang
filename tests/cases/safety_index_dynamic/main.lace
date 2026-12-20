@@ -1,0 +1,6 @@
+main: proc() {
+    a: [+]i32;
+    array_append(a, 7);
+    i: i32 = 1;
+    println(a[i]);
+}

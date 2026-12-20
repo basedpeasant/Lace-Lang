@@ -1,0 +1,5 @@
+main: proc() {
+    a: i32 = 2;
+    b: i32 = 30;
+    println(a << b);
+}

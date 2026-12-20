@@ -52,6 +52,7 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
         workdir = Path(tmp)
         skip_files = (
             "expected.stdout",
+            "expected.stderr",
             "expected.exit",
             "expect_compile_error.txt",
             "compiler_args.txt",
@@ -140,6 +141,22 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
         expected_exit = int(exit_path.read_text().strip()) if exit_path.exists() else 0
         if run.returncode != expected_exit:
             return False, f"exit code mismatch: expected {expected_exit}, got {run.returncode}", run.stdout, expected
+
+        expected_stderr_path = case_dir / "expected.stderr"
+        if expected_stderr_path.exists():
+            expected_err = expected_stderr_path.read_bytes()
+            if run.stderr != expected_err:
+                got_err = run.stderr.decode("utf-8", "replace")
+                want_err = expected_err.decode("utf-8", "replace")
+                diff = "".join(
+                    difflib.unified_diff(
+                        want_err.splitlines(keepends=True),
+                        got_err.splitlines(keepends=True),
+                        fromfile="expected.stderr",
+                        tofile="actual.stderr",
+                    )
+                )
+                return False, f"stderr mismatch:\n{diff}", run.stdout, expected
 
         return True, "", run.stdout, expected
 

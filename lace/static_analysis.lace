@@ -62,15 +62,11 @@ create_type_pointer: proc(inner: *Type) -> *Type {
 get_builtin_proc_type: proc(name: string) -> *Type {
     // TODO: eventually we want to get rid of these (or support them as @extern procs at least) but for now we will
     // use the C functions for these
-    if strcmp(name, "printf") {
-        return create_type_builtin(TYPE_VOID);
-    } else if strcmp(name, "calloc") {
+    if strcmp(name, "calloc") {
         return create_type_builtin(TYPE_VOID_PTR);
     } else if strcmp(name, "malloc") {
         return create_type_builtin(TYPE_VOID_PTR);
     } else if strcmp(name, "sizeof") {
-        return create_type_builtin(TYPE_I32);
-    } else if strcmp(name, "sprintf") {
         return create_type_builtin(TYPE_I32);
     } else if strcmp(name, "array_append") {
         return create_type_builtin(TYPE_VOID);
@@ -848,7 +844,7 @@ substitute_generic_expr_copy: proc(
         Binary_Node => {
             new_lhs: *Expression = substitute_generic_expr_copy(s, e.lhs, symbols, args);
             new_rhs: *Expression = substitute_generic_expr_copy(s, e.rhs, symbols, args);
-            nb: Binary_Node = Binary_Node{ e.op, new_lhs, new_rhs, e.needs_ptr_deref };
+            nb: Binary_Node = Binary_Node{ e.op, new_lhs, new_rhs, e.needs_ptr_deref, e.token, e.arith_kind, e.arith_bits };
             ne: Expression = Expression{ nb };
             return allocate_expression(&ne);
         },
@@ -887,7 +883,7 @@ substitute_generic_expr_copy: proc(
             if e.cast_to != 0 {
                 new_cast = substitute_generic_field_type(s.ast, e.cast_to, symbols, args);
             }
-            nu: Unary_Node = Unary_Node{ e.op, new_base, new_expr, new_cast };
+            nu: Unary_Node = Unary_Node{ e.op, new_base, new_expr, new_cast, e.token, e.arith_kind, e.index_check_kind, e.index_bound_expr, e.arith_bits };
             ne: Expression = Expression{ nu };
             return allocate_expression(&ne);
         },
@@ -1627,6 +1623,66 @@ find_proc_decl_by_name: proc(ast: *Ast, proc_name: string) -> *Variable_Decl_Nod
     return 0;
 }
 
+arith_bits_for_type: proc(t: *Type) -> i32 {
+    nt: *Type = normalize_variadic_type(t);
+    if nt == 0 {
+        return 0;
+    }
+    match tt := nt {
+        Type_Builtin => {
+            kind: u8 = tt.kind;
+            if kind == TYPE_I8 || kind == TYPE_U8 {
+                return 8;
+            }
+            if kind == TYPE_I16 || kind == TYPE_U16 {
+                return 16;
+            }
+            if kind == TYPE_I32 || kind == TYPE_U32 {
+                return 32;
+            }
+            if kind == TYPE_I64 || kind == TYPE_U64 {
+                return 64;
+            }
+        },
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return 0;
+}
+
+arith_kind_for_type: proc(t: *Type) -> i32 {
+    nt: *Type = normalize_variadic_type(t);
+    if nt == 0 {
+        return 0;
+    }
+    match tt := nt {
+        Type_Builtin => {
+            kind: u8 = tt.kind;
+            if kind == TYPE_I8 || kind == TYPE_I16 || kind == TYPE_I32 || kind == TYPE_I64 {
+                return 1;
+            }
+            if kind == TYPE_U8 || kind == TYPE_U16 || kind == TYPE_U32 || kind == TYPE_U64 {
+                return 2;
+            }
+        },
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return 0;
+}
+
 match_expression: proc(s: *State, _expr: *Expression) -> *Type {
     // TODO/NOTE: Have to do this because of bug
     expr: *Expression = _expr;
@@ -1666,6 +1722,17 @@ match_expression: proc(s: *State, _expr: *Expression) -> *Type {
                e.op == OP_GT || e.op == OP_GTE ||
                e.op == OP_LOGICAL_AND || e.op == OP_LOGICAL_OR {
                 return create_type_builtin(TYPE_BOOL);
+            }
+            if e.op == OP_ADD || e.op == OP_SUB || e.op == OP_MUL ||
+               e.op == OP_DIV || e.op == OP_MOD ||
+               e.op == OP_LEFT_SHIFT || e.op == OP_RIGHT_SHIFT ||
+               e.op == OP_ADD_ASSIGN || e.op == OP_SUB_ASSIGN {
+                check_type: *Type = lhs_type;
+                if check_type == 0 {
+                    check_type = rhs_type;
+                }
+                e.arith_kind = arith_kind_for_type(check_type);
+                e.arith_bits = arith_bits_for_type(check_type);
             }
             if lhs_type != 0 {
                 return lhs_type;
@@ -1782,12 +1849,36 @@ match_expression: proc(s: *State, _expr: *Expression) -> *Type {
             } else if e.op == OP_NOT {
                 match_expression(s, e.base);
                 return create_type_builtin(TYPE_BOOL);
+            } else if e.op == OP_NEG {
+                base_t: *Type = match_expression(s, e.base);
+                e.arith_kind = arith_kind_for_type(base_t);
+                e.arith_bits = arith_bits_for_type(base_t);
+                return base_t;
             } else if e.op == OP_CAST {
                 // TODO: handle static analysis for when casting occurs
                 // todo("unhandled changing the type of the expression (a.k.a. casting)", #FILE, #LINE);
             } else if e.op == OP_ARRAY_INDEX {
                 base_type: *Type = match_expression(s, e.base);
                 match_expression(s, e.expr);
+                if base_type != 0 {
+                    nbt: *Type = normalize_variadic_type(base_type);
+                    match bt := nbt {
+                        Type_Array => {
+                            e.index_check_kind = 1;
+                            e.index_bound_expr = bt.size;
+                        },
+                        Type_Dynamic_Array => {
+                            e.index_check_kind = 2;
+                        },
+                        Type_Builtin => {},
+                        Type_Pointer => {},
+                        Type_Proc => {},
+                        Type_Choice => {},
+                        Type_Custom_Decl => {},
+                        Type_Custom => {},
+                        Type_Unknown => {}
+                    }
+                }
                 return index_result_type(base_type);
             }
             return match_expression(s, e.base);

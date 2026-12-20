@@ -1,0 +1,12 @@
+S: type struct { a: i32, b: string }
+main: proc() {
+    x: i32;
+    b: bool;
+    p: *i32;
+    s: string;
+    st: S;
+    arr: [3]i32;
+    d: [+]i32;
+    println(x, " ", b, " ", p == 0, " ", s.length, " ", st.a, " ", st.b.length, " ", arr[0], " ", arr[2], " ", array_size(d));
+    array_free(d);
+}

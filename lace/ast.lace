@@ -202,7 +202,12 @@ Unary_Node: type struct {
     op: i32,
     base: *Expression,
     expr: *Expression,
-    cast_to: *Type // this is only for type casting
+    cast_to: *Type, // this is only for type casting
+    token: *Token,
+    arith_kind: i32,
+    index_check_kind: i32,
+    index_bound_expr: *Expression,
+    arith_bits: i32
 }
 
 Binary_Node: type struct {
@@ -210,7 +215,10 @@ Binary_Node: type struct {
     lhs: *Expression,
     rhs: *Expression,
     // this is specifically for handling member access
-    needs_ptr_deref: bool
+    needs_ptr_deref: bool,
+    token: *Token,
+    arith_kind: i32,
+    arith_bits: i32
 }
 
 Call_Node: type struct {
@@ -1300,7 +1308,7 @@ parse_primary: proc(ast: *Ast, scope: u32, in_if: bool) -> Expression {
             memcpy(expr_alloc, &expr, sizeof(Expression));
             expr_alloc._tag = get_expr_tag(&expr);
             tmp_str: string = current_token.tok;
-            unary: Unary_Node = Unary_Node{ op, base_alloc, expr_alloc, 0 }; 
+            unary: Unary_Node = Unary_Node{ op, base_alloc, expr_alloc, 0, current_token, 0, 0, 0, 0 };
             ret: Expression = Expression{ unary };
             return ret;
         } else {
@@ -1332,6 +1340,7 @@ parse_primary: proc(ast: *Ast, scope: u32, in_if: bool) -> Expression {
               current_token.tt == TK_SUB
     {
         base_alloc: *Expression = calloc(1, sizeof(Expression));
+        op_tok: *Token = current_token;
         op: i32 = 0;
         if current_token.tt == TK_SUB {
             op = OP_NEG;
@@ -1342,12 +1351,13 @@ parse_primary: proc(ast: *Ast, scope: u32, in_if: bool) -> Expression {
         expr: Expression = parse_primary(ast, scope, in_if);
         memcpy(base_alloc, &expr, sizeof(Expression));
         base_alloc._tag = get_expr_tag(&expr);
-        unary: Unary_Node = Unary_Node{ op, base_alloc, 0, 0 }; 
+        unary: Unary_Node = Unary_Node{ op, base_alloc, 0, 0, op_tok, 0, 0, 0, 0 }; 
         ret: Expression = Expression{ unary };
         return ret;
     } else if current_token.tt == TK_CAST {
         // very similar to the other unary parsing
         base_alloc: *Expression = calloc(1, sizeof(Expression));
+        cast_tok: *Token = current_token;
         op: i32 = get_op(current_token);
         advance(ast);
         ast_match(ast, TK_OPEN_PAREN, #FILE, #LINE);
@@ -1357,7 +1367,7 @@ parse_primary: proc(ast: *Ast, scope: u32, in_if: bool) -> Expression {
         advance(ast);
         expr: Expression = parse_primary(ast, scope, in_if);
         memcpy(base_alloc, &expr, sizeof(Expression));
-        unary: Unary_Node = Unary_Node{ op, base_alloc, 0, calloc(1, sizeof(Type)) }; 
+        unary: Unary_Node = Unary_Node{ op, base_alloc, 0, calloc(1, sizeof(Type)), cast_tok, 0, 0, 0, 0 }; 
         memcpy(unary.cast_to, &type_, sizeof(Type));
         ret: Expression = Expression{ unary };
         return ret;
@@ -1599,7 +1609,7 @@ ast_create_binary: proc(op: i32, lhs: Expression, rhs: Expression) -> Binary_Nod
     memcpy(rhs_alloc, &rhs, sizeof(Expression));
     lhs_alloc._tag = get_expr_tag(&lhs);
     rhs_alloc._tag = get_expr_tag(&rhs);
-    ret: Binary_Node = Binary_Node{op, lhs_alloc, rhs_alloc, false}; // the needs_ptr_deref will be set in static analysis 
+    ret: Binary_Node = Binary_Node{op, lhs_alloc, rhs_alloc, false, 0, 0, 0}; // the needs_ptr_deref will be set in static analysis 
     return ret;
 }
 
@@ -1618,7 +1628,7 @@ ast_create_expr_with_prec: proc(ast: *Ast, min_prec: i32, scope: u32, in_if: boo
             op: i32 = get_op(op_token);
             memcpy(base_alloc, &lhs, sizeof(Expression));
             base_alloc._tag = get_expr_tag(&lhs);
-            unary: Unary_Node = Unary_Node{ op, base_alloc, 0 };
+            unary: Unary_Node = Unary_Node{ op, base_alloc, 0, 0, op_token, 0, 0, 0, 0 };
             lhs_new: Expression = Expression{ unary };
             lhs = lhs_new;
             advance(ast);
@@ -1640,6 +1650,7 @@ ast_create_expr_with_prec: proc(ast: *Ast, min_prec: i32, scope: u32, in_if: boo
         rhs: Expression = ast_create_expr_with_prec(ast, prec, scope, in_if);
    
         bin: Binary_Node = ast_create_binary(get_op(op_token), lhs, rhs);
+        bin.token = op_token;
         tmp: Expression = Expression {bin};
         lhs = tmp;
 

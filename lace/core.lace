@@ -31,27 +31,23 @@ string: type struct {
 }
 
 unreachable: proc(msg: string, file: string, line: u32) {
-    //NOTE: this __FILE__ and __LINE__ don't make sense here
-	println(file, ":", line, ": UNREACHABLE: ", msg);
-	exit(101);
+    eprintln("runtime panic: UNREACHABLE: ", msg, " at ", file, ":", line);
+    exit(101);
 }
 
 todo: proc(msg: string, file: string, line: u32) {
-	//NOTE: this __FILE__ and __LINE__ don't make sense here
-	println(file, ":", line, ": TODO: ", msg);
-	exit(101);
+    eprintln("runtime panic: TODO: ", msg, " at ", file, ":", line);
+    exit(101);
 }
 
 panic: proc(msg: string, file: string, line: u32) {
-	//NOTE: this __FILE__ and __LINE__ don't make sense here
-	println(file, ":", line, ": panic: ", msg);
-	exit(101);
+    eprintln("runtime panic: ", msg, " at ", file, ":", line);
+    exit(101);
 }
 
 assert: proc(condition: bool, msg: string, file: string, line: u32) {
-    // TODO: print assertion condition maybe?
     if !condition {
-        println(file, ":", line, ": assertion failed: ", msg);
+        eprintln("runtime panic: assertion failed: ", msg, " at ", file, ":", line);
         exit(101);
     }
 }
@@ -450,5 +446,47 @@ println: proc(args: ...) {
     }
     sb_push(&sb, '\n');
     write(1, sb.chars, sb.length);
+    sb_free(&sb);
+}
+
+
+eprintln: proc(args: ...) {
+    sb: String_Builder;
+    for i: i32 = 0; i < array_size(args); i = i + 1 {
+        match v := args[i] {
+            i8 => {
+                sb_push_i64(&sb, v);
+            },
+            i16 => {
+                sb_push_i64(&sb, v);
+            },
+            i32 => {
+                sb_push_i64(&sb, v);
+            },
+            i64 => {
+                sb_push_i64(&sb, v);
+            },
+            u8 => {
+                sb_push_u64(&sb, v);
+            },
+            u16 => {
+                sb_push_u64(&sb, v);
+            },
+            u32 => {
+                sb_push_u64(&sb, v);
+            },
+            u64 => {
+                sb_push_u64(&sb, v);
+            },
+            bool => {
+                sb_push_bool(&sb, v);
+            },
+            string => {
+                sb_push_string(&sb, v);
+            }
+        }
+    }
+    sb_push(&sb, '\n');
+    write(2, sb.chars, sb.length);
     sb_free(&sb);
 }
