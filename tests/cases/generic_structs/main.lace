@@ -21,7 +21,9 @@ main: proc() {
     println(nested.value.first, "-", nested.value.second);
 
     pb: *Box[i32] = &b;
-    println(pb.value);
+    unchecked {
+        println(pb.value);
+    }
 
     arr: [2]Box[i32] = [Box[i32]{ 10 }, Box[i32]{ 20 }];
     println(arr[0].value, ",", arr[1].value);

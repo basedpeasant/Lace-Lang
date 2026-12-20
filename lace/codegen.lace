@@ -23,7 +23,7 @@ Generator: type struct {
     out_bin_name: string
 }
 
-generate_types: proc(g: *Generator) {
+generate_types: @unchecked proc(g: *Generator) {
     // generating types
     // TODO: make sure that this is changed once match DX becomes better cus this is really
     //       ass
@@ -171,7 +171,7 @@ generate_types: proc(g: *Generator) {
     }
 }
 
-write_start: proc(g: *Generator) {
+write_start: @unchecked proc(g: *Generator) {
     sb_push_str(g.output, "typedef enum {\n");
     sb_push_str(g.output, "   false = 0,\n");
     sb_push_str(g.output, "   true = 1\n");
@@ -290,7 +290,7 @@ write_start: proc(g: *Generator) {
     write_runtime(g);
 }
 
-compile: proc(out_c: string, out_bin: string) {
+compile: @unchecked proc(out_c: string, out_bin: string) {
     args_len: i32 = 7;
     args: [8]*u8 = [ 
         "cc".ptr, 
@@ -305,14 +305,14 @@ compile: proc(out_c: string, out_bin: string) {
     res: i32 = run_process("cc", args);
 }
 
-output_indentations: proc(g: *Generator) {
+output_indentations: @unchecked proc(g: *Generator) {
     for i: i32 = 0; i < g.indentation_level; i = i + 1 {
         sb_push_str(g.output, "    ");
     }
 }
 
 // Map an Attribute kind to its C representation.
-get_attribute_string: proc(attribute: *Attribute) -> string {
+get_attribute_string: @unchecked proc(attribute: *Attribute) -> string {
     if attribute.kind == ATTRIBUTE_EXTERN {
         return "extern";
     } else if attribute.kind == ATTRIBUTE_STATIC {
@@ -328,7 +328,7 @@ get_attribute_string: proc(attribute: *Attribute) -> string {
 
 // Concatenate the C representation of every attribute in `attributes`
 // (e.g. "extern ", "static ", "const ") so it can be prepended to a type.
-attributes_to_string: proc(attributes: [+]Attribute) -> string {
+attributes_to_string: @unchecked proc(attributes: [+]Attribute) -> string {
     sb: String_Builder;
     if attributes != 0 {
         for i: i32 = 0; i < array_size(attributes); i = i + 1 {
@@ -346,7 +346,7 @@ attributes_to_string: proc(attributes: [+]Attribute) -> string {
 }
 
 
-write_runtime: proc(g: *Generator) {
+write_runtime: @unchecked proc(g: *Generator) {
     sb_push_str(g.output, "static void __lace_puts_err(const char* s) {\n");
     sb_push_str(g.output, "    unsigned long n = 0;\n");
     sb_push_str(g.output, "    while (s[n] != 0) { n = n + 1; }\n");
@@ -423,7 +423,7 @@ write_runtime: proc(g: *Generator) {
     sb_push_str(g.output, "}\n");
 }
 
-walk_proc: proc(g: *Generator, proc_: *Type_Proc) {
+walk_proc: @unchecked proc(g: *Generator, proc_: *Type_Proc) {
     name: *Token = proc_.name;
     if proc_.is_generic && proc_.new_name == 0 {
         // TODO:
@@ -493,7 +493,7 @@ walk_proc: proc(g: *Generator, proc_: *Type_Proc) {
 }
 
 // converts int to an allocated string 
-itostr: proc(i: i64) -> string {
+itostr: @unchecked proc(i: i64) -> string {
     buffer: [20]u8;
     remainder: i64 = 0;
     index: i32 = 0;
@@ -520,7 +520,7 @@ itostr: proc(i: i64) -> string {
     return ret;
 }
 
-arith_c_type_name: proc(kind: i32, bits: i32) -> string {
+arith_c_type_name: @unchecked proc(kind: i32, bits: i32) -> string {
     if kind == 1 {
         if bits == 8 { return "char"; }
         if bits == 16 { return "short"; }
@@ -535,7 +535,7 @@ arith_c_type_name: proc(kind: i32, bits: i32) -> string {
     return "";
 }
 
-walk_casted_operand: proc(g: *Generator, expr: *Expression, c_type: string) {
+walk_casted_operand: @unchecked proc(g: *Generator, expr: *Expression, c_type: string) {
     sb_push(g.output, '(');
     sb_push_str(g.output, c_type);
     sb_push_str(g.output, ")(");
@@ -543,7 +543,7 @@ walk_casted_operand: proc(g: *Generator, expr: *Expression, c_type: string) {
     sb_push(g.output, ')');
 }
 
-emit_c_string: proc(g: *Generator, str: string) {
+emit_c_string: @unchecked proc(g: *Generator, str: string) {
     sb_push(g.output, '"');
     for i: i32 = 0; i < str.length; i = i + 1 {
         c: u8 = str.ptr[i];
@@ -557,7 +557,7 @@ emit_c_string: proc(g: *Generator, str: string) {
     sb_push(g.output, '"');
 }
 
-emit_check_loc: proc(g: *Generator, tok: *Token) {
+emit_check_loc: @unchecked proc(g: *Generator, tok: *Token) {
     sb_push_str(g.output, ", ");
     if tok != 0 {
         file: string = tok.filename;
@@ -569,7 +569,7 @@ emit_check_loc: proc(g: *Generator, tok: *Token) {
     }
 }
 
-is_variadic_var_expr: proc(g: *Generator, expr: *Expression) -> bool {
+is_variadic_var_expr: @unchecked proc(g: *Generator, expr: *Expression) -> bool {
     match e := expr {
         Variable_Node => {
             sym_tok: *Token = e.symbol;
@@ -588,7 +588,7 @@ is_variadic_var_expr: proc(g: *Generator, expr: *Expression) -> bool {
     return false;
 }
 
-is_choice_type_name: proc(g: *Generator, name_tok: *Token) -> bool {
+is_choice_type_name: @unchecked proc(g: *Generator, name_tok: *Token) -> bool {
     name: string = name_tok.tok;
     for i: i32 = 0; i < array_size(g.types); i = i + 1 {
         tp: *Type = &g.types[i];
@@ -614,7 +614,7 @@ is_choice_type_name: proc(g: *Generator, name_tok: *Token) -> bool {
 
 // Walks the right side of a member access chain without adding parentheses,
 // so right-associated access chains like a.b.c emit valid C (a.b.c or a->b.c).
-walk_member_rhs: proc(g: *Generator, expr_: *Expression) {
+walk_member_rhs: @unchecked proc(g: *Generator, expr_: *Expression) {
     expr: *Expression = expr_;
     match e := expr {
         Binary_Node => {
@@ -640,7 +640,7 @@ walk_member_rhs: proc(g: *Generator, expr_: *Expression) {
     }
 }
 
-walk_expression: proc(g: *Generator, expr_: *Expression) {
+walk_expression: @unchecked proc(g: *Generator, expr_: *Expression) {
     expr: *Expression = expr_;
     match e := expr {
         Binary_Node => {
@@ -984,7 +984,7 @@ walk_expression: proc(g: *Generator, expr_: *Expression) {
     }
 }
 
-zero_init_type: proc(g: *Generator, var_type: Type) {
+zero_init_type: @unchecked proc(g: *Generator, var_type: Type) {
     match t := var_type {
         Type_Builtin => {
             kind: u8 = t.kind;
@@ -1028,7 +1028,7 @@ zero_init_type: proc(g: *Generator, var_type: Type) {
     }
 }
 
-walk_variable_decl: proc(g: *Generator, variable_decl: *Variable_Decl_Node) {
+walk_variable_decl: @unchecked proc(g: *Generator, variable_decl: *Variable_Decl_Node) {
     var_type: Type = variable_decl.var_type;
     is_arg: bool = variable_decl.is_arg;
     skip: bool = false;
@@ -1117,7 +1117,7 @@ walk_variable_decl: proc(g: *Generator, variable_decl: *Variable_Decl_Node) {
     }
 }
 
-walk_decl: proc(g: *Generator, decl_: *Decl_Node) {
+walk_decl: @unchecked proc(g: *Generator, decl_: *Decl_Node) {
     decl: *Decl_Node = decl_; // NOTE/TODO: this is because of bug lol
     match n := decl {
         Variable_Decl_Node => {
@@ -1158,7 +1158,7 @@ walk_decl: proc(g: *Generator, decl_: *Decl_Node) {
     }
 }
 
-walk_if_node: proc(g: *Generator, if_node: *If_Node) {
+walk_if_node: @unchecked proc(g: *Generator, if_node: *If_Node) {
     if if_node.is_else {
         output_indentations(g);
         sb_push_str(g.output, "else\n");
@@ -1177,7 +1177,7 @@ walk_if_node: proc(g: *Generator, if_node: *If_Node) {
     }
 }
 
-walk_for_node: proc(g: *Generator, for_node: *For_Node) {
+walk_for_node: @unchecked proc(g: *Generator, for_node: *For_Node) {
     if for_node.is_classic_for {
         sb_push_str(g.output, "for(");
         assert(for_node.init != 0, "cannot have empty statements in for loops", #FILE, #LINE);
@@ -1205,7 +1205,7 @@ walk_for_node: proc(g: *Generator, for_node: *For_Node) {
     }
 }
 
-walk_match_node: proc(g: *Generator, m: *Match_Node) {
+walk_match_node: @unchecked proc(g: *Generator, m: *Match_Node) {
     //todo("implement codegen for match blocks", #FILE, #LINE);
     subject: *Variable_Decl_Node = m.subject;
     subject_symbol: *Token = subject.symbol;
@@ -1252,7 +1252,7 @@ walk_match_node: proc(g: *Generator, m: *Match_Node) {
     sb_push_str(g.output, "}\n");
 }
 
-walk_expression_with_block: proc(g: *Generator, expr_block_: *Expression_Statement_With_Block) {
+walk_expression_with_block: @unchecked proc(g: *Generator, expr_block_: *Expression_Statement_With_Block) {
     expr_block: *Expression_Statement_With_Block = expr_block_;
     match e_block := expr_block {
         If_Node => {
@@ -1267,7 +1267,7 @@ walk_expression_with_block: proc(g: *Generator, expr_block_: *Expression_Stateme
     }
 }
 
-has_active_defer_frame: proc(g: *Generator) -> bool {
+has_active_defer_frame: @unchecked proc(g: *Generator) -> bool {
     for i: i32 = 0; i < array_size(g.defer_stack); i = i + 1 {
         frame: Defer_Frame = g.defer_stack[i];
         if frame.block_id > 0 {
@@ -1277,7 +1277,7 @@ has_active_defer_frame: proc(g: *Generator) -> bool {
     return false;
 }
 
-emit_defer_flag_sets_at: proc(g: *Generator, block: *Block_Node, pos: i32, block_id: i32) {
+emit_defer_flag_sets_at: @unchecked proc(g: *Generator, block: *Block_Node, pos: i32, block_id: i32) {
     positions: [+]i32 = block.defer_positions;
     for i: i32 = 0; i < array_size(positions); i = i + 1 {
         p_i: i32 = positions[i];
@@ -1292,7 +1292,7 @@ emit_defer_flag_sets_at: proc(g: *Generator, block: *Block_Node, pos: i32, block
     }
 }
 
-emit_defer_cleanup_block: proc(g: *Generator, block: *Block_Node, block_id: i32, inline_style: bool) {
+emit_defer_cleanup_block: @unchecked proc(g: *Generator, block: *Block_Node, block_id: i32, inline_style: bool) {
     defers: [+]Expression = block.defers;
     for i: i32 = array_size(defers) - 1; i >= 0; i = i - 1 {
         if !inline_style {
@@ -1314,7 +1314,7 @@ emit_defer_cleanup_block: proc(g: *Generator, block: *Block_Node, block_id: i32,
     }
 }
 
-emit_defer_cleanup_all: proc(g: *Generator, inline_style: bool) {
+emit_defer_cleanup_all: @unchecked proc(g: *Generator, inline_style: bool) {
     for fi: i32 = array_size(g.defer_stack) - 1; fi >= 0; fi = fi - 1 {
         frame: Defer_Frame = g.defer_stack[fi];
         if frame.block_id > 0 {
@@ -1323,7 +1323,7 @@ emit_defer_cleanup_all: proc(g: *Generator, inline_style: bool) {
     }
 }
 
-emit_defer_cleanup_loop_exit: proc(g: *Generator) {
+emit_defer_cleanup_loop_exit: @unchecked proc(g: *Generator) {
     for fi: i32 = array_size(g.defer_stack) - 1; fi >= 0; fi = fi - 1 {
         frame: Defer_Frame = g.defer_stack[fi];
         if frame.block_id > 0 {
@@ -1335,7 +1335,7 @@ emit_defer_cleanup_loop_exit: proc(g: *Generator) {
     }
 }
 
-walk_statement: proc(g: *Generator, s: *Statement) {
+walk_statement: @unchecked proc(g: *Generator, s: *Statement) {
     statement: *Statement = s;
     match n := statement {
         Expression_Statement => {
@@ -1399,7 +1399,7 @@ walk_statement: proc(g: *Generator, s: *Statement) {
     }
 }
 
-walk_block: proc(g: *Generator, block: *Block_Node, skip_braces: bool) {
+walk_block: @unchecked proc(g: *Generator, block: *Block_Node, skip_braces: bool) {
     is_loop_block: bool = g.pending_loop_block;
     g.pending_loop_block = false;
     has_defers: bool = array_size(block.defers) > 0;
@@ -1462,7 +1462,7 @@ walk_block: proc(g: *Generator, block: *Block_Node, skip_braces: bool) {
     }
 }
 
-codegen_start: proc(ast: *Ast, out_name: string) {
+codegen_start: @unchecked proc(ast: *Ast, out_name: string) {
     g: *Generator = calloc(1, sizeof(Generator));
     sb: *String_Builder = calloc(1, sizeof(String_Builder));
     g.procs = ast.procs;

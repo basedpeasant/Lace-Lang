@@ -70,7 +70,7 @@ TK_CONTINUE:      u8 = 59;
 TK_CAST:          u8 = 60;
 TK_ELLIPSIS:      u8 = 61;
 
-clone_string: proc(str: string) -> string {
+clone_string: @unchecked proc(str: string) -> string {
 	ptr: *u8;
     ptr = calloc(str.length + 1, sizeof(char));
     for i: i32 = 0; i < str.length; i = i + 1 {
@@ -81,20 +81,20 @@ clone_string: proc(str: string) -> string {
 	return ret;
 }
 
-create_token: proc(x: i32, y: i32, str: string, filename: string) -> Token {
+create_token: @unchecked proc(x: i32, y: i32, str: string, filename: string) -> Token {
 	tt: u8 = get_tt(str);
 	ret: Token = Token{ x, y, clone_string(str), tt, filename };
 	return ret;
 }
 
-is_whitespace: proc(c: u8) -> i32 {
+is_whitespace: @unchecked proc(c: u8) -> i32 {
 	if c == ' ' || c == '\n' || c == '\t' {
 		return true;
 	}
 	return false;
 }
 
-get_delim_tt: proc(c: u8) -> u8 {
+get_delim_tt: @unchecked proc(c: u8) -> u8 {
 	if c == '@' {
 		return TK_AT;
 	} else if c == '+' {
@@ -151,7 +151,7 @@ get_delim_tt: proc(c: u8) -> u8 {
 	return TK_UNKNOWN;
 }
 
-get_keyword_tt: proc(str: string) -> u8 {
+get_keyword_tt: @unchecked proc(str: string) -> u8 {
 	if strcmp(str, "for") {
 		return TK_FOR;
 	} else if strcmp(str, "if") {
@@ -189,7 +189,7 @@ get_keyword_tt: proc(str: string) -> u8 {
 	}
 }
 
-get_double_delim_tt: proc(c: u8, p: u8) -> u8 {
+get_double_delim_tt: @unchecked proc(c: u8, p: u8) -> u8 {
     if c == ':' && p == '=' {
         return TK_SHORT_ASSIGN;
     } else if c == ':' && p == ':' {
@@ -225,7 +225,7 @@ get_double_delim_tt: proc(c: u8, p: u8) -> u8 {
     }
 }
 
-is_double_delim: proc(c: u8, p: u8) -> u8 {
+is_double_delim: @unchecked proc(c: u8, p: u8) -> u8 {
     if c == ':' && p == '=' {
         return true;
     } else if c == ':' && p == ':' {
@@ -262,7 +262,7 @@ is_double_delim: proc(c: u8, p: u8) -> u8 {
 }
 
 
-is_digit: proc(c: u8) -> bool {
+is_digit: @unchecked proc(c: u8) -> bool {
 	if c == '0' {
 		return true;
 	} else if c == '1' {
@@ -287,7 +287,7 @@ is_digit: proc(c: u8) -> bool {
 	return false;
 }
 
-is_hex_digit: proc(c: u8) -> bool {
+is_hex_digit: @unchecked proc(c: u8) -> bool {
     if c >= 48 && c <= 57 {
         return true;
     } else if c >= 65 && c <= 70 {
@@ -299,7 +299,7 @@ is_hex_digit: proc(c: u8) -> bool {
     }
 }
 
-is_number: proc(str: string) -> bool {
+is_number: @unchecked proc(str: string) -> bool {
     if str.length > 2 && str.ptr[0] == '0' && str.ptr[1] == 'x' {
         // Hex
         // 0 1 2 3 4 5 6 7 8 9 A B C D E F
@@ -318,7 +318,7 @@ is_number: proc(str: string) -> bool {
 	return true;
 }
 
-get_tt: proc(tok: string) -> u8 {
+get_tt: @unchecked proc(tok: string) -> u8 {
 	if tok.length == 1 {
 		tt: u8 = get_delim_tt(tok.ptr[0]);
 		if tt != TK_UNKNOWN {
@@ -350,7 +350,7 @@ get_tt: proc(tok: string) -> u8 {
 	}
 }
 
-is_delim: proc(c: u8) -> bool {
+is_delim: @unchecked proc(c: u8) -> bool {
 	if c == '@' {
 		return true;
 	} else if c == '+' {
@@ -407,7 +407,7 @@ is_delim: proc(c: u8) -> bool {
 	return false;
 }
 
-tokenize: proc(src: *string, filename: string) -> [+]Token {
+tokenize: @unchecked proc(src: *string, filename: string) -> [+]Token {
 	x: i32 = 0;
 	y: i32 = 1;
 	token_start_x: i32 = 0;
@@ -614,7 +614,7 @@ tokenize: proc(src: *string, filename: string) -> [+]Token {
 	return ret;
 }
 
-get_tt_string_repr: proc(tt: u8) -> string {
+get_tt_string_repr: @unchecked proc(tt: u8) -> string {
 	if tt == TK_UNKNOWN {
 		return "TK_UNKNOWN";
 	} else if tt == TK_AT {
@@ -743,7 +743,7 @@ get_tt_string_repr: proc(tt: u8) -> string {
 	}
 }
 
-print_token: proc(token: *Token) {
+print_token: @unchecked proc(token: *Token) {
 	t: string = token.tok;
 	tt_str: string = get_tt_string_repr(token.tt);
     filename: string = token.filename;
@@ -752,7 +752,7 @@ print_token: proc(token: *Token) {
     }
 }
 
-print_tokens: proc(tokens: [+]Token) {
+print_tokens: @unchecked proc(tokens: [+]Token) {
 	len: u32 = array_size(tokens);
 	for i: i32 = 0; i < len; i = i + 1 {
 		token: Token = tokens[i];

@@ -12,7 +12,7 @@ Either: type choice {
     Right
 }
 
-print_either: proc(e: *Either) {
+print_either: @unchecked proc(e: *Either) {
     match v := e {
         Left => {
             println("left ", v.value);

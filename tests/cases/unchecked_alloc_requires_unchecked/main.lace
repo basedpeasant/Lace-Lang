@@ -1,0 +1,4 @@
+main: proc() {
+    mem: void_ptr = calloc(4, 1);
+    free(mem);
+}

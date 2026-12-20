@@ -17,5 +17,7 @@ main: proc() {
 
     tail: Node[string] = Node[string]{ "tail", 0 };
     head: Node[string] = Node[string]{ "head", &tail };
-    println(head.value, " -> ", head.next.value);
+    unchecked {
+        println(head.value, " -> ", head.next.value);
+    }
 }

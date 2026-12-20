@@ -1,0 +1,5 @@
+main: proc() {
+    x: i32 = 7;
+    p: *i32 = &x;
+    println(p[0]);
+}

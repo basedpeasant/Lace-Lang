@@ -62,7 +62,7 @@ Rewrite_Context: type struct {
     core_extern_values: [+]string
 }
 
-is_ident_char: proc(c: u8) -> bool {
+is_ident_char: @unchecked proc(c: u8) -> bool {
     if c >= 'a' && c <= 'z' {
         return true;
     }
@@ -78,7 +78,7 @@ is_ident_char: proc(c: u8) -> bool {
     return false;
 }
 
-module_prefix_from_path: proc(path: string) -> string {
+module_prefix_from_path: @unchecked proc(path: string) -> string {
     sb: String_Builder;
     sb_push_str(&sb, "__lace_m_");
     for i: i32 = 0; i < path.length; i = i + 1 {
@@ -95,7 +95,7 @@ module_prefix_from_path: proc(path: string) -> string {
     return ret;
 }
 
-path_dirname: proc(path: string) -> string {
+path_dirname: @unchecked proc(path: string) -> string {
     last: i32 = 0 - 1;
     for i: i32 = 0; i < path.length; i = i + 1 {
         if path.ptr[i] == '/' {
@@ -112,7 +112,7 @@ path_dirname: proc(path: string) -> string {
     return ret;
 }
 
-path_basename: proc(path: string) -> string {
+path_basename: @unchecked proc(path: string) -> string {
     start: i32 = 0;
     for i: i32 = 0; i < path.length; i = i + 1 {
         if path.ptr[i] == '/' {
@@ -123,7 +123,7 @@ path_basename: proc(path: string) -> string {
     return ret;
 }
 
-path_stem: proc(path: string) -> string {
+path_stem: @unchecked proc(path: string) -> string {
     base: string = path_basename(path);
     dot: i32 = 0 - 1;
     for i: i32 = 0; i < base.length; i = i + 1 {
@@ -138,7 +138,7 @@ path_stem: proc(path: string) -> string {
     return base;
 }
 
-join_paths: proc(dir: string, name: string) -> string {
+join_paths: @unchecked proc(dir: string, name: string) -> string {
     if name.length > 0 && name.ptr[0] == '/' {
         return name;
     }
@@ -156,7 +156,7 @@ join_paths: proc(dir: string, name: string) -> string {
     return ret;
 }
 
-normalize_module_path: proc(path: string) -> string {
+normalize_module_path: @unchecked proc(path: string) -> string {
     is_abs: bool = false;
     if path.length > 0 && path.ptr[0] == '/' {
         is_abs = true;
@@ -202,7 +202,7 @@ normalize_module_path: proc(path: string) -> string {
     return ret;
 }
 
-file_exists: proc(path: string) -> bool {
+file_exists: @unchecked proc(path: string) -> bool {
     fd: i32 = open(path.ptr, O_RDONLY, 0);
     if fd < 0 {
         return false;
@@ -211,7 +211,7 @@ file_exists: proc(path: string) -> bool {
     return true;
 }
 
-resolve_bare_module_path: proc(name: string, search_dirs: [+]string) -> string {
+resolve_bare_module_path: @unchecked proc(name: string, search_dirs: [+]string) -> string {
     file_name: string = concat_name(name, ".lace");
     for i: i32 = 0; i < array_size(search_dirs); i = i + 1 {
         dir: string = search_dirs[i];
@@ -231,12 +231,12 @@ resolve_bare_module_path: proc(name: string, search_dirs: [+]string) -> string {
     return "";
 }
 
-close_brace: proc() -> u8 {
+close_brace: @unchecked proc() -> u8 {
     close_c: u8 = '}';
     return close_c;
 }
 
-strip_imports: proc(tokens: [+]Token, filename: string) -> Stripped_Imports {
+strip_imports: @unchecked proc(tokens: [+]Token, filename: string) -> Stripped_Imports {
     out_tokens: [+]Token = array_new(Token);
     imports: [+]Import_Decl = array_new(Import_Decl);
     brace_depth: i32 = 0;
@@ -346,7 +346,7 @@ strip_imports: proc(tokens: [+]Token, filename: string) -> Stripped_Imports {
     return ret;
 }
 
-find_module_by_path: proc(state: *Module_State, path: string) -> i32 {
+find_module_by_path: @unchecked proc(state: *Module_State, path: string) -> i32 {
     for i: i32 = 0; i < array_size(state.modules); i = i + 1 {
         mod_path: string = state.modules[i].path;
         if strcmp(mod_path, path) {
@@ -356,7 +356,7 @@ find_module_by_path: proc(state: *Module_State, path: string) -> i32 {
     return 0 - 1;
 }
 
-load_module: proc(state: *Module_State, path_in: string, import_tok: *Token, is_core: bool) -> i32 {
+load_module: @unchecked proc(state: *Module_State, path_in: string, import_tok: *Token, is_core: bool) -> i32 {
     path: string = normalize_module_path(path_in);
     existing: i32 = find_module_by_path(state, path);
     if existing >= 0 {
@@ -411,7 +411,7 @@ load_module: proc(state: *Module_State, path_in: string, import_tok: *Token, is_
     return idx;
 }
 
-topo_visit: proc(state: *Module_State, idx: i32) {
+topo_visit: @unchecked proc(state: *Module_State, idx: i32) {
     if state.visited[idx] != 0 {
         return;
     }
@@ -426,7 +426,7 @@ topo_visit: proc(state: *Module_State, idx: i32) {
     array_append(state.order, idx);
 }
 
-list_contains: proc(items: [+]string, name: string) -> bool {
+list_contains: @unchecked proc(items: [+]string, name: string) -> bool {
     for i: i32 = 0; i < array_size(items); i = i + 1 {
         item: string = items[i];
         if strcmp(item, name) {
@@ -436,7 +436,7 @@ list_contains: proc(items: [+]string, name: string) -> bool {
     return false;
 }
 
-concat_name: proc(prefix: string, name: string) -> string {
+concat_name: @unchecked proc(prefix: string, name: string) -> string {
     sb: String_Builder;
     sb_push_str(&sb, prefix);
     sb_push_str(&sb, name);
@@ -445,7 +445,7 @@ concat_name: proc(prefix: string, name: string) -> string {
     return ret;
 }
 
-mapping_find: proc(mappings: [+]Name_Mapping, name: string) -> string {
+mapping_find: @unchecked proc(mappings: [+]Name_Mapping, name: string) -> string {
     for i: i32 = 0; i < array_size(mappings); i = i + 1 {
         m: Name_Mapping = mappings[i];
         if strcmp(m.old_name, name) {
@@ -455,7 +455,7 @@ mapping_find: proc(mappings: [+]Name_Mapping, name: string) -> string {
     return "";
 }
 
-collect_exports: proc(state: *Module_State, idx: i32, ast: *Ast) {
+collect_exports: @unchecked proc(state: *Module_State, idx: i32, ast: *Ast) {
     val_exports: [+]string = array_new(string);
     ext_exports: [+]string = array_new(string);
     rb: *Block_Node = &ast.root_block;
@@ -530,7 +530,7 @@ collect_exports: proc(state: *Module_State, idx: i32, ast: *Ast) {
     state.modules[idx].extern_values = ext_exports;
 }
 
-rewrite_qualified_tokens: proc(state: *Module_State, idx: i32) -> [+]Token {
+rewrite_qualified_tokens: @unchecked proc(state: *Module_State, idx: i32) -> [+]Token {
     tokens: [+]Token = state.modules[idx].tokens;
     out: [+]Token = array_new(Token);
     i: i32 = 0;
@@ -581,7 +581,7 @@ rewrite_qualified_tokens: proc(state: *Module_State, idx: i32) -> [+]Token {
     return out;
 }
 
-validate_imports: proc(state: *Module_State, idx: i32) {
+validate_imports: @unchecked proc(state: *Module_State, idx: i32) {
     imports: [+]Import_Decl = state.modules[idx].imports;
     for i: i32 = 0; i < array_size(imports); i = i + 1 {
         imp: Import_Decl = imports[i];
@@ -601,7 +601,7 @@ validate_imports: proc(state: *Module_State, idx: i32) {
     }
 }
 
-rw_lookup_scope: proc(scopes: [+]Scope, start_scope: u32, name: string) -> i32 {
+rw_lookup_scope: @unchecked proc(scopes: [+]Scope, start_scope: u32, name: string) -> i32 {
     cur: u32 = start_scope;
     for true {
         scope: Scope = scopes[cur];
@@ -621,7 +621,7 @@ rw_lookup_scope: proc(scopes: [+]Scope, start_scope: u32, name: string) -> i32 {
     return 0 - 1;
 }
 
-rw_type_name_token: proc(ctx: *Rewrite_Context, tok: *Token) {
+rw_type_name_token: @unchecked proc(ctx: *Rewrite_Context, tok: *Token) {
     name: string = tok.tok;
     if strcmp(name, "string") {
         return;
@@ -643,7 +643,7 @@ rw_type_name_token: proc(ctx: *Rewrite_Context, tok: *Token) {
     }
 }
 
-rw_value_token: proc(ctx: *Rewrite_Context, tok: *Token, scope: u32) {
+rw_value_token: @unchecked proc(ctx: *Rewrite_Context, tok: *Token, scope: u32) {
     name: string = tok.tok;
     sid: i32 = rw_lookup_scope(ctx.ast.scopes, scope, name);
     if sid == 0 {
@@ -680,7 +680,7 @@ rw_value_token: proc(ctx: *Rewrite_Context, tok: *Token, scope: u32) {
     }
 }
 
-rw_type: proc(ctx: *Rewrite_Context, t: *Type) {
+rw_type: @unchecked proc(ctx: *Rewrite_Context, t: *Type) {
     if t == 0 {
         return;
     }
@@ -715,7 +715,7 @@ rw_type: proc(ctx: *Rewrite_Context, t: *Type) {
     }
 }
 
-rw_expr: proc(ctx: *Rewrite_Context, expr: *Expression, scope: u32) {
+rw_expr: @unchecked proc(ctx: *Rewrite_Context, expr: *Expression, scope: u32) {
     match e := expr {
         Binary_Node => {
             if e.op == OP_ACCESS {
@@ -762,7 +762,7 @@ rw_expr: proc(ctx: *Rewrite_Context, expr: *Expression, scope: u32) {
     }
 }
 
-rw_type_proc_args: proc(ctx: *Rewrite_Context, pt: *Type_Proc) {
+rw_type_proc_args: @unchecked proc(ctx: *Rewrite_Context, pt: *Type_Proc) {
     args: [+]Variable_Decl_Node = pt.args;
     for i: i32 = 0; i < array_size(args); i = i + 1 {
         arg: *Variable_Decl_Node = &args[i];
@@ -774,7 +774,7 @@ rw_type_proc_args: proc(ctx: *Rewrite_Context, pt: *Type_Proc) {
     }
 }
 
-rw_if_node: proc(ctx: *Rewrite_Context, node: *If_Node) {
+rw_if_node: @unchecked proc(ctx: *Rewrite_Context, node: *If_Node) {
     if node.condition != 0 {
         rw_expr(ctx, node.condition, node.block.scope);
     }
@@ -784,7 +784,7 @@ rw_if_node: proc(ctx: *Rewrite_Context, node: *If_Node) {
     }
 }
 
-rw_block: proc(ctx: *Rewrite_Context, block: *Block_Node) {
+rw_block: @unchecked proc(ctx: *Rewrite_Context, block: *Block_Node) {
     for i: i32 = 0; i < array_size(block.statements); i = i + 1 {
         stmt: *Statement = &block.statements[i];
         rw_statement(ctx, stmt, block.scope);
@@ -795,7 +795,7 @@ rw_block: proc(ctx: *Rewrite_Context, block: *Block_Node) {
     }
 }
 
-rw_match_node: proc(ctx: *Rewrite_Context, node: *Match_Node, scope: u32) {
+rw_match_node: @unchecked proc(ctx: *Rewrite_Context, node: *Match_Node, scope: u32) {
     for i: i32 = 0; i < array_size(node.fields); i = i + 1 {
         field: *Field = &node.fields[i];
         arm_tok: *Token = field.name;
@@ -813,7 +813,7 @@ rw_match_node: proc(ctx: *Rewrite_Context, node: *Match_Node, scope: u32) {
     }
 }
 
-rw_statement: proc(ctx: *Rewrite_Context, stmt: *Statement, scope: u32) {
+rw_statement: @unchecked proc(ctx: *Rewrite_Context, stmt: *Statement, scope: u32) {
     match st := stmt {
         Expression_Statement => {
             es: *Expression_Statement = st;
@@ -927,7 +927,7 @@ rw_statement: proc(ctx: *Rewrite_Context, stmt: *Statement, scope: u32) {
     }
 }
 
-rw_finish_names: proc(ctx: *Rewrite_Context, ast: *Ast) {
+rw_finish_names: @unchecked proc(ctx: *Rewrite_Context, ast: *Ast) {
     rb: *Block_Node = &ast.root_block;
     for i: i32 = 0; i < array_size(rb.statements); i = i + 1 {
         stmt: *Statement = &rb.statements[i];
@@ -984,7 +984,7 @@ rw_finish_names: proc(ctx: *Rewrite_Context, ast: *Ast) {
     }
 }
 
-rewrite_module: proc(state: *Module_State, idx: i32, ast: *Ast) {
+rewrite_module: @unchecked proc(state: *Module_State, idx: i32, ast: *Ast) {
     ctx: Rewrite_Context;
     ctx.ast = ast;
     ctx.prefix = state.modules[idx].prefix;
@@ -1069,7 +1069,7 @@ rewrite_module: proc(state: *Module_State, idx: i32, ast: *Ast) {
     rw_finish_names(&ctx, ast);
 }
 
-tokens_have_include: proc(tokens: [+]Token) -> bool {
+tokens_have_include: @unchecked proc(tokens: [+]Token) -> bool {
     for i: i32 = 0; i < array_size(tokens); i = i + 1 {
         tok: Token = tokens[i];
         if tok.tt == TK_INCLUDE {
@@ -1079,7 +1079,7 @@ tokens_have_include: proc(tokens: [+]Token) -> bool {
     return false;
 }
 
-load_program_tokens: proc(filename: string, search_dirs: [+]string) -> [+]Token {
+load_program_tokens: @unchecked proc(filename: string, search_dirs: [+]string) -> [+]Token {
     // Legacy textual-include mode is used by the compiler's own source and by
     // old-style files: no module rewriting or implicit core prelude.
     probe_src: string = read_file_to_string(filename);

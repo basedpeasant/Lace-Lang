@@ -30,29 +30,29 @@ string: type struct {
 	ptr: *u8
 }
 
-unreachable: proc(msg: string, file: string, line: u32) {
+unreachable: @unchecked proc(msg: string, file: string, line: u32) {
     eprintln("runtime panic: UNREACHABLE: ", msg, " at ", file, ":", line);
     exit(101);
 }
 
-todo: proc(msg: string, file: string, line: u32) {
+todo: @unchecked proc(msg: string, file: string, line: u32) {
     eprintln("runtime panic: TODO: ", msg, " at ", file, ":", line);
     exit(101);
 }
 
-panic: proc(msg: string, file: string, line: u32) {
+panic: @unchecked proc(msg: string, file: string, line: u32) {
     eprintln("runtime panic: ", msg, " at ", file, ":", line);
     exit(101);
 }
 
-assert: proc(condition: bool, msg: string, file: string, line: u32) {
+assert: @unchecked proc(condition: bool, msg: string, file: string, line: u32) {
     if !condition {
         eprintln("runtime panic: assertion failed: ", msg, " at ", file, ":", line);
         exit(101);
     }
 }
 
-is_valid_utf8: proc(s: string) -> bool {
+is_valid_utf8: @unchecked proc(s: string) -> bool {
     len: i32 = s.length;
 
     for i: i32 = 0; i < len; i {
@@ -136,7 +136,7 @@ is_valid_utf8: proc(s: string) -> bool {
     return true;
 }
 
-read_file_to_string: proc(filename: string) -> string {
+read_file_to_string: @unchecked proc(filename: string) -> string {
 	sb: String_Builder;
 	fd: i32 = open(filename.ptr, O_RDONLY, 0);
     // NOTE: we would do fd == -1 but we don't support negative numbers rn lol
@@ -161,14 +161,14 @@ read_file_to_string: proc(filename: string) -> string {
 	return ret;
 }
 
-write_string_to_file: proc(content: string, filename: string) {
+write_string_to_file: @unchecked proc(content: string, filename: string) {
     // NOTE: 420 = 0644, currently language doesn't support Octal numbers
     fd: i32 = open(filename.ptr, O_WRONLY | O_CREAT | O_TRUNC, 420);
     write(fd, content.ptr, content.length);
     close(fd);
 }
 
-write_string_builder_to_file: proc(sb: *String_Builder, filename: string) {
+write_string_builder_to_file: @unchecked proc(sb: *String_Builder, filename: string) {
     if sb.chars[sb.length - 1] != 0 {
         sb_push(sb, 0);
     }
@@ -176,7 +176,7 @@ write_string_builder_to_file: proc(sb: *String_Builder, filename: string) {
     write_string_to_file(tmp_str, filename);
 }
 
-fgetc: proc(fd: i32) -> u8 {
+fgetc: @unchecked proc(fd: i32) -> u8 {
 	c: [1]u8;
 	bytes_read: i32 = read(fd, &c, sizeof(c));
 	if bytes_read > 0 {
@@ -186,7 +186,7 @@ fgetc: proc(fd: i32) -> u8 {
 	}
 }
 
-putc: proc(c: u8) {
+putc: @unchecked proc(c: u8) {
 	buf: [1]u8 = [c];
 	write(1, buf, 1);
 }
@@ -199,7 +199,7 @@ String_Builder: type struct {
     chars: *u8
 }
 
-sb_push: proc(sb: *String_Builder, c: u8) {
+sb_push: @unchecked proc(sb: *String_Builder, c: u8) {
     if sb.length + 1 >= sb.capacity {
         new_capacity: u32;
         if sb.capacity == 0 {
@@ -221,7 +221,7 @@ sb_push: proc(sb: *String_Builder, c: u8) {
     sb.length = sb.length + 1;
 }
 
-sb_push_str: proc(sb: *String_Builder, str: string) {
+sb_push_str: @unchecked proc(sb: *String_Builder, str: string) {
     for i: i32 = 0; i < str.length; i = i + 1 {
         if str.ptr[i] == 0 {
             break;
@@ -230,7 +230,7 @@ sb_push_str: proc(sb: *String_Builder, str: string) {
     }
 }
 
-sb_push_int: proc(sb: *String_Builder, num: i64) {
+sb_push_int: @unchecked proc(sb: *String_Builder, num: i64) {
     if num == 0 {
         sb_push(sb, '0');
         return;
@@ -251,7 +251,7 @@ sb_push_int: proc(sb: *String_Builder, num: i64) {
     }
 }
 
-sb_to_string: proc(sb: *String_Builder) -> string {
+sb_to_string: @unchecked proc(sb: *String_Builder) -> string {
 	ptr: *u8;
     ptr = calloc(sb.length + 1, sizeof(char));
     for i: i32 = 0; i < sb.length; i = i + 1 {
@@ -262,18 +262,18 @@ sb_to_string: proc(sb: *String_Builder) -> string {
 	return ret;
 }
 
-sb_clear: proc(sb: *String_Builder) {
+sb_clear: @unchecked proc(sb: *String_Builder) {
 	sb.length = 0;
 }
 
-sb_free: proc(sb: *String_Builder) {
+sb_free: @unchecked proc(sb: *String_Builder) {
 	free(sb.chars);
 	sb.length = 0;
 	sb.chars = 0;
 	sb.capacity = 0;
 }
 
-strcmp: proc(a: string, b: string) -> bool {
+strcmp: @unchecked proc(a: string, b: string) -> bool {
 	if a.length != b.length {
 		return false;
 	}
@@ -286,14 +286,14 @@ strcmp: proc(a: string, b: string) -> bool {
 	return true;
 }
 
-string_copy: proc(str: string) -> string {
+string_copy: @unchecked proc(str: string) -> string {
     ret_ptr: *u8 = calloc(str.length, sizeof(char));
     memcpy(ret_ptr, str.ptr, str.length);
     ret: string = string{ str.length, ret_ptr };
     return ret;
 }
 
-run_process: proc(name: string, args: **u8) -> i32 {
+run_process: @unchecked proc(name: string, args: **u8) -> i32 {
     // TODO: this procedure needs some serious work lol, but anyway this works for my current
     //       needs
     pid: i32 = fork();
@@ -308,7 +308,7 @@ run_process: proc(name: string, args: **u8) -> i32 {
 
 
 
-sb_push_string: proc(sb: *String_Builder, value: string) {
+sb_push_string: @unchecked proc(sb: *String_Builder, value: string) {
     for i: i32 = 0; i < value.length; i = i + 1 {
         c: u8 = value.ptr[i];
         if c == 0 {
@@ -318,7 +318,7 @@ sb_push_string: proc(sb: *String_Builder, value: string) {
     }
 }
 
-sb_push_i64: proc(sb: *String_Builder, value: i64) {
+sb_push_i64: @unchecked proc(sb: *String_Builder, value: i64) {
     if value == 0 {
         sb_push(sb, '0');
         return;
@@ -340,7 +340,7 @@ sb_push_i64: proc(sb: *String_Builder, value: i64) {
     }
 }
 
-sb_push_u64: proc(sb: *String_Builder, value: u64) {
+sb_push_u64: @unchecked proc(sb: *String_Builder, value: u64) {
     if value == 0 {
         sb_push(sb, '0');
         return;
@@ -358,7 +358,7 @@ sb_push_u64: proc(sb: *String_Builder, value: u64) {
     }
 }
 
-sb_push_bool: proc(sb: *String_Builder, value: bool) {
+sb_push_bool: @unchecked proc(sb: *String_Builder, value: bool) {
     if value {
         sb_push_string(sb, "true");
     } else {
@@ -366,7 +366,7 @@ sb_push_bool: proc(sb: *String_Builder, value: bool) {
     }
 }
 
-print: proc(args: ...) {
+print: @unchecked proc(args: ...) {
     sb: String_Builder;
     for i: i32 = 0; i < array_size(args); i = i + 1 {
         match v := args[i] {
@@ -408,7 +408,7 @@ print: proc(args: ...) {
     sb_free(&sb);
 }
 
-println: proc(args: ...) {
+println: @unchecked proc(args: ...) {
     sb: String_Builder;
     for i: i32 = 0; i < array_size(args); i = i + 1 {
         match v := args[i] {
@@ -450,7 +450,7 @@ println: proc(args: ...) {
 }
 
 
-eprintln: proc(args: ...) {
+eprintln: @unchecked proc(args: ...) {
     sb: String_Builder;
     for i: i32 = 0; i < array_size(args); i = i + 1 {
         match v := args[i] {

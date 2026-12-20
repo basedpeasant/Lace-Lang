@@ -12,5 +12,9 @@ main: proc() {
     print(c);
     println();
     d: string = "xyz";
-    println(d.ptr[1] == 'y');
+    ok: bool;
+    unchecked {
+        ok = d.ptr[1] == 'y';
+    }
+    println(ok);
 }

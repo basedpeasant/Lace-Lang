@@ -11,14 +11,14 @@ source_filenames: [64]string;
 source_contents: [64]string;
 source_files_count: i32 = 0;
 
-register_source: proc(filename: string, src: string) {
+register_source: @unchecked proc(filename: string, src: string) {
     assert(source_files_count < MAX_SOURCE_FILES, "too many source files", #FILE, #LINE);
     source_filenames[source_files_count] = filename;
     source_contents[source_files_count] = src;
     source_files_count = source_files_count + 1;
 }
 
-get_src: proc(filename: string) -> string {
+get_src: @unchecked proc(filename: string) -> string {
     for i: i32 = 0; i < source_files_count; i = i + 1 {
         if strcmp(source_filenames[i], filename) {
             return source_contents[i];
@@ -28,7 +28,7 @@ get_src: proc(filename: string) -> string {
     return ret;
 }
 
-color_enabled: proc() -> bool {
+color_enabled: @unchecked proc() -> bool {
     tty: i32 = isatty(1);
     if tty == 0 {
         return false;
@@ -40,7 +40,7 @@ color_enabled: proc() -> bool {
     return true;
 }
 
-sb_push_range: proc(sb: *String_Builder, src: string, from: i32, to: i32) {
+sb_push_range: @unchecked proc(sb: *String_Builder, src: string, from: i32, to: i32) {
     for i: i32 = from; i < to; i = i + 1 {
         if i >= src.length {
             break;
@@ -51,7 +51,7 @@ sb_push_range: proc(sb: *String_Builder, src: string, from: i32, to: i32) {
 
 // Find the byte range [start, end) of the line (index is 1-based btw).
 // Returns an empty string if the line does not exist.
-get_line: proc(src: string, line_number: i32) -> string {
+get_line: @unchecked proc(src: string, line_number: i32) -> string {
     current: i32 = 1;
     start: i32 = 0;
     src_len: i32 = src.length;
@@ -87,7 +87,7 @@ get_line: proc(src: string, line_number: i32) -> string {
 // Number of context lines shown above and below the error line.
 ERROR_CONTEXT: i32 = 2;
 
-count_digits: proc(n: i32) -> i32 {
+count_digits: @unchecked proc(n: i32) -> i32 {
     if n == 0 {
         return 1;
     }
@@ -104,7 +104,7 @@ count_digits: proc(n: i32) -> i32 {
 // 0-based byte offset and width of the problem token in the line. Prints the
 // location header plus the line with the offending bit highlighted
 // in red. Does not exit.
-report_error_at: proc(file: string, line_no: i32, col: i32, length: i32, msg: string) {
+report_error_at: @unchecked proc(file: string, line_no: i32, col: i32, length: i32, msg: string) {
     on: bool = color_enabled();
     src: string = get_src(file);
 
@@ -221,13 +221,13 @@ report_error_at: proc(file: string, line_no: i32, col: i32, length: i32, msg: st
     sb_free(&sb);
 }
 
-report_error: proc(token: *Token, msg: string) {
+report_error: @unchecked proc(token: *Token, msg: string) {
     token_str: string = token.tok;
     report_error_at(token.filename, token.y, token.x, token_str.length, msg);
 }
 
 // Report a fatal error for a token and stop compilation
-compile_error: proc(token: *Token, msg: string, file: string, line: i32) {
+compile_error: @unchecked proc(token: *Token, msg: string, file: string, line: i32) {
     if DEBUG_MODE {
         println(file, ":", line, ": compiler_error: ", msg);
     }
