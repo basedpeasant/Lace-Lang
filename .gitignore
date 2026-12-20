@@ -1,8 +1,6 @@
-/target
 /out
 /out.c
-/out_bootstrap
-/out_bootstrap_old
+/archive/rust/target/
 /.opencode/
 __pycache__/
 *.pyc

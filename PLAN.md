@@ -33,7 +33,8 @@ before this unless they are strictly required by the compiler source.
       (`scripts/bootstrap.sh`, `tests/run.py`, `.github/workflows/ci.yml`).
 - [x] Decide when to freeze/deprecate the Rust compiler (after fixed point):
       frozen now; `bootstrap/lace.c` is the canonical seed and bootstrap/tests
-      no longer use Rust. `src/` retained temporarily only as reference.
+      no longer use Rust. The original Rust compiler is archived under
+      `archive/rust/` for historical reference only.
 - [x] Remove or clearly mark `cel2/` as experimental (not present in the tree).
 
 ## Priority 2 — Safety design decisions to validate before implementation

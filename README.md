@@ -104,7 +104,7 @@ bootstrap/  Committed C seed (lace.c) for bootstrapping with only a C compiler
 scripts/    bootstrap.sh — verifies the compiler self-hosting fixed point
 tests/      run.py program-level regression tests and cases/
 samples/    Example Lace programs
-src/        Frozen Rust reference compiler (historical; not used by bootstrap/tests)
+archive/    Historical frozen Rust reference compiler (not used; never built)
 ```
 
 ## Build, bootstrap, and test
@@ -128,7 +128,7 @@ cc -std=c99 -fno-builtin bootstrap/lace.c -o /tmp/lace-compiler
 
 ## Status
 
-The compiler is **self-hosting**: `scripts/bootstrap.sh` verifies that stage 2 and stage 3 generated C are byte-identical. The Rust compiler in `src/` is frozen and no longer required; it is retained temporarily for reference.
+The compiler is **self-hosting**: `scripts/bootstrap.sh` verifies that stage 2 and stage 3 generated C are byte-identical. The original Rust compiler is archived under `archive/rust/` for historical reference; it is not used and should not be built or extended.
 
 The Ada-inspired safety model (checked ranges, strong types, bounds checks, `unsafe` boundaries, pools/finalization, contracts) is designed in `PLAN.md` / `AGENTS.md` but **not yet implemented**. Generated C still has C's unsafe behavior: unchecked array indexing, implicit numeric conversions, raw pointer dereferences, and unchecked arithmetic.
 
