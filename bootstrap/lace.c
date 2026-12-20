@@ -1237,7 +1237,7 @@ static string s414 = {1, (char[1]){46}};
 static string s415 = {2, (char[2]){46, 46}};
 static string s416 = {5, (char[5]){46, 108, 97, 99, 101}};
 static string s417 = {1, (char[1]){46}};
-static string s418 = {4, (char[4]){108, 97, 99, 101}};
+static string s418 = {3, (char[3]){115, 114, 99}};
 static string s419 = {3, (char[3]){115, 116, 100}};
 static string s420 = {6, (char[6]){115, 116, 100, 108, 105, 98}};
 static string s421 = {3, (char[3]){108, 105, 98}};
@@ -20843,7 +20843,7 @@ void _lace_main(int argc, char** argv)    {
             string arg = (string){strlen(argv[i]),argv[i]};
             if (strcmp(arg, s1725))
             {
-                (i = __lace_add((int)(i), (int)(1), "/var/home/yash/Documents/projects/cel-agent-lang/lace/main.lace", 24));
+                (i = __lace_add((int)(i), (int)(1), "/var/home/yash/Documents/projects/cel-agent-lang/src/main.lace", 24));
                 if ((i >= argc))
                 {
                     print_usage(0);
@@ -20854,7 +20854,7 @@ void _lace_main(int argc, char** argv)    {
             else
 if (strcmp(arg, s1726))
             {
-                (i = __lace_add((int)(i), (int)(1), "/var/home/yash/Documents/projects/cel-agent-lang/lace/main.lace", 31));
+                (i = __lace_add((int)(i), (int)(1), "/var/home/yash/Documents/projects/cel-agent-lang/src/main.lace", 31));
                 if ((i >= argc))
                 {
                     print_usage(0);
@@ -20880,7 +20880,7 @@ if ((((arg).length > 0) && ((arg).ptr[0] == 45)))
                 }
                 (filename = arg);
             }
-            (i = __lace_add((int)(i), (int)(1), "/var/home/yash/Documents/projects/cel-agent-lang/lace/main.lace", 50));
+            (i = __lace_add((int)(i), (int)(1), "/var/home/yash/Documents/projects/cel-agent-lang/src/main.lace", 50));
         }
         unsigned char* env_ptr = getenv((s1729).ptr);
         if ((env_ptr != 0))
@@ -20889,16 +20889,16 @@ if ((((arg).length > 0) && ((arg).ptr[0] == 45)))
             string env_str = (string){env_len,env_ptr};
             int start = 0;
             for(int pos = 0;
-(pos <= env_len);(pos = __lace_add((long)(pos), (long)(1), "/var/home/yash/Documents/projects/cel-agent-lang/lace/main.lace", 57)))
+(pos <= env_len);(pos = __lace_add((long)(pos), (long)(1), "/var/home/yash/Documents/projects/cel-agent-lang/src/main.lace", 57)))
             {
                 if (((pos == env_len) || ((env_str).ptr[pos] == 58)))
                 {
                     if ((pos > start))
                     {
-                        string env_dir = (string){__lace_sub((int)(pos), (int)(start), "/var/home/yash/Documents/projects/cel-agent-lang/lace/main.lace", 60),((env_str).ptr + start)};
+                        string env_dir = (string){__lace_sub((int)(pos), (int)(start), "/var/home/yash/Documents/projects/cel-agent-lang/src/main.lace", 60),((env_str).ptr + start)};
                         array_append((search_dirs), (env_dir));
                     }
-                    (start = __lace_add((int)(pos), (int)(1), "/var/home/yash/Documents/projects/cel-agent-lang/lace/main.lace", 63));
+                    (start = __lace_add((int)(pos), (int)(1), "/var/home/yash/Documents/projects/cel-agent-lang/src/main.lace", 63));
                 }
             }
         }

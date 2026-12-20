@@ -220,7 +220,7 @@ resolve_bare_module_path: @unchecked proc(name: string, search_dirs: [+]string) 
             return normalize_module_path(cand);
         }
     }
-    roots: [5]string = [ ".", "lace", "std", "stdlib", "lib" ];
+    roots: [5]string = [ ".", "src", "std", "stdlib", "lib" ];
     for i: i32 = 0; i < 5; i = i + 1 {
         root_dir: string = roots[i];
         cand: string = join_paths(root_dir, file_name);

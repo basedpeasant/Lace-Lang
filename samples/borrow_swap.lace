@@ -1,0 +1,24 @@
+// Safe borrows: procedures accept checked *i32 references to locals.
+
+swap: proc(a: *i32, b: *i32) {
+    av: i32 = a.*;
+    bv: i32 = b.*;
+    a.* = bv;
+    b.* = av;
+}
+
+add_to: proc(target: *i32, delta: i32) {
+    target.* = target.* + delta;
+}
+
+main: proc() {
+    x: i32 = 10;
+    y: i32 = 25;
+
+    println("before: x=", x, " y=", y);
+
+    swap(&x, &y);
+    add_to(&x, 5);
+
+    println("after:  x=", x, " y=", y);
+}

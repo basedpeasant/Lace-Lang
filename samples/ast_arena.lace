@@ -1,0 +1,82 @@
+// Small expression AST built and evaluated inside an arena.
+// Different object kinds (Span and Expr) share one arena and are released
+// together at the end of the arena block.
+
+Span: type struct {
+    line: i32,
+    column: i32
+}
+
+Number: type struct {
+    value: i32,
+    span: *Span
+}
+
+Add: type struct {
+    lhs: *Expr,
+    rhs: *Expr,
+    span: *Span
+}
+
+Multiply: type struct {
+    lhs: *Expr,
+    rhs: *Expr,
+    span: *Span
+}
+
+Expr: type choice {
+    Number,
+    Add,
+    Multiply
+}
+
+new_span: proc(line: i32, column: i32) -> *Span {
+    s: *Span = new Span;
+    s.line = line;
+    s.column = column;
+    return s;
+}
+
+new_expr: proc(value: Expr) -> *Expr {
+    e: *Expr = new Expr;
+    e.* = value;
+    return e;
+}
+
+make_number: proc(value: i32, line: i32) -> *Expr {
+    return new_expr(Expr{ Number{ value, new_span(line, 1) } });
+}
+
+make_add: proc(lhs: *Expr, rhs: *Expr, line: i32) -> *Expr {
+    return new_expr(Expr{ Add{ lhs, rhs, new_span(line, 1) } });
+}
+
+make_multiply: proc(lhs: *Expr, rhs: *Expr, line: i32) -> *Expr {
+    return new_expr(Expr{ Multiply{ lhs, rhs, new_span(line, 1) } });
+}
+
+eval: proc(expr: *Expr) -> i32 {
+    match e := expr {
+        Number => {
+            return e.value;
+        },
+        Add => {
+            return eval(e.lhs) + eval(e.rhs);
+        },
+        Multiply => {
+            return eval(e.lhs) * eval(e.rhs);
+        }
+    }
+    return 0;
+}
+
+main: proc() {
+    arena scratch {
+        expr: *Expr = make_add(
+            make_multiply(make_number(6, 1), make_number(7, 1), 1),
+            make_number(5, 2),
+            2
+        );
+        println("(6 * 7) + 5 = ", eval(expr));
+    }
+}

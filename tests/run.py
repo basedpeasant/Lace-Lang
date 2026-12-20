@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES_DIR = ROOT / "tests" / "cases"
-CORE = ROOT / "lace" / "core.lace"
+CORE = ROOT / "src" / "core.lace"
 BOOTSTRAP_C = ROOT / "bootstrap" / "lace.c"
 
 COMPILE_TIMEOUT = 120

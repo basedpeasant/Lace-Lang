@@ -1,6 +1,6 @@
 # lace — a self-hosting compiler
 
-**lace** is a statically-typed systems language that compiles to C99. The compiler is written in lace and reaches a self-hosting fixed point: compiling `lace/main.lace` with the previous compiler produces a compiler whose generated C is byte-identical to the next generation.
+**lace** is a statically-typed systems language that compiles to C99. The compiler is written in lace and reaches a self-hosting fixed point: compiling `src/main.lace` with the previous compiler produces a compiler whose generated C is byte-identical to the next generation.
 
 ```
 lace source (.lace) -> out.c (C99) -> cc -> native binary
@@ -10,7 +10,7 @@ The long-term goal is a safe systems language with Ada-like checking (ranges, st
 
 ## Features
 
-- **Self-hosting.** The compiler in `lace/` compiles itself. A committed C seed (`bootstrap/lace.c`) is built with `cc`; no Rust compiler is needed for building or testing.
+- **Self-hosting.** The compiler in `src/` compiles itself. A committed C seed (`bootstrap/lace.c`) is built with `cc`; no Rust compiler is needed for building or testing.
 - **Minimal dependencies.** The generated C targets C99 with `-fno-builtin`; tests use only Python's standard library.
 - **Full pipeline.** Hand-written lexer, recursive-descent parser with precedence climbing, static analysis / type inference, exhaustive `match` checking, module/import loader, and C code generation.
 - **Type system:** primitives, pointers, fixed/dynamic arrays, structs, choice types (tagged unions), generic procedures and generic structs, default arguments, and short variable declarations with type inference.
@@ -122,10 +122,25 @@ main: proc() {
 }
 ```
 
+## Samples
+
+The `samples/` directory contains runnable programs covering the language:
+
+- `fib.lace` — recursion and printing
+- `arr.lace`, `dynamic_arrays.lace` — fixed/dynamic arrays and structs
+- `linked_list.lace` — safe `*Node` handles, `new`, `release`, linked traversal
+- `ast_arena.lace` — expression AST with heterogeneous objects allocated in an `arena` block
+- `borrow_swap.lace` — checked `*i32` borrows through `&x`, `p.*`
+- `bubble_sort.lace` — bounds-checked dynamic array sorting
+
+```sh
+./lace -o /tmp/example samples/ast_arena.lace && /tmp/example
+```
+
 ## Project layout
 
 ```
-lace/       Lace compiler written in Lace (primary target)
+src/        Lace compiler written in Lace (primary target)
 bootstrap/  Committed C seed (lace.c) for bootstrapping with only a C compiler
 scripts/    bootstrap.sh — verifies the compiler self-hosting fixed point
 tests/      run.py program-level regression tests and cases/
@@ -137,22 +152,37 @@ archive/    Historical frozen Rust reference compiler (not used; never built)
 ## Build, bootstrap, and test
 
 ```sh
+# Build the compiler in the repository root:
+# (uses the committed bootstrap/lace.c C seed; requires only cc)
+make
+# -> ./lace
+
 # Verify the self-hosted fixed point using only cc:
 # bootstrap/lace.c -> seed -> stage1 -> stage2 -> stage3, assert stage2.c == stage3.c
-./scripts/bootstrap.sh
+make bootstrap
+# or: ./scripts/bootstrap.sh
 
-# After changing lace/*.lace, refresh the committed C seed:
+# Refresh the committed seed after editing src/*.lace
+make bootstrap-update
+
+# Run the regression suite through the freshly built compiler
+make test
+
+# Remove build outputs (./lace, out, out.c)
+make clean
+
+# After changing src/*.lace, refresh the committed C seed:
 ./scripts/bootstrap.sh --update
 
 # Run program-level regression tests (builds the compiler from bootstrap/lace.c)
 python3 tests/run.py
 python3 tests/run.py --show-output   # also show expected vs actual program stdout
 
-# Compile and run a sample by hand:
-cc -std=c99 -fno-builtin bootstrap/lace.c -o /tmp/lace-compiler
-/tmp/lace-compiler samples/fib.lace          # writes out.c and ./out
-/tmp/lace-compiler -o build/app samples/fib.lace  # writes build/app.c and build/app
+# Compile and run a sample by hand with the root compiler:
+./lace samples/fib.lace          # writes out.c and ./out
 ./out
+./lace -o /tmp/app samples/ast_arena.lace  # writes /tmp/app.c and /tmp/app
+/tmp/app
 ```
 
 ## Status

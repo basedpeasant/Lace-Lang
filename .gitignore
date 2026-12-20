@@ -4,3 +4,4 @@
 /.opencode/
 __pycache__/
 *.pyc
+/lace

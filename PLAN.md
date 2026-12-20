@@ -5,27 +5,27 @@ need validation as the language/compiler grow are marked as checkboxes.
 
 ## Priority 1 — Close the bootstrap (self-hosting first)
 
-Goal: the Lace-written compiler in `lace/` compiles itself to a working binary
+Goal: the Lace-written compiler in `src/` compiles itself to a working binary
 without the Rust compiler in the loop. No new safety features are started
 before this unless they are strictly required by the compiler source.
 
 ### Missing compiler capabilities
-- [x] Audit `lace/*.lace` for every syntax/feature it uses and list unsupported
-      constructs in `lace/static_analysis.lace` and `lace/codegen.lace`.
+- [x] Audit `src/*.lace` for every syntax/feature it uses and list unsupported
+      constructs in `src/static_analysis.lace` and `src/codegen.lace`.
 - [x] Finish `match` codegen and exhaustive-match handling.
 - [x] Finish choice type construction/tag handling (including initialization
       currently relying on field order).
 - [x] Finish dynamic-array `[+]T` codegen needed by the compiler.
-- [x] Finish struct/pointer/array codegen paths used by `lace/`.
+- [x] Finish struct/pointer/array codegen paths used by `src/`.
 - [x] Finish generic procedures/monomorphization and default arguments needed
       by `core.lace` and compiler modules.
 - [x] Fix any remaining include/error-reporting gaps needed to compile
-      `lace/main.lace`.
+      `src/main.lace`.
 
 ### Bootstrap validation
-- [x] Rust compiler compiles `lace/main.lace` to a stage-0 compiler binary.
-- [x] Stage-0 compiler compiles `lace/main.lace` to a stage-1 binary.
-- [x] Stage-1 compiler compiles `lace/main.lace` to a stage-2 binary.
+- [x] Rust compiler compiles `src/main.lace` to a stage-0 compiler binary.
+- [x] Stage-0 compiler compiles `src/main.lace` to a stage-1 binary.
+- [x] Stage-1 compiler compiles `src/main.lace` to a stage-2 binary.
 - [x] Stage-1 and stage-2 behave identically and generated C converges
       (byte-identical: stage0/stage1/stage2 C all matched; `scripts/bootstrap.sh`
       now verifies stage2.c == stage3.c from the committed seed).
@@ -106,7 +106,7 @@ before committing to syntax or semantics.
       analysis remains useful later for non-zeroable types (non-null `*T`,
       resources) and diagnostics, but zero-init is the baseline rule.
 - [ ] Whether immutable bindings are the default (`let`/plain binding) and how
-      mutability is written; impact on existing `lace/` code.
+      mutability is written; impact on existing `src/` code.
 - [x] Typed formatting instead of C format strings: safe code uses typed
       `print`/`println` (and later `format`/`eprintln`) built on the generated
       variadic choice/exhaustive match. `printf`/`sprintf` are removed from the
@@ -251,7 +251,7 @@ Order chosen to keep the bootstrap working at each step.
 - [ ] Enforced exhaustive `match` and safe choice access.
 
 ### Phase C — Deterministic memory and pools
-- [ ] Pool/allocator interface; grow `lace/memory.lace` into a debug allocator.
+- [ ] Pool/allocator interface; grow `src/memory.lace` into a debug allocator.
 - [ ] Destructors/finalization and scope-based cleanup replacing manual free
       in safe code.
 - [ ] Accessibility/scope rules for non-null access types.
