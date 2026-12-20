@@ -159,7 +159,8 @@ Notes:
   and optional `expected.exit`; a case with `expect_compile_error.txt` expects
   compilation to fail and the compiler output to contain that text. The runner
   copies `lace/core.lace` into each test's temp directory so cases can
-  `include "core.lace";`.
+  `include "core.lace";`. Use `python3 tests/run.py --show-output` (or `-o`)
+  to print expected vs actual program stdout for each executed case.
 - `samples/` contains standalone example programs (they include
   `../lace/core.lace` so they resolve from the repo root).
 

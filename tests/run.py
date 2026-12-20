@@ -42,7 +42,11 @@ def build_compiler(workdir: Path) -> Path:
     return compiler
 
 
-def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path) -> tuple[bool, str]:
+def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
+    """Return (ok, message, actual_stdout, expected_stdout).
+
+    actual_stdout/expected_stdout are None when the case did not run a
+    compiled program (compile-error or failure before execution)."""
     with tempfile.TemporaryDirectory(dir=scratch_root, prefix=f"{name}-") as tmp:
         workdir = Path(tmp)
         for item in case_dir.iterdir():
@@ -60,26 +64,26 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path) -> t
                 timeout=COMPILE_TIMEOUT,
             )
         except subprocess.TimeoutExpired:
-            return False, "compiler timed out"
+            return False, "compiler timed out", None, None
 
         error_expect_path = case_dir / "expect_compile_error.txt"
         if error_expect_path.exists():
             if comp.returncode == 0:
-                return False, "expected compilation to fail, but it succeeded"
+                return False, "expected compilation to fail, but it succeeded", None, None
             needle = error_expect_path.read_text().strip()
             combined = comp.stdout + comp.stderr
             if needle and needle not in combined:
                 tail = "\n".join(combined.splitlines()[-25:])
-                return False, f"compiler error did not contain {needle!r}:\n{tail}"
-            return True, ""
+                return False, f"compiler error did not contain {needle!r}:\n{tail}", None, None
+            return True, "", None, None
 
         if comp.returncode != 0:
             tail = "\n".join((comp.stdout + comp.stderr).splitlines()[-25:])
-            return False, f"compiler failed (exit {comp.returncode}):\n{tail}"
+            return False, f"compiler failed (exit {comp.returncode}):\n{tail}", None, None
 
         binary = workdir / "out"
         if not binary.exists():
-            return False, "compiler succeeded but produced no ./out binary"
+            return False, "compiler succeeded but produced no ./out binary", None, None
 
         try:
             run = subprocess.run(
@@ -89,7 +93,7 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path) -> t
                 timeout=RUN_TIMEOUT,
             )
         except subprocess.TimeoutExpired:
-            return False, "program timed out"
+            return False, "program timed out", None, None
 
         expected_stdout_path = case_dir / "expected.stdout"
         expected = expected_stdout_path.read_bytes() if expected_stdout_path.exists() else b""
@@ -104,20 +108,26 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path) -> t
                     tofile="actual.stdout",
                 )
             )
-            return False, f"stdout mismatch:\n{diff}"
+            return False, f"stdout mismatch:\n{diff}", run.stdout, expected
 
         exit_path = case_dir / "expected.exit"
         expected_exit = int(exit_path.read_text().strip()) if exit_path.exists() else 0
         if run.returncode != expected_exit:
-            return False, f"exit code mismatch: expected {expected_exit}, got {run.returncode}"
+            return False, f"exit code mismatch: expected {expected_exit}, got {run.returncode}", run.stdout, expected
 
-        return True, ""
+        return True, "", run.stdout, expected
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, help="use an existing compiler binary instead of building bootstrap/lace.c")
     parser.add_argument("--filter", help="only run cases whose name contains this substring")
+    parser.add_argument(
+        "--show-output",
+        "-o",
+        action="store_true",
+        help="show expected and actual program stdout for each executed test",
+    )
     args = parser.parse_args()
 
     cases = sorted(p for p in CASES_DIR.iterdir() if p.is_dir() and (p / "main.lace").exists())
@@ -136,12 +146,21 @@ def main() -> int:
 
         failed = 0
         for case_dir in cases:
-            ok, message = run_case(case_dir.name, case_dir, compiler, scratch_root)
+            ok, message, actual_stdout, expected_stdout = run_case(
+                case_dir.name, case_dir, compiler, scratch_root
+            )
             if ok:
                 print(f"PASS {case_dir.name}")
             else:
                 failed += 1
-                print(f"FAIL {case_dir.name}\n{message}")
+                print(f"FAIL {case_dir.name}")
+            if args.show_output and actual_stdout is not None and expected_stdout is not None:
+                expected_text = expected_stdout.decode("utf-8", "replace")
+                actual_text = actual_stdout.decode("utf-8", "replace")
+                print(f"  expected: {expected_text!r}")
+                print(f"  actual:   {actual_text!r}")
+            if not ok:
+                print(message)
 
         print(f"\n{len(cases) - failed}/{len(cases)} tests passed")
         return 1 if failed else 0

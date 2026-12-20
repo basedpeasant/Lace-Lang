@@ -119,6 +119,7 @@ archive/    Historical frozen Rust reference compiler (not used; never built)
 
 # Run program-level regression tests (builds the compiler from bootstrap/lace.c)
 python3 tests/run.py
+python3 tests/run.py --show-output   # also show expected vs actual program stdout
 
 # Compile and run a sample by hand:
 cc -std=c99 -fno-builtin bootstrap/lace.c -o /tmp/lace-compiler
