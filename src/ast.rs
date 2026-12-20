@@ -600,9 +600,13 @@ fn parse_primary(ast: &mut Ast, scope: usize) -> Expression {
                 let name = current_token.clone();
                 ast.advance();
                 ast.advance();
-                // handle args TODO:
+                // handle args (including zero-argument calls)
                 let mut args = Vec::<Expression>::new();
                 loop {
+                    let current_token = ast.get_current_token().unwrap().clone();
+                    if current_token.tt == TokenType::CloseParen {
+                        break;
+                    }
                     args.push(create_expr(ast, scope));
                     let current_token = ast.get_current_token().unwrap().clone();
                     if current_token.tt == TokenType::CloseParen {

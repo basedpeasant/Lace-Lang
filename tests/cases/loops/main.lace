@@ -1,0 +1,22 @@
+include "core.lace";
+
+main: proc() {
+    sum: i32 = 0;
+    for i: i32 = 0; i < 10; i = i + 1 {
+        if i == 2 {
+            continue;
+        }
+        if i == 6 {
+            break;
+        }
+        sum = sum + i;
+    }
+    printf("sum %d\n".ptr, sum);
+
+    n: i32 = 3;
+    for n > 0 {
+        printf("%d".ptr, n);
+        n = n - 1;
+    }
+    printf("\n".ptr);
+}

@@ -1,0 +1,16 @@
+include "core.lace";
+
+identity: proc[T](value: T) -> T {
+    return value;
+}
+
+add_with_default: proc(a: i32, b: i32 = 5) -> i32 {
+    return a + b;
+}
+
+main: proc() {
+    x: i32 = identity(42);
+    y: i32 = add_with_default(10);
+    z: i32 = add_with_default(10, 20);
+    printf("%d %d %d\n".ptr, x, y, z);
+}

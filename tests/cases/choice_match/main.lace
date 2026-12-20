@@ -1,0 +1,35 @@
+include "core.lace";
+
+Left: type struct {
+    value: i32
+}
+
+Right: type struct {
+    value: i32,
+    extra: i32
+}
+
+Either: type choice {
+    Left,
+    Right
+}
+
+print_either: proc(e: *Either) {
+    match v := e {
+        Left => {
+            printf("left %d\n".ptr, v.value);
+        },
+        Right => {
+            printf("right %d %d\n".ptr, v.value, v.extra);
+        }
+    }
+}
+
+main: proc() {
+    l: Left = Left{ 1 };
+    r: Right = Right{ 2, 3 };
+    e1: Either = Either{ l };
+    e2: Either = Either{ r };
+    print_either(&e1);
+    print_either(&e2);
+}

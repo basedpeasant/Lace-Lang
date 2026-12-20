@@ -300,7 +300,7 @@ string_copy: proc(str: string) -> string {
 run_process: proc(name: string, args: **u8) -> i32 {
     // TODO: this procedure needs some serious work lol, but anyway this works for my current
     //       needs
-    pid: i32 = fork(0);
+    pid: i32 = fork();
     if pid == 0 {
         execvp("cc".ptr, args);
     }

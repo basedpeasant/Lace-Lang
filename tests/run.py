@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Program-level regression tests for the Lace compiler.
+
+Each directory under tests/cases/ is a test case containing main.lace and
+expected.stdout (plus optional expected.exit, default 0). Tests compile the
+program in an isolated temporary directory, run the resulting binary, and
+compare stdout and exit status.
+
+By default the compiler is built from the committed bootstrap/lace.c using the
+system C compiler, so running the tests does not involve the Rust bootstrap.
+"""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CASES_DIR = ROOT / "tests" / "cases"
+CORE = ROOT / "lace" / "core.lace"
+BOOTSTRAP_C = ROOT / "bootstrap" / "lace.c"
+
+COMPILE_TIMEOUT = 120
+RUN_TIMEOUT = 10
+
+
+def build_compiler(workdir: Path) -> Path:
+    compiler = workdir / "lace-bootstrap"
+    cc = os.environ.get("CC", "cc")
+    cmd = [cc, "-std=c99", "-fno-builtin", "-g", str(BOOTSTRAP_C), "-o", str(compiler)]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        sys.stderr.write(result.stdout)
+        sys.stderr.write(result.stderr)
+        raise SystemExit("failed to build compiler from bootstrap/lace.c")
+    return compiler
+
+
+def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path) -> tuple[bool, str]:
+    with tempfile.TemporaryDirectory(dir=scratch_root, prefix=f"{name}-") as tmp:
+        workdir = Path(tmp)
+        for item in case_dir.iterdir():
+            if item.is_file() and item.name not in ("expected.stdout", "expected.exit"):
+                shutil.copy2(item, workdir / item.name)
+        if CORE.exists() and not (workdir / "core.lace").exists():
+            shutil.copy2(CORE, workdir / "core.lace")
+
+        try:
+            comp = subprocess.run(
+                [str(compiler), "main.lace"],
+                cwd=workdir,
+                capture_output=True,
+                text=True,
+                timeout=COMPILE_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            return False, "compiler timed out"
+
+        if comp.returncode != 0:
+            tail = "\n".join((comp.stdout + comp.stderr).splitlines()[-25:])
+            return False, f"compiler failed (exit {comp.returncode}):\n{tail}"
+
+        binary = workdir / "out"
+        if not binary.exists():
+            return False, "compiler succeeded but produced no ./out binary"
+
+        try:
+            run = subprocess.run(
+                [str(binary)],
+                cwd=workdir,
+                capture_output=True,
+                timeout=RUN_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            return False, "program timed out"
+
+        expected_stdout_path = case_dir / "expected.stdout"
+        expected = expected_stdout_path.read_bytes() if expected_stdout_path.exists() else b""
+        if run.stdout != expected:
+            got = run.stdout.decode("utf-8", "replace")
+            want = expected.decode("utf-8", "replace")
+            diff = "".join(
+                difflib.unified_diff(
+                    want.splitlines(keepends=True),
+                    got.splitlines(keepends=True),
+                    fromfile="expected.stdout",
+                    tofile="actual.stdout",
+                )
+            )
+            return False, f"stdout mismatch:\n{diff}"
+
+        exit_path = case_dir / "expected.exit"
+        expected_exit = int(exit_path.read_text().strip()) if exit_path.exists() else 0
+        if run.returncode != expected_exit:
+            return False, f"exit code mismatch: expected {expected_exit}, got {run.returncode}"
+
+        return True, ""
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", type=Path, help="use an existing compiler binary instead of building bootstrap/lace.c")
+    parser.add_argument("--filter", help="only run cases whose name contains this substring")
+    args = parser.parse_args()
+
+    cases = sorted(p for p in CASES_DIR.iterdir() if p.is_dir() and (p / "main.lace").exists())
+    if args.filter:
+        cases = [p for p in cases if args.filter in p.name]
+    if not cases:
+        print("no test cases found")
+        return 1
+
+    with tempfile.TemporaryDirectory(prefix="lace-tests-") as scratch:
+        scratch_root = Path(scratch)
+        compiler = args.compiler.resolve() if args.compiler else build_compiler(scratch_root)
+        if not compiler.exists():
+            print(f"compiler not found: {compiler}", file=sys.stderr)
+            return 1
+
+        failed = 0
+        for case_dir in cases:
+            ok, message = run_case(case_dir.name, case_dir, compiler, scratch_root)
+            if ok:
+                print(f"PASS {case_dir.name}")
+            else:
+                failed += 1
+                print(f"FAIL {case_dir.name}\n{message}")
+
+        print(f"\n{len(cases) - failed}/{len(cases)} tests passed")
+        return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,15 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  bootstrap-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify self-hosting fixed point
+        run: ./scripts/bootstrap.sh
+      - name: Run program regression tests
+        run: python3 tests/run.py

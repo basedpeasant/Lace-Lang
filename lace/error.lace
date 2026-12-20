@@ -105,7 +105,7 @@ count_digits: proc(n: i32) -> i32 {
 // location header plus the line with the offending bit highlighted
 // in red. Does not exit.
 report_error_at: proc(file: string, line_no: i32, col: i32, length: i32, msg: string) {
-    on: bool = color_enabled(0);
+    on: bool = color_enabled();
     src: string = get_src(file);
 
     start: i32 = col;

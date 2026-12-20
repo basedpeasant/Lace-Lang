@@ -49,7 +49,7 @@ create_type_builtin: proc(kind: u8) -> *Type {
 
 create_type_pointer: proc(inner: *Type) -> *Type {
     ret: *Type = calloc(1, sizeof(Type));
-    t: Type_Pointer = Type_Pointer{ inner };
+    t: Type_Pointer = Type_Pointer{ inner, array_new(Attribute) };
     // NOTE: reliant on the order of the choice type (Type_Pointer is _1 / tag 1)
     ret._1 = t;
     ret._tag = 1;
@@ -67,6 +67,22 @@ get_builtin_proc_type: proc(name: string) -> *Type {
         return create_type_builtin(TYPE_VOID_PTR);
     } else if strcmp(name, "sizeof") {
         return create_type_builtin(TYPE_I32);
+    } else if strcmp(name, "sprintf") {
+        return create_type_builtin(TYPE_I32);
+    } else if strcmp(name, "array_append") {
+        return create_type_builtin(TYPE_VOID);
+    } else if strcmp(name, "array_free") {
+        return create_type_builtin(TYPE_VOID);
+    } else if strcmp(name, "array_resize") {
+        return create_type_builtin(TYPE_VOID);
+    } else if strcmp(name, "array_insert") {
+        return create_type_builtin(TYPE_VOID);
+    } else if strcmp(name, "array_new") {
+        return create_type_builtin(TYPE_VOID_PTR);
+    } else if strcmp(name, "array_size") {
+        return create_type_builtin(TYPE_I32);
+    } else if strcmp(name, "array_type_size") {
+        return create_type_builtin(TYPE_I32);
     } else {
         return 0;
     }
@@ -75,7 +91,7 @@ get_builtin_proc_type: proc(name: string) -> *Type {
 lookup_name: proc(scopes: [+]Scope, current_scope: u32, name: string) -> *Variable_Decl_Node {
     scope: Scope = scopes[current_scope];
     for i: i32 = 0; i < array_size(scope.map); i = i + 1 {
-        var_decl: *Variable_Decl_Node = &scope.map[i];
+        var_decl: *Variable_Decl_Node = &(scope.map[i]);
         var_type: Type = var_decl.var_type;
         // we only care about procs here
         // match t := var_type {
@@ -624,6 +640,52 @@ underlying_substitution_type: proc(param_type: *Type, arg_type: *Type) -> *Type 
     }
 }
 
+// Substitutes generic type symbols in the return type using the concrete
+// argument types already substituted into new_proc_type.args.
+substitute_generic_return_type: proc(
+    new_proc_type: *Type_Proc,
+    orig_args: [+]Variable_Decl_Node,
+    generic_type_symbols: [+]*Token
+) {
+    ret_type: *Type = new_proc_type.return_type;
+    if ret_type == 0 {
+        return;
+    }
+    for j: i32 = 0; j < array_size(generic_type_symbols); j = j + 1 {
+        sym: *Token = generic_type_symbols[j];
+        sym_name: string = sym.tok;
+        found_idx: i32 = 0 - 1;
+        for i: i32 = 0; i < array_size(orig_args); i = i + 1 {
+            arg: *Variable_Decl_Node = &orig_args[i];
+            arg_type: *Type = &arg.var_type;
+            ct: *Concrete_Type = find_underlying_type(arg_type);
+            match c := ct {
+                Type_Builtin => {},
+                Type_Custom => {
+                    cname: *Token = c.name;
+                    if strcmp(cname.tok, sym_name) {
+                        found_idx = i;
+                    }
+                }
+            }
+        }
+        if found_idx >= 0 {
+            rct: *Concrete_Type = find_underlying_type(ret_type);
+            match rc := rct {
+                Type_Builtin => {},
+                Type_Custom => {
+                    rname: *Token = rc.name;
+                    if strcmp(rname.tok, sym_name) {
+                        concrete_arg: *Variable_Decl_Node = &new_proc_type.args[found_idx];
+                        concrete_type: *Type = deep_copy_type(&concrete_arg.var_type);
+                        replace_underlying_type(ret_type, concrete_type);
+                    }
+                }
+            }
+        }
+    }
+}
+
 // this is for adding the typed procs for generics
 create_new_typed_proc: proc(
     s: *State, 
@@ -639,6 +701,7 @@ create_new_typed_proc: proc(
     memcpy(new_proc_decl, proc_decl, sizeof(Variable_Decl_Node));
     new_proc_decl_type: *Type = &new_proc_decl.var_type;
     generic_type_symbols: [+]*Token;
+    orig_args: [+]Variable_Decl_Node = 0;
     new_proc_type: *Type_Proc = 0;
     // we need to just copy the shit first
     match pt := proc_decl_type {
@@ -651,6 +714,7 @@ create_new_typed_proc: proc(
                 Type_Proc => { 
                     new_pt.is_generic = false;
                     generic_type_symbols = pt.generic_type_symbols; // shared, read-only
+                    orig_args = pt.args;
 
                     // fresh args array, each arg owns its var_type (incl. inner *Type)
                     new_pt.args = array_new(Variable_Decl_Node);
@@ -712,11 +776,11 @@ create_new_typed_proc: proc(
     new_name: *Token = new_proc_type.new_name;
     new_name.tok = derive_generic_proc_name(s, new_name.tok, new_proc_type.args, generic_type_symbols, call);
     substitute_generic_arg_types(s, new_proc_type.args, generic_type_symbols, call);
+    substitute_generic_return_type(new_proc_type, orig_args, generic_type_symbols);
     new_proc_type.new_name = new_name;
     new_proc_decl.symbol = new_name;
     tmp: string = new_name.tok;
     ret: *string = &new_name.tok;
-    printf("generic_proc: %s\n".ptr, tmp.ptr);
 
     // todo("handle generic types", #FILE, #LINE);
 
@@ -884,6 +948,160 @@ handle_generic_procs: proc(s: *State, proc_decl: *Variable_Decl_Node, call: *Cal
     unreachable("Should not be called with non Proc types", #FILE, #LINE);
 }
 
+
+// --- Member access chain analysis ---
+// Type of a member field on a struct/choice value, or 0 if unknown.
+lookup_field_type: proc(s: *State, base: *Type, field_name: *Token) -> *Type {
+    if base == 0 {
+        return 0;
+    }
+    match t := base {
+        Type_Custom => {
+            def: *Type = lookup_type(s, t.name);
+            if def != 0 {
+                match d := def {
+                    Type_Custom_Decl => {
+                        fields: [+]Field = d.fields;
+                        for i: i32 = 0; i < array_size(fields); i = i + 1 {
+                            f: *Field = &fields[i];
+                            fn: *Token = f.name;
+                            if strcmp(fn.tok, field_name.tok) {
+                                return &f.type_name;
+                            }
+                        }
+                        return 0;
+                    },
+                    Type_Builtin => {},
+                    Type_Pointer => {},
+                    Type_Proc => {},
+                    Type_Array => {},
+                    Type_Dynamic_Array => {},
+                    Type_Choice => {},
+                    Type_Custom => {},
+                    Type_Unknown => {}
+                }
+            }
+            return 0;
+        },
+        Type_Builtin => {
+            if t.kind == TYPE_STRING {
+                // string is { length: u32, ptr: *u8 } but these synthetic
+                // field types are only used for deref decisions, which never
+                // need pointer indirection after a string field.
+                return 0;
+            }
+            return 0;
+        },
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Unknown => {}
+    }
+    return 0;
+}
+
+// Returns type after indexing into `base` (pointer/array/dynamic array), or 0.
+index_result_type: proc(base: *Type) -> *Type {
+    if base == 0 {
+        return 0;
+    }
+    match t := base {
+        Type_Pointer => { return t.inner; },
+        Type_Array => { return t.array_type; },
+        Type_Dynamic_Array => { return t.array_type; },
+        Type_Builtin => {},
+        Type_Proc => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return 0;
+}
+
+// For a right-associated access chain, resolve a selector (a field name,
+// possibly indexed) against the current base type and analyze any index
+// expressions. Returns the resulting type.
+analyze_access_selector: proc(s: *State, sel: *Expression, cur_type: *Type) -> *Type {
+    match e := sel {
+        Variable_Node => {
+            return lookup_field_type(s, cur_type, e.symbol);
+        },
+        Unary_Node => {
+            if e.op == OP_ARRAY_INDEX {
+                field_type: *Type = analyze_access_selector(s, e.base, cur_type);
+                match_expression(s, e.expr);
+                return index_result_type(field_type);
+            }
+            match_expression(s, sel);
+            return 0;
+        },
+        Binary_Node => {
+            match_expression(s, sel);
+            return 0;
+        },
+        Number_Node => { return 0; },
+        Call_Node => {
+            return match_expression(s, sel);
+        },
+        String_Literal => { return 0; },
+        Struct_Init_Node => { match_expression(s, sel); return 0; },
+        Array_Literal => { match_expression(s, sel); return 0; }
+    }
+    return 0;
+}
+
+// Handle the right-hand side of an OP_ACCESS node, marking inner access nodes
+// with needs_ptr_deref based on the actual type flowing through the chain.
+analyze_access_rhs: proc(s: *State, rhs: *Expression, cur_type: *Type) -> *Type {
+    match r := rhs {
+        Variable_Node => {
+            return lookup_field_type(s, cur_type, r.symbol);
+        },
+        Unary_Node => {
+            if r.op == OP_ARRAY_INDEX {
+                return analyze_access_selector(s, rhs, cur_type);
+            }
+            match_expression(s, rhs);
+            return 0;
+        },
+        Binary_Node => {
+            if r.op == OP_ACCESS {
+                next_type: *Type = analyze_access_selector(s, r.lhs, cur_type);
+                if next_type == 0 {
+                    match_expression(s, r.rhs);
+                    return 0;
+                }
+                match nt := next_type {
+                    Type_Pointer => {
+                        r.needs_ptr_deref = true;
+                        return analyze_access_rhs(s, r.rhs, nt.inner);
+                    },
+                    Type_Builtin => { return analyze_access_rhs(s, r.rhs, next_type); },
+                    Type_Proc => { return analyze_access_rhs(s, r.rhs, next_type); },
+                    Type_Array => { return analyze_access_rhs(s, r.rhs, next_type); },
+                    Type_Dynamic_Array => { return analyze_access_rhs(s, r.rhs, next_type); },
+                    Type_Choice => { return analyze_access_rhs(s, r.rhs, next_type); },
+                    Type_Custom_Decl => { return analyze_access_rhs(s, r.rhs, next_type); },
+                    Type_Custom => { return analyze_access_rhs(s, r.rhs, next_type); },
+                    Type_Unknown => { return analyze_access_rhs(s, r.rhs, next_type); }
+                }
+            }
+            match_expression(s, rhs);
+            return 0;
+        },
+        Number_Node => { return 0; },
+        Call_Node => { return match_expression(s, rhs); },
+        String_Literal => { return 0; },
+        Struct_Init_Node => { match_expression(s, rhs); return 0; },
+        Array_Literal => { match_expression(s, rhs); return 0; }
+    }
+    return 0;
+}
+
 match_expression: proc(s: *State, _expr: *Expression) -> *Type {
     // TODO/NOTE: Have to do this because of bug
     expr: *Expression = _expr;
@@ -897,18 +1115,25 @@ match_expression: proc(s: *State, _expr: *Expression) -> *Type {
             // res: bool = check_types(lhs_type, rhs_type);
             // handling the ptr deref for member access
             lhs_type: *Type = match_expression(s, e.lhs);
-            if e.op == OP_ACCESS && lhs_type != 0 {
-                match bt := lhs_type {
-                    Type_Pointer => { e.needs_ptr_deref = true; },
-                    Type_Builtin => {},
-                    Type_Proc => {},
-                    Type_Array => {},
-                    Type_Dynamic_Array => {},
-                    Type_Choice => {},
-                    Type_Custom_Decl => {},
-                    Type_Custom => {},
-                    Type_Unknown => {},
+            if e.op == OP_ACCESS {
+                base_type: *Type = lhs_type;
+                if lhs_type != 0 {
+                    match bt := lhs_type {
+                        Type_Pointer => {
+                            e.needs_ptr_deref = true;
+                            base_type = bt.inner;
+                        },
+                        Type_Builtin => {},
+                        Type_Proc => {},
+                        Type_Array => {},
+                        Type_Dynamic_Array => {},
+                        Type_Choice => {},
+                        Type_Custom_Decl => {},
+                        Type_Custom => {},
+                        Type_Unknown => {},
+                    }
                 }
+                return analyze_access_rhs(s, e.rhs, base_type);
             }
             match_expression(s, e.rhs);
             return 0;
@@ -996,6 +1221,10 @@ match_expression: proc(s: *State, _expr: *Expression) -> *Type {
             } else if e.op == OP_CAST {
                 // TODO: handle static analysis for when casting occurs
                 // todo("unhandled changing the type of the expression (a.k.a. casting)", #FILE, #LINE);
+            } else if e.op == OP_ARRAY_INDEX {
+                base_type: *Type = match_expression(s, e.base);
+                match_expression(s, e.expr);
+                return index_result_type(base_type);
             }
             return match_expression(s, e.base);
         },
@@ -1019,8 +1248,11 @@ match_expression: proc(s: *State, _expr: *Expression) -> *Type {
                     // We do nothing in this case because
                     // codegen will correctly spit this out 
                     // TODO: make the error messages better, more detailed etc
-                    assert(array_size(e.exprs) == array_size(t.fields), 
-                        "struct initializer must match the number of fields in the struct definition", 
+                    // C zero-initializes omitted trailing fields, so partial
+                    // struct initializers are allowed (they are used throughout
+                    // the compiler for optional pointer fields).
+                    assert(array_size(e.exprs) <= array_size(t.fields), 
+                        "too many expressions in struct initializer", 
                         #FILE, 
                         #LINE
                     );
@@ -1028,17 +1260,20 @@ match_expression: proc(s: *State, _expr: *Expression) -> *Type {
                 Type_Custom => {},
                 Type_Unknown => {},
             }
+            for i: i32 = 0; i < array_size(e.exprs); i = i + 1 {
+                expr: *Expression = &e.exprs[i];
+                match_expression(s, expr);
+            }
             ret: *Type = construct_type_custom(e.name); 
             return ret;
             //todo("", #FILE, #LINE);
         },
         Array_Literal => { 
-            // NOTE: this is done in the var declaration instead
-            // elements: [+]Expression = e.elements;
-            // for i: i32 = 0; i < array_size(elements); i = i + 1 {
-            //     expr: *Expression = &elements[i];
-            //     match_expression(s, expr);
-            // }
+            elements: [+]Expression = e.elements;
+            for i: i32 = 0; i < array_size(elements); i = i + 1 {
+                expr: *Expression = &elements[i];
+                match_expression(s, expr);
+            }
         },
     } 
 }
@@ -1116,7 +1351,7 @@ sa_walk_var_decl: proc(s: *State, v: *Variable_Decl_Node) {
             // inference
             resolved_type: *Type = match_expression(s, v.rhs);
             if resolved_type == 0 {
-                panic("Type inference failed", #FILE, #LINE);
+                compile_error(v.symbol, "Type inference failed", #FILE, #LINE);
             }
             t.resolved = true;
             t.type_ = resolved_type;
@@ -1434,7 +1669,11 @@ sa_walk_statement: proc(s: *State, statement_: *Statement) {
         Decl_Node => { 
             sa_walk_decl(s, st);
         },
-        Return_Node => {},
+        Return_Node => {
+            if st.expr != 0 {
+                match_expression(s, st.expr);
+            }
+        },
         Continue_Node => {},
         Break_Node => {},
         Reserve_Statement => { 
@@ -1528,7 +1767,9 @@ sa_walk_expression_statement_with_block: proc(s: *State, es: *Expression_Stateme
 
             // TODO: better error message probably (do we even need this?)
             assert(choice_type != 0 && subject_type_def != 0, "", #FILE, #LINE);
-            assert(array_size(eswb.blocks) == array_size(choice_type.fields), "", #FILE, #LINE);
+            if array_size(eswb.blocks) != array_size(choice_type.fields) {
+                compile_error(eswb.token, "match arms do not match choice type fields", #FILE, #LINE);
+            }
 
             // TODO: this needs to be changed once we introduce the "_" in match blocks
             if array_size(eswb.fields) != array_size(choice_type.fields) {
@@ -1652,8 +1893,12 @@ sa_walk_block: proc(s: *State, block: *Block_Node) {
                 sa_walk_decl(s, st); 
             },
             Return_Node => {
-                // do nothing (for now)
+                if st.expr != 0 {
+                    match_expression(s, st.expr);
+                }
             },
+            Continue_Node => {},
+            Break_Node => {},
             Reserve_Statement => {
                 panic("Reserve_Statement should not be present in the blocknode during static analysis", #FILE, #LINE);
             }
@@ -1663,7 +1908,6 @@ sa_walk_block: proc(s: *State, block: *Block_Node) {
 }
 
 start_analysis: proc(ast: *Ast) {
-    printf("Starting Static Analysis...\n".ptr);
     s: State = State { 0, ast };
     sa_walk_block(&s, &ast.root_block);
 }

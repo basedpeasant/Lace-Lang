@@ -1,1 +1,8 @@
 /target
+/out
+/out.c
+/out_bootstrap
+/out_bootstrap_old
+/.opencode/
+__pycache__/
+*.pyc

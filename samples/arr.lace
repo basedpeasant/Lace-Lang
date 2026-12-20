@@ -1,0 +1,13 @@
+include "../lace/core.lace";
+
+main: proc() {
+    a: [+]i32;
+    b: i32 = 1;
+    array_append(a, b);
+    b = 2;
+    array_append(a, b);
+    b = 3;
+    array_append(a, b);
+    printf("size = %d, last = %d\n".ptr, array_size(a), a[array_size(a) - 1]);
+    array_free(a);
+}

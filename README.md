@@ -1,28 +1,27 @@
-# cel — a self-hosting compiler
+# lace — a self-hosting compiler
 
-**cel** is a statically-typed systems language that compiles to C. It is also a compiler written in itself, the Rust reference implementation bootstraps the cel compiler, which can then compile itself without Rust.
+**lace** is a statically-typed systems language that compiles to C99. The compiler is written in lace and reaches a self-hosting fixed point: compiling `lace/main.lace` with the previous compiler produces a compiler whose generated C is byte-identical to the next generation.
 
 ```
-cel         ->  out.c  ->  cc  ->  native binary
-(compiler)      (C99)             (your program)
+lace source (.lace) -> out.c (C99) -> cc -> native binary
 ```
 
-Right now, the compiler is partially self-hosted but this is expected to be completed soon as only a couple of features are left for the compiler to be able to fully compile itself. Once that happens the rust version of the compiler will be deprecated and may even be removed fom the codebase since it will no longer be needed, all work will continue in Cel.
+The long-term goal is a safe systems language with Ada-like checking (ranges, strong types, bounds checks, deterministic finalization) without a garbage collector or Rust-style lifetime syntax. The language is named after Ada Lovelace.
 
-## Features 
+## Features
 
-- **Self-hosting.** The cel compiler is written in cel. A Rust reference compiler (`src/`) compiles `cel/main.ce` into C, which `cc` turns into a binary. That binary can recompile `cel/main.ce` with no Rust involved.
-- **Minimal dependencies.** The compiler was built purely using the Rust standard library and `cc`, the generated C code targets C99 with `-fno-builtin`.
-- **Full pipeline.** Hand-written lexer, recursive-descent parser with precedence climbing, static analysis / type inference, and C code generation — all built from scratch.
-- **Real type system.** Primitives, pointers, fixed/dynamic arrays, structs, and **choice types** (tagged unions with exhaustive `match`). Short variable declarations with type inference (`x := expr`).
-- **Codegen to C.** Compiles to C99 instead of targeting assembly or an IR. Aiming to support seamless interop with C!
+- **Self-hosting.** The compiler in `lace/` compiles itself. A committed C seed (`bootstrap/lace.c`) is built with `cc`; no Rust compiler is needed for building or testing.
+- **Minimal dependencies.** The generated C targets C99 with `-fno-builtin`; tests use only Python's standard library.
+- **Full pipeline.** Hand-written lexer, recursive-descent parser with precedence climbing, static analysis / type inference, exhaustive `match` checking, and C code generation.
+- **Type system:** primitives, pointers, fixed/dynamic arrays, structs, choice types (tagged unions), generic procedures, default arguments, and short variable declarations with type inference.
+- **Codegen to C.** Compiles to readable C99 with FFI support via `@extern`.
 
 ## Examples
 
 Fibonacci:
 
 ```c
-include "core.ce";
+include "core.lace";
 
 fib: proc(n: i32) -> i32 {
     if n == 0 {
@@ -42,6 +41,8 @@ main: proc() {
 Structs, pointers, and type inference:
 
 ```c
+include "core.lace";
+
 Vec2: type struct {
     x: i32,
     y: i32,
@@ -54,7 +55,7 @@ main: proc() {
     d := &a;           // *i32, inferred
     e: i32 = d.*;      // pointer dereference
 
-    msg := "hello\n\0";
+    msg := "hello\n";
     printf(msg.ptr);   // strings are {length, ptr}
 }
 ```
@@ -62,6 +63,8 @@ main: proc() {
 Choice types (tagged unions) with `match`:
 
 ```c
+include "core.lace";
+
 Type_Builtin: type struct {
     kind: u8,
 }
@@ -73,8 +76,7 @@ Type: type choice {
     Type_Pointer,
 }
 
-print_type: proc(t: Type) {
-    // assigning the underlying t to t_
+print_type: proc(t: *Type) {
     match t_ := t {
         Type_Builtin => {
             printf("builtin\n".ptr);
@@ -87,7 +89,7 @@ print_type: proc(t: Type) {
 ```
 
 Extern FFI:
-- Support for linking with libc
+
 ```c
 write:  @extern proc(fd: i32, buf: *u8, count: i32) -> i32;
 exit:   @extern proc(code: i32);
@@ -97,38 +99,54 @@ calloc: @extern proc(n: u64, size: u64) -> void_ptr;
 ## Project layout
 
 ```
-src/       Rust reference compiler (lexer -> parser -> codegen)
-cel/       cel compiler written in cel (self-hosting target)
-samples/   example cel programs (fib, arrays, structs)
+lace/       Lace compiler written in Lace (primary target)
+bootstrap/  Committed C seed (lace.c) for bootstrapping with only a C compiler
+scripts/    bootstrap.sh — verifies the compiler self-hosting fixed point
+tests/      run.py program-level regression tests and cases/
+samples/    Example Lace programs
+src/        Frozen Rust reference compiler (historical; not used by bootstrap/tests)
 ```
 
-## Build
+## Build, bootstrap, and test
 
 ```sh
-# First build the Rust compiler
-cargo build --release
+# Verify the self-hosted fixed point using only cc:
+# bootstrap/lace.c -> seed -> stage1 -> stage2 -> stage3, assert stage2.c == stage3.c
+./scripts/bootstrap.sh
 
-# compile the cel compiler with itself (the bootstrap)
-./target/release/cel cel/main.ce    # produces `out` (the cel compiler)
-./out samples/hello.cel             # Compile cel program 
+# After changing lace/*.lace, refresh the committed C seed:
+./scripts/bootstrap.sh --update
+
+# Run program-level regression tests (builds the compiler from bootstrap/lace.c)
+python3 tests/run.py
+
+# Compile and run a sample by hand:
+cc -std=c99 -fno-builtin bootstrap/lace.c -o /tmp/lace-compiler
+/tmp/lace-compiler samples/fib.lace   # writes out.c and ./out in the current directory
+./out
 ```
 
 ## Status
 
-The cel compiler is **partially self-hosting** — it can parse and compile many programs but is still missing `match`, choice types, and dynamic array codegen (the features it needs to build itself).
+The compiler is **self-hosting**: `scripts/bootstrap.sh` verifies that stage 2 and stage 3 generated C are byte-identical. The Rust compiler in `src/` is frozen and no longer required; it is retained temporarily for reference.
 
-## language features
+The Ada-inspired safety model (checked ranges, strong types, bounds checks, `unsafe` boundaries, pools/finalization, contracts) is designed in `PLAN.md` / `AGENTS.md` but **not yet implemented**. Generated C still has C's unsafe behavior: unchecked array indexing, implicit numeric conversions, raw pointer dereferences, and unchecked arithmetic.
+
+### Language features
 
 | feature | status |
 |---------|--------|
-| primitives (`u8`–`u64`, `i8`–`i64`, `bool`, `string`) | done |
+| primitives (`u8`–`u64`, `i8`–`i64`, `bool`, `void_ptr`, `string`) | done |
 | pointers (`*T`, `&`, `.*`) | done |
-| fixed arrays (`[N]T`), dynamic arrays (`[+]T`) | done |
+| fixed arrays (`[N]T`), dynamic arrays (`[+]T`) | done (dynamic arrays via C runtime macros) |
 | structs | done |
 | choice types (tagged unions) | done |
-| exhaustive `match` | Rust done, cel wip |
-| `if`/`else`, `for`, `defer` | done |
+| exhaustive `match` | done |
+| generic procedures, default arguments | done for the bootstrap subset |
+| `if`/`else`, classic and while-style `for`, `continue`/`break` | done |
+| `defer` | not implemented in the self-hosted parser |
 | type inference (`x := expr`) | done |
-| `@extern` FFI, `@static` | done |
+| `@extern` FFI, `@static`, `@const` | done |
 | `include`, `#FILE`, `#LINE` | done |
 | slices (`[]T`) | planned |
+| generic structs | parse-only |

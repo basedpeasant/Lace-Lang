@@ -687,6 +687,13 @@ extract_type: proc(ast: *Ast) -> Type {
         if current_token.tt == TK_OPEN_CURLY {
             advance(ast);
             proc_block: Block_Node = create_block(ast, false, ast.current_scope, 0);
+            // Proc parameters live in the proc body's scope so static analysis
+            // and codegen can resolve them by name.
+            scopes_tmp: [+]Scope = ast.scopes;
+            proc_scope: *Scope = &scopes_tmp[proc_block.scope];
+            for arg_i: i32 = 0; arg_i < array_size(args); arg_i = arg_i + 1 {
+                array_append(proc_scope.map, args[arg_i]);
+            }
             proc_block_alloc = calloc(1, sizeof(Block_Node));
             memcpy(proc_block_alloc, &proc_block, sizeof(Block_Node));
             ast_match(ast, TK_CLOSE_CURLY, #FILE, #LINE);
@@ -836,7 +843,7 @@ extract_type: proc(ast: *Ast) -> Type {
             array_type_tmp: Type = extract_type(ast);
             array_type: *Type = calloc(1, sizeof(Type));
             memcpy(array_type, &array_type_tmp, sizeof(Type));
-            array: Type_Dynamic_Array = Type_Array{ array_type, array_new(Attribute) };
+            array: Type_Dynamic_Array = Type_Dynamic_Array{ array_type, array_new(Attribute) };
             ret: Type = Type{ array };
             return ret;
         } else if current_token.tt == TK_CLOSE_SQUARE {
@@ -2007,7 +2014,7 @@ print_expression: proc(expr_: *Expression, indentations: i32) {
             print_expression(e.base, indentations + 4);
         },
         Struct_Init_Node => {
-                //StructDeclaration(Some(Token { x: 23, y: 16, tok: "Vector2", tt: Word, filename: "hello.ce" })):
+                //StructDeclaration(Some(Token { x: 23, y: 16, tok: "Vector2", tt: Word, filename: "hello.lace" })):
                 //    Number: 1
                 //    Number: 2
             print_indentations(indentations);
@@ -2243,6 +2250,10 @@ print_expression_with_block: proc(expr_block_: *Expression_Statement_With_Block,
         },
         For_Node => {
             print_for(e_block, indentations);
+        },
+        Match_Node => {
+            print_indentations(indentations);
+            printf("Match (printing not implemented)\n".ptr);
         }
     }
 }
@@ -2281,7 +2292,16 @@ print_block: proc(block: *Block_Node, indentations: i32) {
                 } else {
                     print_expression(type_.expr, indentations + 6);
                 }
-            }
+            },
+            Continue_Node => {
+                print_indentations(indentations + 4);
+                printf("Continue\n".ptr);
+            },
+            Break_Node => {
+                print_indentations(indentations + 4);
+                printf("Break\n".ptr);
+            },
+            Reserve_Statement => {}
 		 }
 	}	
 	print_indentations(indentations);
@@ -2305,7 +2325,10 @@ print_ast: proc(root: Block_Node) {
 		 	},
             Return_Node => {
                 unreachable("There should not be returns at the top level scope", #FILE, #LINE);
-            }
+            },
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {}
 		 }
 	}	
 	
@@ -2468,7 +2491,6 @@ get_c_type: proc(type__: Type, safe: bool) -> string {
         },
         Type_Dynamic_Array => {
             array_type: string = get_c_type(t.array_type[0], safe);
-            printf("Thisis a test: %s:%d\n".ptr, array_type.ptr, safe);
             sb: String_Builder;
             sb_push_str(&sb, attributes_to_string(t.attributes));
             sb_push_str(&sb, array_type);

@@ -1,0 +1,138 @@
+# Lace Plan
+
+Status: living document. Check items off as they are completed. Decisions that
+need validation as the language/compiler grow are marked as checkboxes.
+
+## Priority 1 — Close the bootstrap (self-hosting first)
+
+Goal: the Lace-written compiler in `lace/` compiles itself to a working binary
+without the Rust compiler in the loop. No new safety features are started
+before this unless they are strictly required by the compiler source.
+
+### Missing compiler capabilities
+- [x] Audit `lace/*.lace` for every syntax/feature it uses and list unsupported
+      constructs in `lace/static_analysis.lace` and `lace/codegen.lace`.
+- [x] Finish `match` codegen and exhaustive-match handling.
+- [x] Finish choice type construction/tag handling (including initialization
+      currently relying on field order).
+- [x] Finish dynamic-array `[+]T` codegen needed by the compiler.
+- [x] Finish struct/pointer/array codegen paths used by `lace/`.
+- [x] Finish generic procedures/monomorphization and default arguments needed
+      by `core.lace` and compiler modules.
+- [x] Fix any remaining include/error-reporting gaps needed to compile
+      `lace/main.lace`.
+
+### Bootstrap validation
+- [x] Rust compiler compiles `lace/main.lace` to a stage-0 compiler binary.
+- [x] Stage-0 compiler compiles `lace/main.lace` to a stage-1 binary.
+- [x] Stage-1 compiler compiles `lace/main.lace` to a stage-2 binary.
+- [x] Stage-1 and stage-2 behave identically and generated C converges
+      (byte-identical: stage0/stage1/stage2 C all matched; `scripts/bootstrap.sh`
+      now verifies stage2.c == stage3.c from the committed seed).
+- [x] Add a scripted bootstrap/regression harness and run it in CI
+      (`scripts/bootstrap.sh`, `tests/run.py`, `.github/workflows/ci.yml`).
+- [x] Decide when to freeze/deprecate the Rust compiler (after fixed point):
+      frozen now; `bootstrap/lace.c` is the canonical seed and bootstrap/tests
+      no longer use Rust. `src/` retained temporarily only as reference.
+- [x] Remove or clearly mark `cel2/` as experimental (not present in the tree).
+
+## Priority 2 — Safety design decisions to validate before implementation
+
+These are the design choices for the Ada-like safety model. Each must be
+checked against real compiler code and the self-hosted parser/typechecker
+before committing to syntax or semantics.
+
+### Type system and checks
+- [ ] Range-subtype syntax and semantics (`type i32 range lo..hi`), including
+      whether bounds are inclusive, and how constants/negative values work.
+- [ ] Distinct-type syntax and conversion rules; which conversions are implicit
+      (ideally none between numeric/distinct types).
+- [ ] Modular/wrapping type semantics and operators.
+- [ ] Checked arithmetic rules: overflow, division/modulo by zero, shifts;
+      panic behavior and how checks interact with `u64`/`i64`.
+- [ ] Index types for arrays/slices and whether array bounds are in the type.
+- [ ] Slice representation and safety rules; relation to existing `[+]T`
+      dynamic arrays and `*T`.
+- [ ] Nullable vs non-null access types (`*T`, `?*T`, `Option[*T]`), and
+      interaction with `void_ptr`, `0`/null literals, and FFI.
+- [ ] Choice tag safety: no union access without matching, construction checks,
+      exhaustive `match`, behavior on corrupted/missing tags.
+- [ ] Definite-initialization and default-zero rules for locals, structs, and
+      arrays (revisit the existing array-zeroing note).
+- [ ] Whether immutable bindings are the default (`let`/plain binding) and how
+      mutability is written; impact on existing `lace/` code.
+- [ ] Format-string checking for `printf` vs replacing it with typed printing.
+
+### Memory model (no GC, no Rust borrow checking)
+- [ ] Storage-pool/access-type rules: pool ownership, scope/accessibility
+      rules for non-escaping safe references, and compile-time diagnostics.
+- [ ] Pools vs arenas naming/API (`pool_new`, `Pool(T)`, etc.) and how `defer`
+      and destructors interact with cleanup.
+- [ ] Generational handle semantics (`Handle(T)`) for shared/cyclic data,
+      including overhead and failure mode on stale handles.
+- [ ] Opt-in `Rc`/`Weak` support or rejection; decide whether cycles are
+      statically rejected or documented as a limitation.
+- [ ] What must remain accessible through `unsafe`: raw pointers, pointer
+      arithmetic, unchecked indexing, casts, `free`, inline FFI.
+- [ ] How much of `core.lace` (libc bindings, string/array helpers) moves behind
+      safe wrappers/`@extern` shims.
+- [ ] Deterministic finalization order and interaction with existing `defer`.
+
+### Contracts and verification
+- [ ] Contract syntax (`requires`/`ensures`), default argument handling, and
+      runtime-check policy in debug vs release builds.
+- [ ] How contracts interact with panics/exit codes and `#FILE`/`#LINE`.
+- [ ] Whether a SPARK-like static-analysis subset is pursued, and which
+      language subset it restricts.
+
+### Runtime and C lowering
+- [ ] Uniform panic/trap runtime in generated C; no C UB from safe constructs.
+- [ ] How bounds/range/overflow checks lower to C and are configured per build
+      profile.
+- [ ] Debug sanitizer flags (ASan/UBSan/stack protector) and allocator
+      poisoning/leak/double-free detection plan.
+- [ ] Safety-profile switches (`safe`/`unsafe` lint modes) and migration
+      warnings.
+
+## Priority 3 — Implement safety in the self-hosted compiler
+
+Order chosen to keep the bootstrap working at each step.
+
+### Phase A — Hardening and unsafe boundary
+- [ ] Add `unsafe` blocks/procedures and classify `@extern` calls/pointer ops
+      as unsafe.
+- [ ] Bounds checks for fixed arrays and dynamic arrays/slices.
+- [ ] Checked arithmetic and explicit checked casts.
+- [ ] Definite initialization analysis.
+- [ ] Panic runtime and debug build sanitizer flags.
+- [ ] Typed/checked formatting replacing untyped `printf` in safe code.
+
+### Phase B — Type-level data safety
+- [ ] Constrained range subtypes, distinct types, modular types.
+- [ ] Non-null `*T` + explicit nullable form; typed failure via
+      `Option`/`Result`/choice types.
+- [ ] Fat slices `[]T` with checked indexing/slicing and index types.
+- [ ] Immutable-by-default bindings.
+- [ ] Enforced exhaustive `match` and safe choice access.
+
+### Phase C — Deterministic memory and pools
+- [ ] Pool/allocator interface; grow `lace/memory.lace` into a debug allocator.
+- [ ] Destructors/finalization and scope-based cleanup replacing manual free
+      in safe code.
+- [ ] Accessibility/scope rules for non-null access types.
+- [ ] Arenas + generational handles for graphs/ASTs; port compiler data
+      structures to validate the design.
+- [ ] Decide and implement `Rc`/`Weak` (if retained).
+
+### Phase D — Contracts and confidence
+- [ ] `requires`/`ensures` runtime checking; optional proof subset.
+- [ ] Conformance tests for every runtime check and unsafe-boundary rejection.
+- [ ] Fuzz/sanitizer runs of the self-hosted compiler.
+- [ ] Re-bootstrap after every safety phase and confirm fixed point still holds.
+
+## Priority 4 — Cleanup and documentation
+- [x] Update `README.md` once self-hosting and safety semantics are decided.
+- [x] Keep `AGENTS.md` as the design overview; move only actionable/open
+      decisions into this file.
+- [x] Redirect old notes in `remaining_items.md` into this plan or close them
+      (file is not present; obsolete).

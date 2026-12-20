@@ -1,0 +1,15 @@
+include "../lace/core.lace";
+
+Vec2: type struct {
+    x: i32,
+    y: i32
+}
+
+main: proc() {
+    vecs: [+]Vec2;
+    tmp: Vec2 = Vec2{ 34, 35 };
+    array_append(vecs, tmp);
+    first: Vec2 = vecs[0];
+    printf("x: %d, y: %d\n".ptr, first.x, first.y);
+    array_free(vecs);
+}

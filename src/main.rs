@@ -5,7 +5,7 @@ mod tokenize;
 mod ast;
 mod codegen;
 
-const PROGRAM_NAME: &str = "cel";
+const PROGRAM_NAME: &str = "lace";
 
 fn read_src(filepath: &str) -> String {
     match fs::read_to_string(filepath) {

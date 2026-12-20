@@ -241,6 +241,8 @@ is_double_delim: proc(c: u8, p: u8) -> u8 {
         return true;
     } else if c == '|' && p == '|' {
         return true;
+    } else if c == '&' && p == '&' {
+        return true;
     } else if c == '=' && p == '>' {
         return true;
     } else if c == '>' && p == '>' {

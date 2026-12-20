@@ -1,15 +1,15 @@
-DEBUG_MODE: bool = true;
+DEBUG_MODE: bool = false;
 
-include "core.ce";
-include "tokenize.ce";
-include "ast.ce";
-include "static_analysis.ce";
-include "codegen.ce";
-include "error.ce";
+include "core.lace";
+include "tokenize.lace";
+include "ast.lace";
+include "static_analysis.lace";
+include "codegen.lace";
+include "error.lace";
 
 print_usage: proc(i: i32) {
 	// TODO: the i is a temp fix
-	PROGRAM_NAME: string = "cel";
+	PROGRAM_NAME: string = "lace";
     printf("Usage: %s FILENAME\n".ptr, PROGRAM_NAME.ptr);
 }
 
@@ -26,8 +26,6 @@ main: proc(argc: i32, argv: **u8) {
 	//print_tokens(expanded);
 	ast: Ast = ast_start(expanded);
     start_analysis(&ast);
-	printf("Exiting...\n".ptr);
-
     codegen_start(&ast);
 
 	array_free(expanded);
