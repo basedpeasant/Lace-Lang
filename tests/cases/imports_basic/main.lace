@@ -1,0 +1,13 @@
+import util;
+import "lib/math.lace";
+
+main: proc() {
+    util.hello();
+    println("answer=", util.ANSWER);
+    p: util.Point = util.Point{ 3, 4 };
+    println(p.x, ",", p.y);
+    b: util.Box[string] = util.Box[string]{ "boxed" };
+    println(b.value);
+    println("add=", math.add(2, 5), " double=", math.double(6));
+    println(util.helper(), " ", math.helper());
+}

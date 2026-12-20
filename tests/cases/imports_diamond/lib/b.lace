@@ -1,0 +1,5 @@
+import "c.lace";
+
+b_value: proc() -> i32 {
+    return c.bump(2);
+}

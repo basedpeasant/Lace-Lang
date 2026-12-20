@@ -1,5 +1,3 @@
-include "core.lace";
-
 count_args: proc(args: ...) -> i32 {
     return array_size(args);
 }

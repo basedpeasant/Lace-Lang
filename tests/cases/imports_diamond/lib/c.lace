@@ -1,0 +1,5 @@
+BASE: i32 = 100;
+
+bump: proc(x: i32) -> i32 {
+    return x + BASE;
+}

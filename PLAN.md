@@ -49,8 +49,10 @@ before adding safety checks. Keep the bootstrap fixed point green throughout.
       arguments (comma-separated values formatted by type, no format string);
       buffer output in `String_Builder` and migrate compiler diagnostics/panics
       off `printf` to typed printing.
-- [ ] Proper `import` / module system (namespacing, load-once, cycles,
-      codegen symbol mangling).
+- [x] Proper `import` / module system: `import foo;`, relative path imports,
+      selective `import foo: bar, baz;`, implicit core prelude, load-once
+      canonical paths, acyclic graph errors, per-module C name mangling.
+      (Aliases, visibility modifiers and std search-path configuration later.)
 - [x] Generic structs (instantiation syntax, monomorphization, nested/pointer
       uses, tests) and generic procedures using/accepting generic structs.
       (Explicit type arguments required; generic choices not supported yet.)

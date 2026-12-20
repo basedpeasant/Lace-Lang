@@ -1,0 +1,1138 @@
+// Module/import loader for user programs.
+//
+// The compiler's own modules still use textual include. For user programs we
+// load the import graph, rewrite module-qualified and imported names to unique
+// C-safe identifiers, and concatenate the rewritten token streams in dependency
+// order so the existing parser/static-analysis/codegen can process one flat
+// program.
+
+Import_Decl: type struct {
+    import_tok: *Token,
+    raw_name: string,
+    is_path: bool,
+    has_selection: bool,
+    selected: [+]string,
+    namespace: string,
+    target_module: i32
+}
+
+Module_Record: type struct {
+    path: string,
+    prefix: string,
+    is_core: bool,
+    status: i32,
+    tokens: [+]Token,
+    imports: [+]Import_Decl,
+    value_exports: [+]string,
+    type_exports: [+]string,
+    extern_values: [+]string
+}
+
+Module_State: type struct {
+    modules: [+]Module_Record,
+    order: [+]i32,
+    visited: [+]i32,
+    core_index: i32,
+    root_index: i32
+}
+
+Stripped_Imports: type struct {
+    tokens: [+]Token,
+    imports: [+]Import_Decl
+}
+
+Name_Mapping: type struct {
+    old_name: string,
+    new_name: string
+}
+
+Rewrite_Context: type struct {
+    ast: *Ast,
+    prefix: string,
+    is_core: bool,
+    is_root: bool,
+    own_values: [+]string,
+    own_types: [+]string,
+    selected_values: [+]Name_Mapping,
+    selected_types: [+]Name_Mapping,
+    core_values: [+]string,
+    core_types: [+]string,
+    extern_values: [+]string,
+    core_extern_values: [+]string
+}
+
+is_ident_char: proc(c: u8) -> bool {
+    if c >= 'a' && c <= 'z' {
+        return true;
+    }
+    if c >= 'A' && c <= 'Z' {
+        return true;
+    }
+    if c >= '0' && c <= '9' {
+        return true;
+    }
+    if c == '_' {
+        return true;
+    }
+    return false;
+}
+
+module_prefix_from_path: proc(path: string) -> string {
+    sb: String_Builder;
+    sb_push_str(&sb, "__lace_m_");
+    for i: i32 = 0; i < path.length; i = i + 1 {
+        c: u8 = path.ptr[i];
+        if is_ident_char(c) {
+            sb_push(&sb, c);
+        } else {
+            sb_push(&sb, '_');
+        }
+    }
+    sb_push_str(&sb, "__");
+    ret: string = sb_to_string(&sb);
+    sb_free(&sb);
+    return ret;
+}
+
+path_dirname: proc(path: string) -> string {
+    last: i32 = 0 - 1;
+    for i: i32 = 0; i < path.length; i = i + 1 {
+        if path.ptr[i] == '/' {
+            last = i;
+        }
+    }
+    if last < 0 {
+        return "";
+    }
+    if last == 0 {
+        return "/";
+    }
+    ret: string = string{ last, path.ptr };
+    return ret;
+}
+
+path_basename: proc(path: string) -> string {
+    start: i32 = 0;
+    for i: i32 = 0; i < path.length; i = i + 1 {
+        if path.ptr[i] == '/' {
+            start = i + 1;
+        }
+    }
+    ret: string = string{ path.length - start, path.ptr + start };
+    return ret;
+}
+
+path_stem: proc(path: string) -> string {
+    base: string = path_basename(path);
+    dot: i32 = 0 - 1;
+    for i: i32 = 0; i < base.length; i = i + 1 {
+        if base.ptr[i] == '.' {
+            dot = i;
+        }
+    }
+    if dot > 0 {
+        ret: string = string{ dot, base.ptr };
+        return ret;
+    }
+    return base;
+}
+
+join_paths: proc(dir: string, name: string) -> string {
+    if name.length > 0 && name.ptr[0] == '/' {
+        return name;
+    }
+    if dir.length == 0 {
+        return name;
+    }
+    sb: String_Builder;
+    sb_push_str(&sb, dir);
+    if dir.ptr[dir.length - 1] != '/' {
+        sb_push(&sb, '/');
+    }
+    sb_push_str(&sb, name);
+    ret: string = sb_to_string(&sb);
+    sb_free(&sb);
+    return ret;
+}
+
+normalize_module_path: proc(path: string) -> string {
+    is_abs: bool = false;
+    if path.length > 0 && path.ptr[0] == '/' {
+        is_abs = true;
+    }
+    parts: [+]string = array_new(string);
+    i: i32 = 0;
+    for i < path.length {
+        for i < path.length && path.ptr[i] == '/' {
+            i = i + 1;
+        }
+        start: i32 = i;
+        for i < path.length && path.ptr[i] != '/' {
+            i = i + 1;
+        }
+        if i > start {
+            comp: string = string{ i - start, path.ptr + start };
+            if strcmp(comp, ".") {
+                // skip
+            } else if strcmp(comp, "..") {
+                sz: i32 = array_size(parts);
+                if sz > 0 {
+                    array_resize(parts, sz - 1);
+                }
+            } else {
+                array_append(parts, comp);
+            }
+        }
+    }
+    sb: String_Builder;
+    if is_abs {
+        sb_push(&sb, '/');
+    }
+    for j: i32 = 0; j < array_size(parts); j = j + 1 {
+        if j > 0 {
+            sb_push(&sb, '/');
+        }
+        part: string = parts[j];
+        sb_push_str(&sb, part);
+    }
+    ret: string = sb_to_string(&sb);
+    array_free(parts);
+    sb_free(&sb);
+    return ret;
+}
+
+file_exists: proc(path: string) -> bool {
+    fd: i32 = open(path.ptr, O_RDONLY, 0);
+    if fd < 0 {
+        return false;
+    }
+    close(fd);
+    return true;
+}
+
+resolve_bare_module_path: proc(name: string) -> string {
+    roots: [5]string = [ ".", "lace", "std", "stdlib", "lib" ];
+    for i: i32 = 0; i < 5; i = i + 1 {
+        root_dir: string = roots[i];
+        sb: String_Builder;
+        if !strcmp(root_dir, ".") {
+            sb_push_str(&sb, root_dir);
+            sb_push(&sb, '/');
+        }
+        sb_push_str(&sb, name);
+        sb_push_str(&sb, ".lace");
+        cand: string = sb_to_string(&sb);
+        sb_free(&sb);
+        if file_exists(cand) {
+            return normalize_module_path(cand);
+        }
+    }
+    return "";
+}
+
+close_brace: proc() -> u8 {
+    close_c: u8 = '}';
+    return close_c;
+}
+
+strip_imports: proc(tokens: [+]Token, filename: string) -> Stripped_Imports {
+    out_tokens: [+]Token = array_new(Token);
+    imports: [+]Import_Decl = array_new(Import_Decl);
+    brace_depth: i32 = 0;
+    paren_depth: i32 = 0;
+    square_depth: i32 = 0;
+    i: i32 = 0;
+    len: i32 = array_size(tokens);
+    for i < len {
+        tok: Token = tokens[i];
+        if brace_depth == 0 && paren_depth == 0 && square_depth == 0 && tok.tt == TK_IMPORT {
+            tok_ptr: *Token = &(tokens[i]);
+            i = i + 1;
+            if i >= len {
+                compile_error(tok_ptr, "Unexpected end of file in import", #FILE, #LINE);
+            }
+            decl: Import_Decl = Import_Decl{ tok_ptr, "", false, false, array_new(string), "", 0 - 1 };
+            current: Token = tokens[i];
+            if current.tt == TK_DOUBLE_QUOTE {
+                decl.raw_name = current.tok;
+                decl.is_path = true;
+                decl.namespace = path_stem(current.tok);
+                i = i + 1;
+            } else if current.tt == TK_WORD {
+                decl.raw_name = current.tok;
+                decl.is_path = false;
+                decl.namespace = current.tok;
+                i = i + 1;
+            } else {
+                compile_error(tok_ptr, "Expected module name or path after import", #FILE, #LINE);
+            }
+            if i >= len {
+                compile_error(tok_ptr, "Unexpected end of file in import", #FILE, #LINE);
+            }
+            current = tokens[i];
+            if current.tt == TK_COLON {
+                decl.has_selection = true;
+                decl.namespace = "";
+                i = i + 1;
+                for true {
+                    if i >= len {
+                        compile_error(tok_ptr, "Unexpected end of file in import", #FILE, #LINE);
+                    }
+                    sel_tok: Token = tokens[i];
+                    if sel_tok.tt != TK_WORD {
+                        compile_error(tok_ptr, "Expected a symbol name in selective import", #FILE, #LINE);
+                    }
+                    array_append(decl.selected, sel_tok.tok);
+                    i = i + 1;
+                    if i >= len {
+                        compile_error(tok_ptr, "Expected ';' after import", #FILE, #LINE);
+                    }
+                    next_tok: Token = tokens[i];
+                    if next_tok.tt == TK_COMMA {
+                        i = i + 1;
+                    } else if next_tok.tt == TK_SEMICOLON {
+                        i = i + 1;
+                        break;
+                    } else {
+                        compile_error(tok_ptr, "Expected ',' or ';' in selective import", #FILE, #LINE);
+                    }
+                }
+            } else if current.tt == TK_SEMICOLON {
+                i = i + 1;
+            } else {
+                compile_error(tok_ptr, "Expected ';' or ':' after import module name", #FILE, #LINE);
+            }
+            array_append(imports, decl);
+        } else {
+            if tok.tt == TK_OPEN_CURLY {
+                brace_depth = brace_depth + 1;
+            } else if tok.tt == TK_CLOSE_CURLY {
+                brace_depth = brace_depth - 1;
+            } else if tok.tt == TK_OPEN_PAREN {
+                paren_depth = paren_depth + 1;
+            } else if tok.tt == TK_CLOSE_PAREN {
+                paren_depth = paren_depth - 1;
+            } else if tok.tt == TK_OPEN_SQUARE {
+                square_depth = square_depth + 1;
+            } else if tok.tt == TK_CLOSE_SQUARE {
+                square_depth = square_depth - 1;
+            }
+            array_append(out_tokens, tok);
+            i = i + 1;
+        }
+    }
+    ret: Stripped_Imports = Stripped_Imports{ out_tokens, imports };
+    return ret;
+}
+
+find_module_by_path: proc(state: *Module_State, path: string) -> i32 {
+    for i: i32 = 0; i < array_size(state.modules); i = i + 1 {
+        mod_path: string = state.modules[i].path;
+        if strcmp(mod_path, path) {
+            return i;
+        }
+    }
+    return 0 - 1;
+}
+
+load_module: proc(state: *Module_State, path_in: string, import_tok: *Token, is_core: bool) -> i32 {
+    path: string = normalize_module_path(path_in);
+    existing: i32 = find_module_by_path(state, path);
+    if existing >= 0 {
+        status: i32 = state.modules[existing].status;
+        if status == 0 {
+            compile_error(import_tok, "Import cycle detected", #FILE, #LINE);
+        }
+        return existing;
+    }
+    if !file_exists(path) {
+        compile_error(import_tok, "Could not find module file", #FILE, #LINE);
+    }
+    src: string = read_file_to_string(path);
+    register_source(path, src);
+    tokens: [+]Token = tokenize(&src, path);
+    stripped: Stripped_Imports = strip_imports(tokens, path);
+    prefix: string = module_prefix_from_path(path);
+    if is_core {
+        prefix = "core__";
+    }
+    rec: Module_Record = Module_Record{
+        path, prefix, is_core, 0, stripped.tokens, stripped.imports,
+        array_new(string), array_new(string), array_new(string)
+    };
+    idx: i32 = array_size(state.modules);
+    array_append(state.modules, rec);
+
+    imp_count: i32 = array_size(state.modules[idx].imports);
+    for i: i32 = 0; i < imp_count; i = i + 1 {
+        imp_tok: *Token = state.modules[idx].imports[i].import_tok;
+        raw_name: string = state.modules[idx].imports[i].raw_name;
+        is_path: bool = state.modules[idx].imports[i].is_path;
+        target_path: string = "";
+        if is_path {
+            dir: string = path_dirname(path);
+            joined: string = join_paths(dir, raw_name);
+            target_path = normalize_module_path(joined);
+        } else {
+            target_path = resolve_bare_module_path(raw_name);
+            if target_path.length == 0 {
+                compile_error(imp_tok, "Could not find module", #FILE, #LINE);
+            }
+        }
+        target_is_core: bool = false;
+        if !is_path && strcmp(raw_name, "core") {
+            target_is_core = true;
+        }
+        target_idx: i32 = load_module(state, target_path, imp_tok, target_is_core);
+        state.modules[idx].imports[i].target_module = target_idx;
+    }
+    state.modules[idx].status = 1;
+    return idx;
+}
+
+topo_visit: proc(state: *Module_State, idx: i32) {
+    if state.visited[idx] != 0 {
+        return;
+    }
+    state.visited[idx] = 1;
+    count: i32 = array_size(state.modules[idx].imports);
+    for i: i32 = 0; i < count; i = i + 1 {
+        target: i32 = state.modules[idx].imports[i].target_module;
+        if target >= 0 {
+            topo_visit(state, target);
+        }
+    }
+    array_append(state.order, idx);
+}
+
+list_contains: proc(items: [+]string, name: string) -> bool {
+    for i: i32 = 0; i < array_size(items); i = i + 1 {
+        item: string = items[i];
+        if strcmp(item, name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+concat_name: proc(prefix: string, name: string) -> string {
+    sb: String_Builder;
+    sb_push_str(&sb, prefix);
+    sb_push_str(&sb, name);
+    ret: string = sb_to_string(&sb);
+    sb_free(&sb);
+    return ret;
+}
+
+mapping_find: proc(mappings: [+]Name_Mapping, name: string) -> string {
+    for i: i32 = 0; i < array_size(mappings); i = i + 1 {
+        m: Name_Mapping = mappings[i];
+        if strcmp(m.old_name, name) {
+            return m.new_name;
+        }
+    }
+    return "";
+}
+
+collect_exports: proc(state: *Module_State, idx: i32, ast: *Ast) {
+    val_exports: [+]string = array_new(string);
+    ext_exports: [+]string = array_new(string);
+    rb: *Block_Node = &ast.root_block;
+    for i: i32 = 0; i < array_size(rb.statements); i = i + 1 {
+        stmt: *Statement = &rb.statements[i];
+        match st := stmt {
+            Decl_Node => {
+                d_choice: *Decl_Node = st;
+                match d := d_choice {
+                    Variable_Decl_Node => {
+                        sym: *Token = d.symbol;
+                        sym_name: string = sym.tok;
+                        array_append(val_exports, sym_name);
+                        vt: *Type = &d.var_type;
+                        match td := vt {
+                            Type_Proc => {
+                                attrs: [+]Attribute = td.attributes;
+                                is_ext: bool = false;
+                                for ai: i32 = 0; ai < array_size(attrs); ai = ai + 1 {
+                                    attr: Attribute = attrs[ai];
+                                    if attr.kind == ATTRIBUTE_EXTERN {
+                                        is_ext = true;
+                                    }
+                                }
+                                if is_ext {
+                                    array_append(ext_exports, sym_name);
+                                }
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {}
+        }
+    }
+    type_exports: [+]string = array_new(string);
+    for i: i32 = 0; i < array_size(ast.types); i = i + 1 {
+        tp: *Type = &ast.types[i];
+        match t := tp {
+            Type_Custom_Decl => {
+                name_tok: *Token = t.name;
+                array_append(type_exports, name_tok.tok);
+            },
+            Type_Choice => {
+                name_tok: *Token = t.name;
+                array_append(type_exports, name_tok.tok);
+            },
+            Type_Builtin => {},
+            Type_Pointer => {},
+            Type_Proc => {},
+            Type_Array => {},
+            Type_Dynamic_Array => {},
+            Type_Custom => {},
+            Type_Unknown => {}
+        }
+    }
+    state.modules[idx].value_exports = val_exports;
+    state.modules[idx].type_exports = type_exports;
+    state.modules[idx].extern_values = ext_exports;
+}
+
+rewrite_qualified_tokens: proc(state: *Module_State, idx: i32) -> [+]Token {
+    tokens: [+]Token = state.modules[idx].tokens;
+    out: [+]Token = array_new(Token);
+    i: i32 = 0;
+    len: i32 = array_size(tokens);
+    for i < len {
+        tok: Token = tokens[i];
+        replaced: bool = false;
+        if tok.tt == TK_WORD && i + 2 < len {
+            dot_tok: Token = tokens[i + 1];
+            member_tok: Token = tokens[i + 2];
+            if dot_tok.tt == TK_DOT && member_tok.tt == TK_WORD {
+                target_prefix: string = "";
+                imports: [+]Import_Decl = state.modules[idx].imports;
+                for j: i32 = 0; j < array_size(imports); j = j + 1 {
+                    imp: Import_Decl = imports[j];
+                    if !(imp.has_selection) {
+                        ns: string = imp.namespace;
+                        if strcmp(ns, tok.tok) {
+                            target_mod: i32 = imp.target_module;
+                            target_prefix = state.modules[target_mod].prefix;
+                        }
+                    }
+                }
+                if target_prefix.length > 0 {
+                    target_mod_i: i32 = 0 - 1;
+                    imports2: [+]Import_Decl = state.modules[idx].imports;
+                    for j: i32 = 0; j < array_size(imports2); j = j + 1 {
+                        imp2: Import_Decl = imports2[j];
+                        if !(imp2.has_selection) {
+                            ns2: string = imp2.namespace;
+                            if strcmp(ns2, tok.tok) {
+                                target_mod_i = imp2.target_module;
+                            }
+                        }
+                    }
+                    member_name: string = member_tok.tok;
+                    new_name: string = member_name;
+                    if target_mod_i >= 0 {
+                        if !list_contains(state.modules[target_mod_i].extern_values, member_name) {
+                            new_name = concat_name(target_prefix, member_name);
+                        }
+                    } else {
+                        new_name = concat_name(target_prefix, member_name);
+                    }
+                    new_tok: Token = Token{ tok.x, tok.y, new_name, TK_WORD, tok.filename };
+                    array_append(out, new_tok);
+                    i = i + 3;
+                    replaced = true;
+                }
+            }
+        }
+        if !replaced {
+            array_append(out, tok);
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+validate_imports: proc(state: *Module_State, idx: i32) {
+    imports: [+]Import_Decl = state.modules[idx].imports;
+    for i: i32 = 0; i < array_size(imports); i = i + 1 {
+        imp: Import_Decl = imports[i];
+        if imp.has_selection {
+            target: i32 = imp.target_module;
+            val_exports: [+]string = state.modules[target].value_exports;
+            type_exports: [+]string = state.modules[target].type_exports;
+            for j: i32 = 0; j < array_size(imp.selected); j = j + 1 {
+                sel_name: string = imp.selected[j];
+                in_val: bool = list_contains(val_exports, sel_name);
+                in_type: bool = list_contains(type_exports, sel_name);
+                if !in_val && !in_type {
+                    compile_error(imp.import_tok, "Symbol not found in imported module", #FILE, #LINE);
+                }
+            }
+        }
+    }
+}
+
+rw_lookup_scope: proc(scopes: [+]Scope, start_scope: u32, name: string) -> i32 {
+    cur: u32 = start_scope;
+    for true {
+        scope: Scope = scopes[cur];
+        map: [+]Variable_Decl_Node = scope.map;
+        for i: i32 = 0; i < array_size(map); i = i + 1 {
+            vd: *Variable_Decl_Node = &map[i];
+            sym: *Token = vd.symbol;
+            if strcmp(sym.tok, name) {
+                return cur;
+            }
+        }
+        if cur == 0 {
+            return 0 - 1;
+        }
+        cur = scope.parent_scope;
+    }
+    return 0 - 1;
+}
+
+rw_type_name_token: proc(ctx: *Rewrite_Context, tok: *Token) {
+    name: string = tok.tok;
+    if strcmp(name, "string") {
+        return;
+    }
+    if list_contains(ctx.own_types, name) {
+        tok.tok = concat_name(ctx.prefix, name);
+        return;
+    }
+    mapped: string = mapping_find(ctx.selected_types, name);
+    if mapped.length > 0 {
+        tok.tok = mapped;
+        return;
+    }
+    if !(ctx.is_core) {
+        if list_contains(ctx.core_types, name) {
+            tok.tok = concat_name("core__", name);
+            return;
+        }
+    }
+}
+
+rw_value_token: proc(ctx: *Rewrite_Context, tok: *Token, scope: u32) {
+    name: string = tok.tok;
+    sid: i32 = rw_lookup_scope(ctx.ast.scopes, scope, name);
+    if sid == 0 {
+        if strcmp(name, "main") && ctx.is_root {
+            return;
+        }
+        if list_contains(ctx.extern_values, name) {
+            return;
+        }
+        if list_contains(ctx.own_values, name) {
+            tok.tok = concat_name(ctx.prefix, name);
+        }
+        return;
+    }
+    if sid > 0 {
+        return;
+    }
+    mapped: string = mapping_find(ctx.selected_values, name);
+    if mapped.length > 0 {
+        tok.tok = mapped;
+        return;
+    }
+    if !(ctx.is_core) {
+        if strcmp(name, "true") || strcmp(name, "false") {
+            return;
+        }
+        if list_contains(ctx.core_values, name) {
+            if list_contains(ctx.core_extern_values, name) {
+                return;
+            }
+            tok.tok = concat_name("core__", name);
+            return;
+        }
+    }
+}
+
+rw_type: proc(ctx: *Rewrite_Context, t: *Type) {
+    if t == 0 {
+        return;
+    }
+    match tt := t {
+        Type_Custom => {
+            rw_type_name_token(ctx, tt.name);
+        },
+        Type_Pointer => {
+            rw_type(ctx, tt.inner);
+        },
+        Type_Array => {
+            rw_type(ctx, tt.array_type);
+        },
+        Type_Dynamic_Array => {
+            rw_type(ctx, tt.array_type);
+        },
+        Type_Proc => {
+            args: [+]Variable_Decl_Node = tt.args;
+            for i: i32 = 0; i < array_size(args); i = i + 1 {
+                arg: *Variable_Decl_Node = &args[i];
+                arg_type: *Type = &arg.var_type;
+                rw_type(ctx, arg_type);
+            }
+            if tt.return_type != 0 {
+                rw_type(ctx, tt.return_type);
+            }
+        },
+        Type_Builtin => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Unknown => {}
+    }
+}
+
+rw_expr: proc(ctx: *Rewrite_Context, expr: *Expression, scope: u32) {
+    match e := expr {
+        Binary_Node => {
+            if e.op == OP_ACCESS {
+                rw_expr(ctx, e.lhs, scope);
+            } else {
+                rw_expr(ctx, e.lhs, scope);
+                rw_expr(ctx, e.rhs, scope);
+            }
+        },
+        Number_Node => {},
+        Variable_Node => {
+            rw_value_token(ctx, e.symbol, scope);
+        },
+        Call_Node => {
+            rw_value_token(ctx, e.name, scope);
+            for i: i32 = 0; i < array_size(e.args); i = i + 1 {
+                arg: *Expression = &e.args[i];
+                rw_expr(ctx, arg, scope);
+            }
+        },
+        String_Literal => {},
+        Unary_Node => {
+            rw_expr(ctx, e.base, scope);
+            if e.expr != 0 {
+                rw_expr(ctx, e.expr, scope);
+            }
+            if e.cast_to != 0 {
+                rw_type(ctx, e.cast_to);
+            }
+        },
+        Struct_Init_Node => {
+            rw_type_name_token(ctx, e.name);
+            for i: i32 = 0; i < array_size(e.exprs); i = i + 1 {
+                arg: *Expression = &e.exprs[i];
+                rw_expr(ctx, arg, scope);
+            }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < array_size(e.elements); i = i + 1 {
+                arg: *Expression = &e.elements[i];
+                rw_expr(ctx, arg, scope);
+            }
+        }
+    }
+}
+
+rw_type_proc_args: proc(ctx: *Rewrite_Context, pt: *Type_Proc) {
+    args: [+]Variable_Decl_Node = pt.args;
+    for i: i32 = 0; i < array_size(args); i = i + 1 {
+        arg: *Variable_Decl_Node = &args[i];
+        arg_type: *Type = &arg.var_type;
+        rw_type(ctx, arg_type);
+    }
+    if pt.return_type != 0 {
+        rw_type(ctx, pt.return_type);
+    }
+}
+
+rw_if_node: proc(ctx: *Rewrite_Context, node: *If_Node) {
+    if node.condition != 0 {
+        rw_expr(ctx, node.condition, node.block.scope);
+    }
+    rw_block(ctx, &node.block);
+    if node.next != 0 {
+        rw_if_node(ctx, node.next);
+    }
+}
+
+rw_block: proc(ctx: *Rewrite_Context, block: *Block_Node) {
+    for i: i32 = 0; i < array_size(block.statements); i = i + 1 {
+        stmt: *Statement = &block.statements[i];
+        rw_statement(ctx, stmt, block.scope);
+    }
+}
+
+rw_match_node: proc(ctx: *Rewrite_Context, node: *Match_Node, scope: u32) {
+    for i: i32 = 0; i < array_size(node.fields); i = i + 1 {
+        field: *Field = &node.fields[i];
+        arm_tok: *Token = field.name;
+        if arm_tok != 0 {
+            rw_type_name_token(ctx, arm_tok);
+        }
+    }
+    subj: *Variable_Decl_Node = node.subject;
+    if subj.rhs != 0 {
+        rw_expr(ctx, subj.rhs, scope);
+    }
+    for i: i32 = 0; i < array_size(node.blocks); i = i + 1 {
+        blk: *Block_Node = &node.blocks[i];
+        rw_block(ctx, blk);
+    }
+}
+
+rw_statement: proc(ctx: *Rewrite_Context, stmt: *Statement, scope: u32) {
+    match st := stmt {
+        Expression_Statement => {
+            es: *Expression_Statement = st;
+            match inner := es {
+                Expression => {
+                    rw_expr(ctx, inner, scope);
+                },
+                Expression_Statement_With_Block => {
+                    match wb := inner {
+                        If_Node => {
+                            rw_if_node(ctx, wb);
+                        },
+                        For_Node => {
+                            if wb.init != 0 {
+                                rw_statement(ctx, wb.init, scope);
+                            }
+                            if wb.is_classic_for {
+                                if wb.condition != 0 {
+                                    rw_expr(ctx, wb.condition, wb.block.scope);
+                                }
+                                if wb.post != 0 {
+                                    rw_expr(ctx, wb.post, wb.block.scope);
+                                }
+                            } else {
+                                if wb.condition != 0 {
+                                    rw_expr(ctx, wb.condition, scope);
+                                }
+                            }
+                            rw_block(ctx, &wb.block);
+                        },
+                        Match_Node => {
+                            rw_match_node(ctx, wb, scope);
+                        }
+                    }
+                }
+            }
+        },
+        Decl_Node => {
+            d_choice: *Decl_Node = st;
+            match d := d_choice {
+                Variable_Decl_Node => {
+                    vt: *Type = &d.var_type;
+                    match td := vt {
+                        Type_Proc => {
+                            rw_type_proc_args(ctx, td);
+                            if td.block != 0 {
+                                rw_block(ctx, td.block);
+                            }
+                        },
+                        Type_Builtin => {
+                            if d.rhs != 0 {
+                                rw_expr(ctx, d.rhs, scope);
+                            }
+                        },
+                        Type_Pointer => {
+                            rw_type(ctx, vt);
+                            if d.rhs != 0 {
+                                rw_expr(ctx, d.rhs, scope);
+                            }
+                        },
+                        Type_Array => {
+                            rw_type(ctx, vt);
+                            if d.rhs != 0 {
+                                rw_expr(ctx, d.rhs, scope);
+                            }
+                        },
+                        Type_Dynamic_Array => {
+                            rw_type(ctx, vt);
+                            if d.rhs != 0 {
+                                rw_expr(ctx, d.rhs, scope);
+                            }
+                        },
+                        Type_Choice => {
+                            rw_type(ctx, vt);
+                            if d.rhs != 0 {
+                                rw_expr(ctx, d.rhs, scope);
+                            }
+                        },
+                        Type_Custom_Decl => {
+                            rw_type(ctx, vt);
+                            if d.rhs != 0 {
+                                rw_expr(ctx, d.rhs, scope);
+                            }
+                        },
+                        Type_Custom => {
+                            rw_type(ctx, vt);
+                            if d.rhs != 0 {
+                                rw_expr(ctx, d.rhs, scope);
+                            }
+                        },
+                        Type_Unknown => {
+                            if d.rhs != 0 {
+                                rw_expr(ctx, d.rhs, scope);
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        Return_Node => {
+            if st.expr != 0 {
+                rw_expr(ctx, st.expr, scope);
+            }
+        },
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {}
+    }
+}
+
+rw_finish_names: proc(ctx: *Rewrite_Context, ast: *Ast) {
+    rb: *Block_Node = &ast.root_block;
+    for i: i32 = 0; i < array_size(rb.statements); i = i + 1 {
+        stmt: *Statement = &rb.statements[i];
+        match st := stmt {
+            Decl_Node => {
+                d_choice: *Decl_Node = st;
+                match d := d_choice {
+                    Variable_Decl_Node => {
+                        sym: *Token = d.symbol;
+                        old_name: string = sym.tok;
+                        skip_main: bool = false;
+                        if strcmp(old_name, "main") && ctx.is_root {
+                            skip_main = true;
+                        }
+                        if !skip_main && !list_contains(ctx.extern_values, old_name) {
+                            sym.tok = concat_name(ctx.prefix, old_name);
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {}
+        }
+    }
+    for i: i32 = 0; i < array_size(ast.types); i = i + 1 {
+        tp: *Type = &ast.types[i];
+        match t := tp {
+            Type_Custom_Decl => {
+                name_tok: *Token = t.name;
+                old_name: string = name_tok.tok;
+                if ctx.is_core && strcmp(old_name, "string") {
+                    // keep builtin string struct name
+                } else {
+                    name_tok.tok = concat_name(ctx.prefix, old_name);
+                }
+            },
+            Type_Choice => {
+                name_tok: *Token = t.name;
+                old_name: string = name_tok.tok;
+                name_tok.tok = concat_name(ctx.prefix, old_name);
+            },
+            Type_Builtin => {},
+            Type_Pointer => {},
+            Type_Proc => {},
+            Type_Array => {},
+            Type_Dynamic_Array => {},
+            Type_Custom => {},
+            Type_Unknown => {}
+        }
+    }
+}
+
+rewrite_module: proc(state: *Module_State, idx: i32, ast: *Ast) {
+    ctx: Rewrite_Context;
+    ctx.ast = ast;
+    ctx.prefix = state.modules[idx].prefix;
+    ctx.is_core = state.modules[idx].is_core;
+    ctx.is_root = idx == state.root_index;
+    ctx.own_values = state.modules[idx].value_exports;
+    ctx.own_types = state.modules[idx].type_exports;
+    ctx.selected_values = array_new(Name_Mapping);
+    ctx.selected_types = array_new(Name_Mapping);
+    core_idx: i32 = state.core_index;
+    ctx.core_values = state.modules[core_idx].value_exports;
+    ctx.core_types = state.modules[core_idx].type_exports;
+    ctx.extern_values = state.modules[idx].extern_values;
+    ctx.core_extern_values = state.modules[core_idx].extern_values;
+
+    imports: [+]Import_Decl = state.modules[idx].imports;
+    for i: i32 = 0; i < array_size(imports); i = i + 1 {
+        imp: Import_Decl = imports[i];
+        if imp.has_selection {
+            target: i32 = imp.target_module;
+            target_prefix: string = state.modules[target].prefix;
+            for j: i32 = 0; j < array_size(imp.selected); j = j + 1 {
+                sel_name: string = imp.selected[j];
+                new_name: string = concat_name(target_prefix, sel_name);
+                if list_contains(state.modules[target].extern_values, sel_name) {
+                    new_name = sel_name;
+                }
+                if list_contains(state.modules[target].value_exports, sel_name) {
+                    mapping: Name_Mapping = Name_Mapping{ sel_name, new_name };
+                    array_append(ctx.selected_values, mapping);
+                }
+                if list_contains(state.modules[target].type_exports, sel_name) {
+                    mapping: Name_Mapping = Name_Mapping{ sel_name, new_name };
+                    array_append(ctx.selected_types, mapping);
+                }
+            }
+        }
+    }
+
+    rw_block(&ctx, &ast.root_block);
+
+    for i: i32 = 0; i < array_size(ast.types); i = i + 1 {
+        tp: *Type = &ast.types[i];
+        match t := tp {
+            Type_Custom_Decl => {
+                fields: [+]Field = t.fields;
+                for j: i32 = 0; j < array_size(fields); j = j + 1 {
+                    f: *Field = &fields[j];
+                    ft: *Type = &f.type_name;
+                    rw_type(&ctx, ft);
+                }
+            },
+            Type_Choice => {
+                fields: [+]Field = t.fields;
+                for j: i32 = 0; j < array_size(fields); j = j + 1 {
+                    f: *Field = &fields[j];
+                    ft: *Type = &f.type_name;
+                    rw_type(&ctx, ft);
+                }
+            },
+            Type_Builtin => {},
+            Type_Pointer => {},
+            Type_Proc => {},
+            Type_Array => {},
+            Type_Dynamic_Array => {},
+            Type_Custom => {},
+            Type_Unknown => {}
+        }
+    }
+
+    for i: i32 = 0; i < array_size(ast.generic_requests); i = i + 1 {
+        req: *Generic_Type_Request = &ast.generic_requests[i];
+        base_tok: *Token = req.base_name;
+        rw_type_name_token(&ctx, base_tok);
+        req_args: [+]Type = req.args;
+        for j: i32 = 0; j < array_size(req_args); j = j + 1 {
+            arg_t: *Type = &req_args[j];
+            rw_type(&ctx, arg_t);
+        }
+    }
+
+    rw_finish_names(&ctx, ast);
+}
+
+tokens_have_include: proc(tokens: [+]Token) -> bool {
+    for i: i32 = 0; i < array_size(tokens); i = i + 1 {
+        tok: Token = tokens[i];
+        if tok.tt == TK_INCLUDE {
+            return true;
+        }
+    }
+    return false;
+}
+
+load_program_tokens: proc(filename: string) -> [+]Token {
+    // Legacy textual-include mode is used by the compiler's own source and by
+    // old-style files: no module rewriting or implicit core prelude.
+    probe_src: string = read_file_to_string(filename);
+    register_source(filename, probe_src);
+    probe_tokens: [+]Token = tokenize(&probe_src, filename);
+    if tokens_have_include(probe_tokens) {
+        expanded_legacy: [+]Token = expand_includes(probe_tokens, filename);
+        return expanded_legacy;
+    }
+
+    state: Module_State;
+    state.modules = array_new(Module_Record);
+    state.order = array_new(int);
+    state.visited = array_new(int);
+    state.core_index = 0 - 1;
+    state.root_index = 0 - 1;
+
+    core_tok_tmp: Token = create_token(0, 0, "core", "generated");
+    core_tok: *Token = calloc(1, sizeof(Token));
+    memcpy(core_tok, &core_tok_tmp, sizeof(Token));
+    core_path: string = resolve_bare_module_path("core");
+    if core_path.length == 0 {
+        compile_error(core_tok, "Could not find core.lace", #FILE, #LINE);
+    }
+    core_idx: i32 = load_module(&state, core_path, core_tok, true);
+    state.core_index = core_idx;
+
+    root_path: string = normalize_module_path(filename);
+    root_idx: i32 = core_idx;
+    if !strcmp(root_path, state.modules[core_idx].path) {
+        root_idx = load_module(&state, root_path, core_tok, false);
+    }
+    state.root_index = root_idx;
+
+    mod_count: i32 = array_size(state.modules);
+    for i: i32 = 0; i < mod_count; i = i + 1 {
+        array_append(state.visited, 0);
+    }
+    topo_visit(&state, core_idx);
+    if root_idx != core_idx {
+        topo_visit(&state, root_idx);
+    }
+
+    module_asts: [+]Ast = array_new(Ast);
+    module_ast_pos: [+]i32 = array_new(int);
+    for i: i32 = 0; i < mod_count; i = i + 1 {
+        array_append(module_ast_pos, 0 - 1);
+    }
+    for oi: i32 = 0; oi < array_size(state.order); oi = oi + 1 {
+        idx: i32 = state.order[oi];
+        processed: [+]Token = rewrite_qualified_tokens(&state, idx);
+        state.modules[idx].tokens = processed;
+        ast_m: Ast = ast_start(processed);
+        collect_exports(&state, idx, &ast_m);
+        pos: i32 = array_size(module_asts);
+        array_append(module_asts, ast_m);
+        module_ast_pos[idx] = pos;
+    }
+
+    for idx: i32 = 0; idx < mod_count; idx = idx + 1 {
+        validate_imports(&state, idx);
+        pos: i32 = module_ast_pos[idx];
+        ast_for_rewrite: Ast = module_asts[pos];
+        rewrite_module(&state, idx, &ast_for_rewrite);
+    }
+
+    result: [+]Token = array_new(Token);
+    for oi: i32 = 0; oi < array_size(state.order); oi = oi + 1 {
+        idx: i32 = state.order[oi];
+        pos: i32 = module_ast_pos[idx];
+        toks: [+]Token = module_asts[pos].tokens;
+        for j: i32 = 0; j < array_size(toks); j = j + 1 {
+            array_append(result, toks[j]);
+        }
+    }
+    return result;
+}

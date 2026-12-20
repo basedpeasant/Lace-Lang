@@ -1,5 +1,3 @@
-include "core.lace";
-
 Box: type struct[T] {
     value: T
 }

@@ -12,7 +12,7 @@ The long-term goal is a safe systems language with Ada-like checking (ranges, st
 
 - **Self-hosting.** The compiler in `lace/` compiles itself. A committed C seed (`bootstrap/lace.c`) is built with `cc`; no Rust compiler is needed for building or testing.
 - **Minimal dependencies.** The generated C targets C99 with `-fno-builtin`; tests use only Python's standard library.
-- **Full pipeline.** Hand-written lexer, recursive-descent parser with precedence climbing, static analysis / type inference, exhaustive `match` checking, and C code generation.
+- **Full pipeline.** Hand-written lexer, recursive-descent parser with precedence climbing, static analysis / type inference, exhaustive `match` checking, module/import loader, and C code generation.
 - **Type system:** primitives, pointers, fixed/dynamic arrays, structs, choice types (tagged unions), generic procedures and generic structs, default arguments, and short variable declarations with type inference.
 - **Codegen to C.** Compiles to readable C99 with FFI support via `@extern`.
 
@@ -21,8 +21,6 @@ The long-term goal is a safe systems language with Ada-like checking (ranges, st
 Fibonacci:
 
 ```c
-include "core.lace";
-
 fib: proc(n: i32) -> i32 {
     if n == 0 {
         return 0;
@@ -41,8 +39,6 @@ main: proc() {
 Structs, pointers, and type inference:
 
 ```c
-include "core.lace";
-
 Vec2: type struct {
     x: i32,
     y: i32,
@@ -63,8 +59,6 @@ main: proc() {
 Choice types (tagged unions) with `match`:
 
 ```c
-include "core.lace";
-
 Type_Builtin: type struct {
     kind: u8,
 }
@@ -149,6 +143,7 @@ The Ada-inspired safety model (checked ranges, strong types, bounds checks, `uns
 | `defer` | not implemented in the self-hosted parser |
 | type inference (`x := expr`) | done |
 | `@extern` FFI, `@static`, `@const` | done |
-| `include`, `#FILE`, `#LINE` | done |
+| `import` modules (namespace, relative path, selective, implicit `core`) | done |
+| `#FILE`, `#LINE` (legacy internal `include`) | done |
 | slices (`[]T`) | planned |
 | generic structs (monomorphized, nested, pointers/arrays/dynamic arrays) | done |

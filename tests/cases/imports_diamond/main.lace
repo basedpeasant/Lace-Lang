@@ -1,0 +1,7 @@
+import "lib/a.lace";
+import "lib/b.lace";
+import "lib/c.lace";
+
+main: proc() {
+    println("a=", a.a_value(), " b=", b.b_value(), " c=", c.BASE);
+}

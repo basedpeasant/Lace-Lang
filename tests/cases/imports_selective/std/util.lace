@@ -1,0 +1,10 @@
+ANSWER: i32 = 42;
+
+Point: type struct {
+    x: i32,
+    y: i32
+}
+
+hello: proc() {
+    println("hello from util");
+}

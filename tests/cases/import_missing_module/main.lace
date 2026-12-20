@@ -1,0 +1,5 @@
+import nowhere;
+
+main: proc() {
+    println("hi");
+}

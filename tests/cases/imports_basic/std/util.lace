@@ -1,0 +1,18 @@
+ANSWER: i32 = 42;
+
+Point: type struct {
+    x: i32,
+    y: i32
+}
+
+Box: type struct[T] {
+    value: T
+}
+
+hello: proc() {
+    println("hello from util");
+}
+
+helper: proc() -> i32 {
+    return 10;
+}

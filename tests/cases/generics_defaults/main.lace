@@ -1,5 +1,3 @@
-include "core.lace";
-
 identity: proc[T](value: T) -> T {
     return value;
 }

@@ -1,0 +1,11 @@
+import util: hello, Point, ANSWER;
+import util;
+
+main: proc() {
+    hello();
+    println("answer=", ANSWER);
+    p: Point = Point{ 8, 9 };
+    println(p.x, ",", p.y);
+    util.hello();
+    println(util.ANSWER);
+}

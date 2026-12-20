@@ -1,5 +1,3 @@
-include "core.lace";
-
 main: proc() {
     println("hello, lace");
 }

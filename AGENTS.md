@@ -66,7 +66,17 @@ decisions. This file describes the overall design and current state.
   as pointer + library macros), structs, choice/tagged-union types, raw
   pointers `*T`, `&` and `.*`.
 - **FFI and attributes:** `@extern proc(...)`, `@static`, `@const`.
-- **Source directives:** `include "file.lace";`, `#FILE`, `#LINE`.
+- **Modules / imports:** user programs use `import foo;` (namespace
+  `foo.symbol`, root search `.`, `lace`, `std`, `stdlib`, `lib`),
+  `import "relative/path.lace";` (relative to importing file, namespace = file
+  stem), and selective `import foo: bar, baz;` (unqualified symbols; does not
+  bind `foo`). `core` is an implicit prelude (unqualified `print`, `println`,
+  `String_Builder`, panic helpers, etc.). Imports are acyclic, load-once by
+  normalized path, non-transitive, and symbols are mangled per module in C;
+  core's exported `@extern` symbols keep their C names. No aliases (`as`) or
+  visibility modifiers yet. Legacy textual `include "file.lace";` remains for
+  the compiler's own internal source modules and old-style files.
+- **Source directives:** `#FILE`, `#LINE`.
 - **Strings:** `string` is a struct `{ length: u32, ptr: *u8 }`. String
   literals support `.ptr`, `.length`, indexing, and `strcmp`.
 
@@ -118,7 +128,10 @@ archive/rust/ Historical frozen Rust reference compiler (unused; never built)
   generation (`codegen.rs`). Uses only the Rust standard library and invokes
   the system C compiler.
 - **`lace/` (self-hosted compiler):** `main.lace` includes `core.lace`,
-  `tokenize.lace`, `ast.lace`, `static_analysis.lace`, `codegen.lace`, and `error.lace`.
+  `tokenize.lace`, `ast.lace`, `modules.lace`, `static_analysis.lace`,
+  `codegen.lace`, and `error.lace`. `modules.lace` loads/rewrites/concatenates
+  the import graph for user programs while `include` remains the internal
+  compiler-module concatenation mechanism.
   `core.lace` contains libc FFI bindings, memory/string helpers, dynamic-array
   helpers, diagnostics support, and panic/assert utilities. `memory.lace` is a
   work-in-progress allocator. `error.lace` renders source diagnostics, and
@@ -165,10 +178,12 @@ Notes:
   and optional `expected.exit`; a case with `expect_compile_error.txt` expects
   compilation to fail and the compiler output to contain that text. The runner
   copies `lace/core.lace` into each test's temp directory so cases can
-  `include "core.lace";`. Use `python3 tests/run.py --show-output` (or `-o`)
-  to print expected vs actual program stdout for each executed case.
-- `samples/` contains standalone example programs (they include
-  `../lace/core.lace` so they resolve from the repo root).
+  `core.lace` with the test case; test cases can have subdirectories for
+  module files (`std/`, `lib/`) and omit any include because `core` is an
+  implicit prelude. Use `python3 tests/run.py --show-output` (or `-o`) to print
+  expected vs actual program stdout for each executed case.
+- `samples/` contains standalone example programs (they rely on implicit
+  `core` and resolve modules from the repo root).
 
 ## Code style and conventions
 
@@ -186,8 +201,8 @@ Notes:
   missing behavior.
 - **Errors:** compiler diagnostics go through `error.lace`/`compile_error`
   where possible; panics are for unreachable/compiler bugs.
-- **Includes:** compiler modules are included from `lace/main.lace`; programs
-  include `"core.lace"` when they need runtime/FFI helpers.
+- **Includes/imports:** compiler modules are textually included from
+  `lace/main.lace`; user programs use `import` and get `core` implicitly.
 
 ## Current limitations and known gaps
 

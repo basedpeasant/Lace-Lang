@@ -3,6 +3,7 @@ DEBUG_MODE: bool = false;
 include "core.lace";
 include "tokenize.lace";
 include "ast.lace";
+include "modules.lace";
 include "static_analysis.lace";
 include "codegen.lace";
 include "error.lace";
@@ -19,15 +20,10 @@ main: proc(argc: i32, argv: **u8) {
 		exit(0);
 	}
 	filename: string = string{strlen(argv[1]), argv[1]};
-	src: string = read_file_to_string(filename);
-	register_source(filename, src);
-	tokens: [+]Token = tokenize(&src, filename);
-	expanded: [+]Token = expand_includes(tokens, filename);
-	//print_tokens(expanded);
+	expanded: [+]Token = load_program_tokens(filename);
 	ast: Ast = ast_start(expanded);
     start_analysis(&ast);
     codegen_start(&ast);
 
 	array_free(expanded);
-	array_free(tokens);
 }

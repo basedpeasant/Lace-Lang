@@ -1,0 +1,5 @@
+import b;
+
+fa: proc() {
+    b.fb();
+}

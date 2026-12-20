@@ -52,6 +52,8 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
         for item in case_dir.iterdir():
             if item.is_file() and item.name not in ("expected.stdout", "expected.exit", "expect_compile_error.txt"):
                 shutil.copy2(item, workdir / item.name)
+            elif item.is_dir():
+                shutil.copytree(item, workdir / item.name)
         if CORE.exists() and not (workdir / "core.lace").exists():
             shutil.copy2(CORE, workdir / "core.lace")
 
