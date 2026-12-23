@@ -20348,9 +20348,9 @@ void sa_walk_var_decl(State* s, Variable_Decl_Node* v)
             Token* name = (v)->symbol;
             string name_str = (name)->tok;
             Variable_Decl_Node* map_var_decl = lookup_name((ast)->scopes, (ast)->current_scope, (name)->tok);
-            Type* map_var_decl_var_type = (&((map_var_decl)->var_type));
             if ((map_var_decl != 0))
             {
+                Type* map_var_decl_var_type = (&((map_var_decl)->var_type));
                 switch(((Type*)(map_var_decl_var_type))->_tag) {
                 case 8: {
                     Type_Unknown* mt = (&((map_var_decl_var_type)->_8));
@@ -39472,9 +39472,9 @@ bool is_build_script(string filename)
 string builder_executable_path(string path)
     {
         for(int i = 0;
-(i < __lace_string_length(path, "/var/home/yash/Documents/projects/lace/src/main.lace", 36));(i = __lace_add((long)(i), (long)(1), "/var/home/yash/Documents/projects/lace/src/main.lace", 36)))
+(i < __lace_string_length(path, "src/main.lace", 36));(i = __lace_add((long)(i), (long)(1), "src/main.lace", 36)))
         {
-            if ((__lace_string_byte(path, (unsigned long long)(i), "/var/home/yash/Documents/projects/lace/src/main.lace", 37) == 47))
+            if ((__lace_string_byte(path, (unsigned long long)(i), "src/main.lace", 37) == 47))
             {
                 return path;
             }
@@ -39483,10 +39483,10 @@ string builder_executable_path(string path)
     }
 void append_cc_word(String_Builder sb, string word)
     {
-        if ((__lace_string_length(word, "/var/home/yash/Documents/projects/lace/src/main.lace", 45) == 0))
+        if ((__lace_string_length(word, "src/main.lace", 45) == 0))
         {
             return;        }
-        if ((lace_vec_size_raw(((sb).bytes), (void*)"/var/home/yash/Documents/projects/lace/src/main.lace", 48) > 0))
+        if ((lace_vec_size_raw(((sb).bytes), (void*)"src/main.lace", 48) > 0))
         {
             sb_push(sb, 32);
         }
@@ -39500,8 +39500,8 @@ void _lace_main(int argc, char** argv)    {
         bool emit_c_only = false;
         bool build_script = false;
         string filename = s2844;
-        __lace_vec_handle search_dirs = lace_vec_new_raw(sizeof(string), (void*)"/var/home/yash/Documents/projects/lace/src/main.lace", 62);
-        __lace_vec_handle builder_args = lace_vec_new_raw(sizeof(string), (void*)"/var/home/yash/Documents/projects/lace/src/main.lace", 63);
+        __lace_vec_handle search_dirs = lace_vec_new_raw(sizeof(string), (void*)"src/main.lace", 62);
+        __lace_vec_handle builder_args = lace_vec_new_raw(sizeof(string), (void*)"src/main.lace", 63);
         String_Builder flags_sb = sb_new();
         int i = 1;
         while((i < argc))
@@ -39509,8 +39509,8 @@ void _lace_main(int argc, char** argv)    {
             string arg = string_from_cstr(argv[i]);
             if (build_script)
             {
-                ({ __typeof__(arg) __lace_vec_item = (arg); lace_vec_append_raw((unsigned long*)&(builder_args), (void*)&__lace_vec_item, (unsigned long)sizeof(__lace_vec_item), (void*)"/var/home/yash/Documents/projects/lace/src/main.lace", 69); });
-                (i = __lace_add((int)(i), (int)(1), "/var/home/yash/Documents/projects/lace/src/main.lace", 70));
+                ({ __typeof__(arg) __lace_vec_item = (arg); lace_vec_append_raw((unsigned long*)&(builder_args), (void*)&__lace_vec_item, (unsigned long)sizeof(__lace_vec_item), (void*)"src/main.lace", 69); });
+                (i = __lace_add((int)(i), (int)(1), "src/main.lace", 70));
                 continue;
             }
             if (strcmp(arg, s2845))
@@ -39535,7 +39535,7 @@ if (strcmp(arg, s2848))
             else
 if (strcmp(arg, s2849))
             {
-                (i = __lace_add((int)(i), (int)(1), "/var/home/yash/Documents/projects/lace/src/main.lace", 82));
+                (i = __lace_add((int)(i), (int)(1), "src/main.lace", 82));
                 if ((i >= argc))
                 {
                     eprintln((__lace_variadic_eprintln[]){(__lace_variadic_eprintln){._tag = 0, ._0 = s2850}}, 1);
@@ -39547,7 +39547,7 @@ if (strcmp(arg, s2849))
 if ((strcmp(arg, s2851) || strcmp(arg, s2852)))
             {
                 bool is_lib = strcmp(arg, s2853);
-                (i = __lace_add((int)(i), (int)(1), "/var/home/yash/Documents/projects/lace/src/main.lace", 90));
+                (i = __lace_add((int)(i), (int)(1), "src/main.lace", 90));
                 if ((i >= argc))
                 {
                     eprintln((__lace_variadic_eprintln[]){(__lace_variadic_eprintln){._tag = 0, ._0 = s2854}}, 1);
@@ -39566,14 +39566,14 @@ if ((strcmp(arg, s2851) || strcmp(arg, s2852)))
                 sb_push_str(flags_sb, val);
             }
             else
-if (((__lace_string_length(arg, "/var/home/yash/Documents/projects/lace/src/main.lace", 103) > 2) && ((__lace_string_byte(arg, (unsigned long long)(0), "/var/home/yash/Documents/projects/lace/src/main.lace", 103) == 45) && ((__lace_string_byte(arg, (unsigned long long)(1), "/var/home/yash/Documents/projects/lace/src/main.lace", 103) == 108) || (__lace_string_byte(arg, (unsigned long long)(1), "/var/home/yash/Documents/projects/lace/src/main.lace", 103) == 76)))))
+if (((__lace_string_length(arg, "src/main.lace", 103) > 2) && ((__lace_string_byte(arg, (unsigned long long)(0), "src/main.lace", 103) == 45) && ((__lace_string_byte(arg, (unsigned long long)(1), "src/main.lace", 103) == 108) || (__lace_string_byte(arg, (unsigned long long)(1), "src/main.lace", 103) == 76)))))
             {
                 append_cc_word(flags_sb, arg);
             }
             else
 if (strcmp(arg, s2858))
             {
-                (i = __lace_add((int)(i), (int)(1), "/var/home/yash/Documents/projects/lace/src/main.lace", 106));
+                (i = __lace_add((int)(i), (int)(1), "src/main.lace", 106));
                 if ((i >= argc))
                 {
                     eprintln((__lace_variadic_eprintln[]){(__lace_variadic_eprintln){._tag = 0, ._0 = s2859}}, 1);
@@ -39585,7 +39585,7 @@ if (strcmp(arg, s2858))
             else
 if (strcmp(arg, s2860))
             {
-                (i = __lace_add((int)(i), (int)(1), "/var/home/yash/Documents/projects/lace/src/main.lace", 114));
+                (i = __lace_add((int)(i), (int)(1), "src/main.lace", 114));
                 if ((i >= argc))
                 {
                     eprintln((__lace_variadic_eprintln[]){(__lace_variadic_eprintln){._tag = 0, ._0 = s2861}}, 1);
@@ -39596,17 +39596,17 @@ if (strcmp(arg, s2860))
             else
 if (strcmp(arg, s2862))
             {
-                (i = __lace_add((int)(i), (int)(1), "/var/home/yash/Documents/projects/lace/src/main.lace", 121));
+                (i = __lace_add((int)(i), (int)(1), "src/main.lace", 121));
                 if ((i >= argc))
                 {
                     eprintln((__lace_variadic_eprintln[]){(__lace_variadic_eprintln){._tag = 0, ._0 = s2863}}, 1);
                     exit(1);
                 }
                 string dir = string_from_cstr(argv[i]);
-                ({ __typeof__(dir) __lace_vec_item = (dir); lace_vec_append_raw((unsigned long*)&(search_dirs), (void*)&__lace_vec_item, (unsigned long)sizeof(__lace_vec_item), (void*)"/var/home/yash/Documents/projects/lace/src/main.lace", 127); });
+                ({ __typeof__(dir) __lace_vec_item = (dir); lace_vec_append_raw((unsigned long*)&(search_dirs), (void*)&__lace_vec_item, (unsigned long)sizeof(__lace_vec_item), (void*)"src/main.lace", 127); });
             }
             else
-if (((__lace_string_length(arg, "/var/home/yash/Documents/projects/lace/src/main.lace", 128) > 0) && (__lace_string_byte(arg, (unsigned long long)(0), "/var/home/yash/Documents/projects/lace/src/main.lace", 128) == 45)))
+if (((__lace_string_length(arg, "src/main.lace", 128) > 0) && (__lace_string_byte(arg, (unsigned long long)(0), "src/main.lace", 128) == 45)))
             {
                 eprintln((__lace_variadic_eprintln[]){(__lace_variadic_eprintln){._tag = 0, ._0 = string_concat(s2864, arg)}}, 1);
                 print_usage();
@@ -39614,7 +39614,7 @@ if (((__lace_string_length(arg, "/var/home/yash/Documents/projects/lace/src/main
             }
             else
             {
-                if ((__lace_string_length(filename, "/var/home/yash/Documents/projects/lace/src/main.lace", 133) > 0))
+                if ((__lace_string_length(filename, "src/main.lace", 133) > 0))
                 {
                     eprintln((__lace_variadic_eprintln[]){(__lace_variadic_eprintln){._tag = 0, ._0 = string_concat(s2865, arg)}}, 1);
                     print_usage();
@@ -39623,30 +39623,30 @@ if (((__lace_string_length(arg, "/var/home/yash/Documents/projects/lace/src/main
                 (filename = arg);
                 (build_script = is_build_script(filename));
             }
-            (i = __lace_add((int)(i), (int)(1), "/var/home/yash/Documents/projects/lace/src/main.lace", 141));
+            (i = __lace_add((int)(i), (int)(1), "src/main.lace", 141));
         }
         string cc_extra_flags_text = sb_to_string(flags_sb);
-        unsigned char* env_ptr = getenv(__lace_string_data(s2866, "/var/home/yash/Documents/projects/lace/src/main.lace", 144));
+        unsigned char* env_ptr = getenv(__lace_string_data(s2866, "src/main.lace", 144));
         if ((env_ptr != 0))
         {
             string env_str = string_from_cstr(env_ptr);
-            int env_len = __lace_string_length(env_str, "/var/home/yash/Documents/projects/lace/src/main.lace", 147);
+            int env_len = __lace_string_length(env_str, "src/main.lace", 147);
             int start = 0;
             for(int pos = 0;
-(pos <= env_len);(pos = __lace_add((long)(pos), (long)(1), "/var/home/yash/Documents/projects/lace/src/main.lace", 149)))
+(pos <= env_len);(pos = __lace_add((long)(pos), (long)(1), "src/main.lace", 149)))
             {
-                if (((pos == env_len) || (__lace_string_byte(env_str, (unsigned long long)(pos), "/var/home/yash/Documents/projects/lace/src/main.lace", 150) == 58)))
+                if (((pos == env_len) || (__lace_string_byte(env_str, (unsigned long long)(pos), "src/main.lace", 150) == 58)))
                 {
                     if ((pos > start))
                     {
                         string env_dir = string_slice(env_str, start, pos);
-                        ({ __typeof__(env_dir) __lace_vec_item = (env_dir); lace_vec_append_raw((unsigned long*)&(search_dirs), (void*)&__lace_vec_item, (unsigned long)sizeof(__lace_vec_item), (void*)"/var/home/yash/Documents/projects/lace/src/main.lace", 153); });
+                        ({ __typeof__(env_dir) __lace_vec_item = (env_dir); lace_vec_append_raw((unsigned long*)&(search_dirs), (void*)&__lace_vec_item, (unsigned long)sizeof(__lace_vec_item), (void*)"src/main.lace", 153); });
                     }
-                    (start = __lace_add((int)(pos), (int)(1), "/var/home/yash/Documents/projects/lace/src/main.lace", 155));
+                    (start = __lace_add((int)(pos), (int)(1), "src/main.lace", 155));
                 }
             }
         }
-        if ((__lace_string_length(filename, "/var/home/yash/Documents/projects/lace/src/main.lace", 159) == 0))
+        if ((__lace_string_length(filename, "src/main.lace", 159) == 0))
         {
             eprintln((__lace_variadic_eprintln[]){(__lace_variadic_eprintln){._tag = 0, ._0 = s2867}}, 1);
             print_usage();
@@ -39680,7 +39680,7 @@ if (((__lace_string_length(arg, "/var/home/yash/Documents/projects/lace/src/main
             (status = process_run_trusted(run_name, builder_args));
             exit(status);
         }
-        lace_vec_free_raw((search_dirs), (void*)"/var/home/yash/Documents/projects/lace/src/main.lace", 191);
-        lace_vec_free_raw((builder_args), (void*)"/var/home/yash/Documents/projects/lace/src/main.lace", 192);
-        lace_vec_free_raw((expanded), (void*)"/var/home/yash/Documents/projects/lace/src/main.lace", 193);
+        lace_vec_free_raw((search_dirs), (void*)"src/main.lace", 191);
+        lace_vec_free_raw((builder_args), (void*)"src/main.lace", 192);
+        lace_vec_free_raw((expanded), (void*)"src/main.lace", 193);
     }

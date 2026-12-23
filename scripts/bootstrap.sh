@@ -23,7 +23,10 @@ compile_stage() {
     local compiler="$1"
     local name="$2"
     mkdir -p "$WORK/$name"
-    if ! (cd "$WORK/$name" && "$compiler" "$ROOT/src/main.lace" > compiler.log 2>&1); then
+    # Compile via a stable relative path so #FILE strings embedded in runtime
+    # checks do not bake this machine's absolute checkout path into bootstrap/lace.c.
+    ln -s "$ROOT/src" "$WORK/$name/src"
+    if ! (cd "$WORK/$name" && "$compiler" src/main.lace > compiler.log 2>&1); then
         echo "[bootstrap] $name failed to compile:" >&2
         tail -40 "$WORK/$name/compiler.log" >&2
         exit 1

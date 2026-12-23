@@ -3609,8 +3609,8 @@ sa_walk_var_decl: @unchecked proc(s: raw_ptr[State], v: raw_ptr[Variable_Decl_No
             name: raw_ptr[Token] = v.symbol;
             name_str: string = name.tok;
             map_var_decl: raw_ptr[Variable_Decl_Node] = lookup_name(ast.scopes, ast.current_scope, name.tok);
-            map_var_decl_var_type: raw_ptr[Type] = &map_var_decl.var_type;
             if map_var_decl != 0 {
+                map_var_decl_var_type: raw_ptr[Type] = &map_var_decl.var_type;
                 match mt := map_var_decl_var_type {
                     Type_Unknown => {
                         mt.resolved = true;
