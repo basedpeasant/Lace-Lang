@@ -1,0 +1,13 @@
+Node: type struct { value: i32 }
+
+main: proc() {
+    keep: *Node;
+    a: Arena = arena_new();
+    with arena a {
+        keep = new Node;
+        keep.value = 8;
+        println(keep.value);
+    }
+    release(a);
+    println(keep.value);
+}

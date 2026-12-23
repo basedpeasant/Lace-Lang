@@ -1,0 +1,6 @@
+main: proc() {
+    arr: [2]Arena = [arena_new(), arena_new()];
+    release(arr[0]);
+    release(arr[1]);
+    println("ok");
+}

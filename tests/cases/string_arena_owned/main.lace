@@ -1,0 +1,11 @@
+main: proc() {
+    arena scratch {
+        b: Vec[u8] = vec_new(u8);
+        vec_append(b, 'o');
+        vec_append(b, 'k');
+        s: string = string_from_bytes(b);
+        vec_free(b);
+        println(s.length, " ", s[0], " ", s[1]);
+    }
+    println("done");
+}

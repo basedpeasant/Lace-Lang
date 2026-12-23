@@ -1,0 +1,3 @@
+int* outer_arg_xyz
+int* inner_arg_xyz
+int* direct_local_xyz

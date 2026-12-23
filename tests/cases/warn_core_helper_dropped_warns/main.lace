@@ -1,0 +1,5 @@
+main: proc() {
+    s: string = "abc"
+    string_copy(s)
+    println("done")
+}

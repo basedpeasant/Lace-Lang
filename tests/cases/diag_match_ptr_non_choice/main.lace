@@ -1,0 +1,7 @@
+main: proc() {
+    x: i32 = 5
+    p: *i32 = &x
+    match v := p {
+        A => {}
+    }
+}

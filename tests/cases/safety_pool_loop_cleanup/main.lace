@@ -1,0 +1,15 @@
+Node: type struct { value: i32 }
+
+main: proc() {
+    for i: i32 = 0; i < 3; i = i + 1 {
+        nodes: Pool[Node] {
+            p: *Node = new Node;
+            p.value = i;
+            if i == 1 {
+                continue;
+            }
+            println(p.value);
+        }
+    }
+    println("done");
+}

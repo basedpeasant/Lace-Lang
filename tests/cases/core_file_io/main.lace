@@ -1,0 +1,18 @@
+main: proc() {
+    path: string = "tmp_core_io.txt";
+    original: string = "hello\nworld";
+    write_string_to_file(original, path);
+    readback: string = read_file_to_string(path);
+    defer string_free(readback);
+    println(readback.length, " ", readback[0], " ", readback[5]);
+    println(string_equal(readback, original));
+
+    sb: String_Builder = sb_new();
+    sb_push_str(sb, "abc");
+    sb_push(sb, '!');
+    write_string_builder_to_file(sb, path);
+    bytes: Vec[u8] = read_file_bytes(path);
+    println(vec_size(bytes), " ", bytes[0], " ", bytes[3]);
+    vec_free(bytes);
+    sb_free(sb);
+}

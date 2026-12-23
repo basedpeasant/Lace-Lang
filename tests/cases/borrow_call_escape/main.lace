@@ -1,0 +1,8 @@
+pass: proc(p: *i32) -> *i32 {
+    return p;
+}
+main: proc() {
+    x: i32 = 1;
+    q: *i32 = pass(&x);
+    println(q.*);
+}

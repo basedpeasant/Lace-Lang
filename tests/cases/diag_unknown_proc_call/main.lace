@@ -1,0 +1,3 @@
+main: proc() {
+    no_such_fn(1)
+}

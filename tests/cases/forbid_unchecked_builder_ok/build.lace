@@ -1,0 +1,8 @@
+import builder
+import process
+main: proc() {
+    t := builder.executable("good_bin", "app.lace")
+    builder.set_forbid_unchecked(&t, true)
+    status := builder.build(t)
+    process.exit(status)
+}

@@ -1,0 +1,10 @@
+Holder: type struct { s: string, n: i32 }
+
+main: proc() {
+    b: Vec[u8] = vec_new(u8);
+    vec_append(b, 'k');
+    h: Holder = Holder{ string_from_bytes(b), 1 };
+    defer string_free(h.s);
+    println(h.s.length, " ", h.s[0], " ", h.n);
+    vec_free(b);
+}

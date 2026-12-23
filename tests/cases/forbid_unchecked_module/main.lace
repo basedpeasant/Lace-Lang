@@ -1,0 +1,4 @@
+import "lib/u.lace";
+main: proc() {
+    u.run_bad();
+}

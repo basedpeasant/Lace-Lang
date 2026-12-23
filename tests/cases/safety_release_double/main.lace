@@ -1,6 +1,11 @@
 Node: type struct { value: i32 }
+
+release_once: proc(p: *Node) {
+    release(p);
+}
+
 main: proc() {
     p: *Node = new Node;
-    release(p);
+    release_once(p);
     release(p);
 }

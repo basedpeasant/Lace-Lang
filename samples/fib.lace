@@ -1,15 +1,15 @@
 fib: proc(n: i32) -> i32 {
     if n == 0 {
-        return 0;
+        return 0
     } else if n == 1 {
-        return 1;
+        return 1
     } else {
-        return fib(n - 1) + fib(n - 2);
+        return fib(n - 1) + fib(n - 2)
     }
 }
 
 main: proc() {
     for i: i32 = 0; i < 6; i = i + 1 {
-        println("fib(", i, ") = ", fib(i));
+        println("fib(", i, ") = ", fib(i))
     }
 }

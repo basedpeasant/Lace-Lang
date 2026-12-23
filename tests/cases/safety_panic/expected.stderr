@@ -1,1 +1,6 @@
-runtime panic: boom at main.lace:2
+
+main.lace:2:
+Runtime error: boom
+1 | main: proc() {
+2 |     panic("boom", #FILE, #LINE);
+3 | }

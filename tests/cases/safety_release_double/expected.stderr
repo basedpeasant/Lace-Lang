@@ -1,1 +1,7 @@
-runtime panic: stale handle at main.lace:5
+
+main.lace:10:
+Runtime error: cannot release handle: it has already been released or is stale
+ 8 |     p: *Node = new Node;
+ 9 |     release_once(p);
+10 |     release(p);
+11 | }

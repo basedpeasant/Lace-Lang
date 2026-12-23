@@ -1,0 +1,15 @@
+inner_plain_xyz: proc(inner_arg_xyz: *i32) {
+    inner_arg_xyz.* = inner_arg_xyz.* + 3
+}
+
+outer_plain_xyz: proc(outer_arg_xyz: *i32) {
+    inner_plain_xyz(outer_arg_xyz)
+}
+
+main: proc() {
+    value: i32 = 10
+    direct_local_xyz: *i32 = &value
+    outer_plain_xyz(&value)
+    inner_plain_xyz(direct_local_xyz)
+    println(value)
+}

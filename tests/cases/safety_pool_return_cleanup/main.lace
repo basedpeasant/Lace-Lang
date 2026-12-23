@@ -1,0 +1,18 @@
+Node: type struct { value: i32 }
+
+work: proc() -> i32 {
+    nodes: Pool[Node] {
+        p: *Node = new Node;
+        p.value = 5;
+        return p.value;
+    }
+    return 0;
+}
+
+main: proc() {
+    println(work());
+    p: *Node = new Node;
+    p.value = 7;
+    println(p.value);
+    release(p);
+}

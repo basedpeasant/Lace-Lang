@@ -1,1 +1,7 @@
-runtime panic: integer overflow at main.lace:3
+
+main.lace:3:
+Runtime error: integer negation overflowed
+1 | main: proc() {
+2 |     a: i32 = -2147483648;
+3 |     println(-a);
+4 | }

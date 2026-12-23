@@ -1,0 +1,17 @@
+main: proc() {
+    v: Vec[i32] = vec_new(i32)
+    vec_append(v, 10)
+    vec_append(v, 20)
+    vec_append(v, 30)
+    view := vec_view(v, 0, 2)
+    for i: i32 = 0; i < 100; i = i + 1 {
+        vec_append(v, i)
+    }
+    println(vec_view_size(view), " ", vec_view_get(view, 0), " ", vec_view_get(view, 1))
+    vec_insert(v, 5, 0)
+    println(vec_view_get(view, 0), " ", vec_view_get(view, 1))
+    vec_resize(v, 0)
+    println("shrunk valid=", vec_view_is_valid(view))
+    vec_free(v)
+    println("freed valid=", vec_view_is_valid(view))
+}

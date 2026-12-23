@@ -1,0 +1,8 @@
+main: proc() {
+    v: Vec[i32] = vec_new(i32);
+    vec_append(v, 7);
+    q: *i32 = &v[0];
+    println(q.*);
+    vec_free(v);
+    println("done");
+}

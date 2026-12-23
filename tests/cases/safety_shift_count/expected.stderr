@@ -1,1 +1,7 @@
-runtime panic: shift count out of range at main.lace:4
+
+main.lace:4:
+Runtime error: shift count is out of range for the operand type
+2 |     a: i32 = 1;
+3 |     b: i32 = 32;
+4 |     println(a << b);
+5 | }

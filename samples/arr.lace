@@ -1,11 +1,11 @@
 main: proc() {
-    a: [+]i32;
-    b: i32 = 1;
-    array_append(a, b);
-    b = 2;
-    array_append(a, b);
-    b = 3;
-    array_append(a, b);
-    println("size = ", array_size(a), ", last = ", a[array_size(a) - 1]);
-    array_free(a);
+    a: [+]i32
+    b: i32 = 1
+    array_append(a, b)
+    b = 2
+    array_append(a, b)
+    b = 3
+    array_append(a, b)
+    println("size = ", array_size(a), ", last = ", a[array_size(a) - 1])
+    array_free(a)
 }

@@ -1,0 +1,8 @@
+Inner: type struct { value: i32 }
+Outer: type struct { inner: Inner }
+main: proc() {
+    p: *Outer = new Outer
+    r := checked_ref(p, p.inner.value)
+    println(checked_ref_is_valid(r))
+    release(p)
+}

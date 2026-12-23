@@ -1,0 +1,9 @@
+main: proc() {
+    a: Arena;
+    for i: i32 = 0; i < 2; i = i + 1 {
+        if i == 0 {
+            a = arena_new();
+        }
+    }
+    release(a);
+}

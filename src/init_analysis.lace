@@ -1,0 +1,1248 @@
+// Definite-initialization analysis for non-zeroable types (Arena and
+// aggregates containing them). This runs after the main type pass, once
+// Variable_Node.resolved points at the declaration token, and is deliberately
+// flow-conservative: a value must be initialized on every reachable path.
+
+Init_Var: type struct {
+    token: raw_ptr[Token],
+    initialized: bool
+}
+
+Init_State: type struct {
+    vars: Vec[Init_Var],
+    reachable: bool
+}
+
+init_state_new: proc() -> Init_State {
+    st: Init_State = Init_State{ vec_new(Init_Var), true };
+    return st;
+}
+
+init_state_clone: @unchecked proc(st: raw_ptr[Init_State]) -> Init_State {
+    ret: Init_State = Init_State{ vec_new(Init_Var), st.reachable };
+    for i: i32 = 0; i < vec_size(st.vars); i = i + 1 {
+        v: Init_Var = st.vars[i];
+        vec_append(ret.vars, v);
+    }
+    return ret;
+}
+
+init_copy_into: @unchecked proc(dst: raw_ptr[Init_State], src: raw_ptr[Init_State]) {
+    dst.vars = vec_new(Init_Var);
+    for i: i32 = 0; i < vec_size(src.vars); i = i + 1 {
+        vec_append(dst.vars, src.vars[i]);
+    }
+    dst.reachable = src.reachable;
+}
+
+init_find: @unchecked proc(st: raw_ptr[Init_State], tok: raw_ptr[Token]) -> i32 {
+    if tok == 0 {
+        return 0 - 1;
+    }
+    for i: i32 = 0; i < vec_size(st.vars); i = i + 1 {
+        if st.vars[i].token == tok {
+            return i;
+        }
+    }
+    return 0 - 1;
+}
+
+init_set: @unchecked proc(st: raw_ptr[Init_State], tok: raw_ptr[Token], value: bool) {
+    idx: i32 = init_find(st, tok);
+    if idx >= 0 {
+        st.vars[idx].initialized = value;
+    } else {
+        v: Init_Var = Init_Var{ tok, value };
+        vec_append(st.vars, v);
+    }
+}
+
+init_mark_if_tracked: @unchecked proc(st: raw_ptr[Init_State], tok: raw_ptr[Token]) {
+    idx: i32 = init_find(st, tok);
+    if idx >= 0 {
+        st.vars[idx].initialized = true;
+    }
+}
+
+init_merge: proc(a: Init_State, b: Init_State) -> Init_State {
+    if !a.reachable {
+        return b;
+    }
+    if !b.reachable {
+        return a;
+    }
+    ret: Init_State = Init_State{ vec_new(Init_Var), true };
+    // Inputs at a join share the same outer declarations. Keep variables
+    // present on both paths; branch-local declarations disappear here.
+    for i: i32 = 0; i < vec_size(a.vars); i = i + 1 {
+        va: Init_Var = a.vars[i];
+        for j: i32 = 0; j < vec_size(b.vars); j = j + 1 {
+            vb: Init_Var = b.vars[j];
+            if va.token == vb.token {
+                merged: Init_Var = Init_Var{ va.token, va.initialized && vb.initialized };
+                vec_append(ret.vars, merged);
+                break;
+            }
+        }
+    }
+    return ret;
+}
+
+is_non_zeroable_type_depth: @unchecked proc(s: raw_ptr[State], t: raw_ptr[Type], depth: i32) -> bool {
+    if t == 0 || depth > 32 {
+        return false;
+    }
+    nt: raw_ptr[Type] = normalize_variadic_type(t);
+    if nt == 0 {
+        return false;
+    }
+    match tt := nt {
+        Type_Builtin => {
+            return tt.kind == TYPE_ARENA || tt.kind == TYPE_POOL_BINDING;
+        },
+        Type_Array => {
+            elem: raw_ptr[Type] = tt.array_type;
+            return is_non_zeroable_type_depth(s, elem, depth + 1);
+        },
+        Type_Custom => {
+            def: raw_ptr[Type] = lookup_type(s, tt.name);
+            if def == 0 {
+                return false;
+            }
+            match d := def {
+                Type_Custom_Decl => {
+                    fields: Vec[Field ]= d.fields;
+                    for i: i32 = 0; i < vec_size(fields); i = i + 1 {
+                        ft: raw_ptr[Type] = &fields[i].type_name;
+                        if is_non_zeroable_type_depth(s, ft, depth + 1) {
+                            return true;
+                        }
+                    }
+                    return false;
+                },
+                Type_Choice => { return false; },
+                Type_Builtin => {},
+                Type_Pointer => {},
+                Type_Proc => {},
+                Type_Array => {},
+                Type_Dynamic_Array => {},
+                Type_Custom => {},
+                Type_Unknown => {}
+            }
+            return false;
+        },
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Unknown => {}
+    }
+    return false;
+}
+
+is_non_zeroable_type: proc(s: raw_ptr[State], t: raw_ptr[Type]) -> bool {
+    return is_non_zeroable_type_depth(s, t, 0);
+}
+
+// --- expression flow ---
+
+is_zero_literal_expr: @unchecked proc(expr: raw_ptr[Expression]) -> bool {
+    if expr == 0 {
+        return false;
+    }
+    match e := expr {
+        Number_Node => { return e.val == 0; },
+        Unary_Node => {
+            if e.op == OP_NEG && e.base != 0 {
+                b: raw_ptr[Expression] = e.base;
+                match be := b {
+                    Number_Node => { return be.val == 0; },
+                    Binary_Node => {},
+                    Variable_Node => {},
+                    Call_Node => {},
+                    String_Literal => {},
+                    Unary_Node => {},
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+            }
+        },
+        Binary_Node => {},
+        Variable_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return false;
+}
+
+flow_expr: @unchecked proc(s: raw_ptr[State], expr: raw_ptr[Expression], st: raw_ptr[Init_State]);
+
+flow_lhs_assignment: @unchecked proc(s: raw_ptr[State], lhs: raw_ptr[Expression], rhs: raw_ptr[Expression], st: raw_ptr[Init_State]) {
+    if lhs == 0 {
+        return;
+    }
+    match l := lhs {
+        Variable_Node => {
+            idx: i32 = init_find(st, l.resolved);
+            if idx >= 0 && is_zero_literal_expr(rhs) {
+                compile_error(l.symbol, "cannot assign zero to a non-zeroable value", #FILE, #LINE);
+            }
+            init_mark_if_tracked(st, l.resolved);
+        },
+        Binary_Node => {
+            flow_expr(s, lhs, st);
+        },
+        Unary_Node => {
+            flow_expr(s, lhs, st);
+        },
+        Number_Node => {},
+        Call_Node => {
+            flow_expr(s, lhs, st);
+        },
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+}
+
+flow_expr: @unchecked proc(s: raw_ptr[State], expr: raw_ptr[Expression], st: raw_ptr[Init_State]) {
+    if expr == 0 || !st.reachable {
+        return;
+    }
+    match e := expr {
+        Variable_Node => {
+            tok: raw_ptr[Token] = e.resolved;
+            if tok != 0 {
+                idx: i32 = init_find(st, tok);
+                if idx >= 0 && !st.vars[idx].initialized {
+                    compile_error(e.symbol, "variable may be used before initialization", #FILE, #LINE);
+                }
+            }
+        },
+        Number_Node => {},
+        String_Literal => {},
+        Binary_Node => {
+            if e.op == OP_ASSIGN {
+                flow_expr(s, e.rhs, st);
+                flow_lhs_assignment(s, e.lhs, e.rhs, st);
+                return;
+            }
+            if e.op == OP_ACCESS {
+                flow_expr(s, e.lhs, st);
+                return;
+            }
+            flow_expr(s, e.lhs, st);
+            flow_expr(s, e.rhs, st);
+        },
+        Unary_Node => {
+            if e.op == OP_NEW {
+                target: raw_ptr[Type] = e.cast_to;
+                if target != 0 && is_non_zeroable_type(s, target) {
+                    compile_error(e.token, "cannot zero-initialize a non-zeroable type with new", #FILE, #LINE);
+                }
+                return;
+            }
+            if e.op == OP_ARRAY_INDEX {
+                flow_expr(s, e.base, st);
+                flow_expr(s, e.expr, st);
+                return;
+            }
+            if e.op == OP_CAST {
+                flow_expr(s, e.base, st);
+                return;
+            }
+            if e.op == OP_REFERENCE || e.op == OP_DEREF || e.op == OP_NEG || e.op == OP_NOT {
+                flow_expr(s, e.base, st);
+                return;
+            }
+            flow_expr(s, e.base, st);
+        },
+        Call_Node => {
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                flow_expr(s, &e.args[i], st);
+            }
+        },
+        Struct_Init_Node => {
+            def: raw_ptr[Type] = lookup_type(s, e.name);
+            if def != 0 {
+                match d := def {
+                    Type_Custom_Decl => {
+                        fields: Vec[Field ]= d.fields;
+                        for i: i32 = 0; i < vec_size(fields); i = i + 1 {
+                            ft: raw_ptr[Type] = &fields[i].type_name;
+                            if i >= vec_size(e.exprs) {
+                                if is_non_zeroable_type(s, ft) {
+                                    compile_error(e.name, "missing initialization for non-zeroable field", #FILE, #LINE);
+                                }
+                            } else {
+                                if is_non_zeroable_type(s, ft) {
+                                    expr_ptr: raw_ptr[Expression] = &e.exprs[i];
+                                    if is_zero_literal_expr(expr_ptr) {
+                                        compile_error(fields[i].name, "cannot initialize a non-zeroable field with zero", #FILE, #LINE);
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    Type_Choice => {},
+                    Type_Builtin => {},
+                    Type_Pointer => {},
+                    Type_Proc => {},
+                    Type_Array => {},
+                    Type_Dynamic_Array => {},
+                    Type_Custom => {},
+                    Type_Unknown => {}
+                }
+            }
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                flow_expr(s, &e.exprs[i], st);
+            }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                flow_expr(s, &e.elements[i], st);
+            }
+        }
+    }
+}
+
+// --- statement flow ---
+
+flow_block: @unchecked proc(s: raw_ptr[State], block: raw_ptr[Block_Node], st: raw_ptr[Init_State]);
+
+flow_defers_at: @unchecked proc(s: raw_ptr[State], block: raw_ptr[Block_Node], position: i32, st: raw_ptr[Init_State]) {
+    for i: i32 = 0; i < vec_size(block.defers); i = i + 1 {
+        if i < vec_size(block.defer_positions) && block.defer_positions[i] == position {
+            if st.reachable {
+                tmp: Init_State = init_state_clone(st);
+                flow_expr(s, &block.defers[i], &tmp);
+            }
+        }
+    }
+}
+
+flow_if_chain: @unchecked proc(s: raw_ptr[State], node: raw_ptr[If_Node], st: raw_ptr[Init_State]) {
+    if node.is_else && node.condition == 0 {
+        flow_block(s, &node.block, st);
+        return;
+    }
+    if node.condition != 0 {
+        flow_expr(s, node.condition, st);
+    }
+    then_state: Init_State = init_state_clone(st);
+    flow_block(s, &node.block, &then_state);
+    else_state: Init_State = init_state_clone(st);
+    if node.next != 0 {
+        flow_if_chain(s, node.next, &else_state);
+    }
+    merged: Init_State = init_merge(then_state, else_state);
+    init_copy_into(st, &merged);
+}
+
+flow_var_decl: @unchecked proc(s: raw_ptr[State], v: raw_ptr[Variable_Decl_Node], st: raw_ptr[Init_State]) {
+    var_type: Type = v.var_type;
+    nt: raw_ptr[Type] = normalize_variadic_type(&var_type);
+    nonzero: bool = is_non_zeroable_type_depth(s, &var_type, 0);
+    if v.rhs != 0 {
+        if nonzero {
+            rhs_check: raw_ptr[Expression] = v.rhs;
+            if is_zero_literal_expr(rhs_check) {
+                compile_error(v.symbol, "cannot initialize a non-zeroable value with zero", #FILE, #LINE);
+            }
+        }
+        flow_expr(s, v.rhs, st);
+        // A local fixed array of non-zeroable elements needs a complete literal.
+        if nonzero && nt != 0 {
+            match tt := nt {
+                Type_Array => {
+                    rhs_expr: raw_ptr[Expression] = v.rhs;
+                    match re := rhs_expr {
+                        Array_Literal => {
+                            count: i32 = vec_size(re.elements);
+                            elem_nonzero: bool = is_non_zeroable_type(s, tt.array_type);
+                            if elem_nonzero {
+                                for ai: i32 = 0; ai < count; ai = ai + 1 {
+                                    elem_expr: raw_ptr[Expression] = &re.elements[ai];
+                                    if is_zero_literal_expr(elem_expr) {
+                                        compile_error(v.symbol, "cannot initialize a non-zeroable array element with zero", #FILE, #LINE);
+                                    }
+                                }
+                            }
+                            size_expr: raw_ptr[Expression] = tt.size;
+                            if size_expr != 0 {
+                                match sz := size_expr {
+                                    Number_Node => {
+                                        if cast(i64)count < cast(i64)sz.val {
+                                            compile_error(v.symbol, "non-zeroable fixed array requires all elements initialized", #FILE, #LINE);
+                                        }
+                                    },
+                                    Binary_Node => {},
+                                    Variable_Node => {},
+                                    Call_Node => {},
+                                    String_Literal => {},
+                                    Unary_Node => {},
+                                    Struct_Init_Node => {},
+                                    Array_Literal => {}
+                                }
+                            }
+                        },
+                        Binary_Node => {},
+                        Number_Node => {},
+                        Variable_Node => {},
+                        Call_Node => {},
+                        String_Literal => {},
+                        Unary_Node => {},
+                        Struct_Init_Node => {}
+                    }
+                },
+                Type_Builtin => {},
+                Type_Pointer => {},
+                Type_Proc => {},
+                Type_Dynamic_Array => {},
+                Type_Choice => {},
+                Type_Custom_Decl => {},
+                Type_Custom => {},
+                Type_Unknown => {}
+            }
+        }
+        if nonzero {
+            init_set(st, v.symbol, true);
+        }
+    } else {
+        if nonzero {
+            init_set(st, v.symbol, false);
+        }
+    }
+}
+
+flow_match_node: @unchecked proc(s: raw_ptr[State], m: raw_ptr[Match_Node], st: raw_ptr[Init_State]) {
+    subj: raw_ptr[Variable_Decl_Node] = m.subject;
+    if subj != 0 && subj.rhs != 0 {
+        flow_expr(s, subj.rhs, st);
+    }
+    merged: Init_State = Init_State{ vec_new(Init_Var), false };
+    for i: i32 = 0; i < vec_size(m.blocks); i = i + 1 {
+        arm_state: Init_State = init_state_clone(st);
+        flow_block(s, &m.blocks[i], &arm_state);
+        merged = init_merge(merged, arm_state);
+    }
+    if vec_size(m.blocks) == 0 {
+        merged = init_state_clone(st);
+    }
+    init_copy_into(st, &merged);
+}
+
+flow_for_node: @unchecked proc(s: raw_ptr[State], f: raw_ptr[For_Node], st: raw_ptr[Init_State]) {
+    if f.init != 0 {
+        match init_stmt := f.init {
+            Expression_Statement => {
+                es: raw_ptr[Expression_Statement] = init_stmt;
+                match inner := es {
+                    Expression => {
+                        flow_expr(s, inner, st);
+                    },
+                    Expression_Statement_With_Block => {}
+                }
+            },
+            Decl_Node => {
+                dchoice: raw_ptr[Decl_Node] = init_stmt;
+                match d := dchoice {
+                    Variable_Decl_Node => {
+                        flow_var_decl(s, d, st);
+                    }
+                }
+            },
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
+        }
+    }
+    if f.condition != 0 {
+        flow_expr(s, f.condition, st);
+    }
+    after_state: Init_State = init_state_clone(st);
+    body_state: Init_State = init_state_clone(st);
+    flow_block(s, &f.block, &body_state);
+    if f.post != 0 && body_state.reachable {
+        flow_expr(s, f.post, &body_state);
+    }
+    // Assignments made only in the body do not count as initialized after
+    // the loop; the loop may execute zero times.
+    init_copy_into(st, &after_state);
+}
+
+flow_statement: @unchecked proc(s: raw_ptr[State], statement: raw_ptr[Statement], st: raw_ptr[Init_State]) {
+    if !st.reachable {
+        return;
+    }
+    match stmt := statement {
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = stmt;
+            match inner := es {
+                Expression => {
+                    flow_expr(s, inner, st);
+                },
+                Expression_Statement_With_Block => {
+                    wb: raw_ptr[Expression_Statement_With_Block] = inner;
+                    match concrete := wb {
+                        If_Node => {
+                            ifnode: raw_ptr[If_Node] = concrete;
+                            flow_if_chain(s, ifnode, st);
+                        },
+                        For_Node => {
+                            fornode: raw_ptr[For_Node] = concrete;
+                            flow_for_node(s, fornode, st);
+                        },
+                        Match_Node => {
+                            matchnode: raw_ptr[Match_Node] = concrete;
+                            flow_match_node(s, matchnode, st);
+                        }
+                    }
+                }
+            }
+        },
+        Decl_Node => {
+            dchoice: raw_ptr[Decl_Node] = stmt;
+            match d := dchoice {
+                Variable_Decl_Node => {
+                    flow_var_decl(s, d, st);
+                }
+            }
+        },
+        Return_Node => {
+            if stmt.expr != 0 {
+                flow_expr(s, stmt.expr, st);
+            }
+            st.reachable = false;
+        },
+        Continue_Node => {
+            st.reachable = false;
+        },
+        Break_Node => {
+            st.reachable = false;
+        },
+        Reserve_Statement => {},
+        Unchecked_Block_Node => {
+            flow_block(s, &stmt.block, st);
+        },
+        Arena_Block_Node => {
+            if stmt.name != 0 {
+                init_set(st, stmt.name, true);
+            }
+            flow_block(s, &stmt.block, st);
+        },
+        Pool_Block_Node => {
+            if stmt.name != 0 {
+                init_set(st, stmt.name, true);
+            }
+            flow_block(s, &stmt.block, st);
+        },
+        With_Arena_Node => {
+            if stmt.expression != 0 {
+                flow_expr(s, stmt.expression, st);
+            }
+            flow_block(s, &stmt.block, st);
+        }
+    }
+}
+
+flow_block: @unchecked proc(s: raw_ptr[State], block: raw_ptr[Block_Node], st: raw_ptr[Init_State]) {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        flow_defers_at(s, block, i, st);
+        if st.reachable {
+            flow_statement(s, &block.statements[i], st);
+        }
+    }
+    if st.reachable {
+        flow_defers_at(s, block, vec_size(block.statements), st);
+    }
+}
+
+flow_analyze_proc: @unchecked proc(s: raw_ptr[State], decl: raw_ptr[Variable_Decl_Node]) {
+    vtype: Type = decl.var_type;
+    match pt := vtype {
+        Type_Proc => {
+            if pt.block == 0 {
+                return;
+            }
+            st: Init_State = init_state_new();
+            for i: i32 = 0; i < vec_size(pt.args); i = i + 1 {
+                arg: raw_ptr[Variable_Decl_Node] = &pt.args[i];
+                at: raw_ptr[Type] = &arg.var_type;
+                if is_non_zeroable_type(s, at) {
+                    init_set(&st, arg.symbol, true);
+                }
+            }
+            flow_block(s, pt.block, &st);
+        },
+        Type_Pointer => {},
+        Type_Builtin => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+}
+
+start_definite_init: @unchecked proc(ast: raw_ptr[Ast]) {
+    s: State = State{ 0, ast, vec_new(Token), vec_new(int), vec_new(int), 0 };
+    root_state: Init_State = init_state_new();
+    rb: raw_ptr[Block_Node] = &ast.root_block;
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
+        stmt: raw_ptr[Statement] = &rb.statements[i];
+        match st := stmt {
+            Decl_Node => {
+                dchoice: raw_ptr[Decl_Node] = st;
+                match d := dchoice {
+                    Variable_Decl_Node => {
+                        vt: Type = d.var_type;
+                        if d.rhs == 0 && is_non_zeroable_type(&s, &d.var_type) {
+                            compile_error(d.symbol, "global non-zeroable variable requires initialization", #FILE, #LINE);
+                        }
+                        match pt := vt {
+                            Type_Proc => {
+                                flow_analyze_proc(&s, d);
+                            },
+                            Type_Pointer => {
+                                flow_var_decl(&s, d, &root_state);
+                            },
+                            Type_Builtin => {
+                                flow_var_decl(&s, d, &root_state);
+                            },
+                            Type_Array => {
+                                flow_var_decl(&s, d, &root_state);
+                            },
+                            Type_Dynamic_Array => {
+                                flow_var_decl(&s, d, &root_state);
+                            },
+                            Type_Choice => {
+                                flow_var_decl(&s, d, &root_state);
+                            },
+                            Type_Custom_Decl => {},
+                            Type_Custom => {
+                                flow_var_decl(&s, d, &root_state);
+                            },
+                            Type_Unknown => {
+                                flow_var_decl(&s, d, &root_state);
+                            }
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
+        }
+    }
+}
+
+// --- Conservative local pointer-proof analysis ---
+// A local initialized directly from `new T` (non-null owned handle) or from a
+// safe `&lvalue` borrow is proven valid if it is never reassigned, copied,
+// passed as a handle, returned, or otherwise allowed to escape. Proven
+// dereferences can omit the runtime access checks; any unproven access keeps
+// the normal inline check.
+
+Proven_Var: type struct {
+    token: raw_ptr[Token],
+    kind: i32,
+    stable: bool
+}
+
+proven_add: proc(cands: Vec[Proven_Var], tok: raw_ptr[Token], kind: i32) {
+    if tok == 0 || kind == 0 {
+        return;
+    }
+    for i: i32 = 0; i < vec_size(cands); i = i + 1 {
+        if cands[i].token == tok {
+            return;
+        }
+    }
+    pv: Proven_Var = Proven_Var{ tok, kind, true };
+    vec_append(cands, pv);
+}
+
+proven_mark_unsafe: proc(cands: Vec[Proven_Var], tok: raw_ptr[Token]) {
+    if tok == 0 {
+        return;
+    }
+    for i: i32 = 0; i < vec_size(cands); i = i + 1 {
+        if cands[i].token == tok {
+            cands[i].stable = false;
+            return;
+        }
+    }
+}
+
+proven_kind: proc(cands: Vec[Proven_Var], tok: raw_ptr[Token]) -> i32 {
+    if tok == 0 {
+        return 0;
+    }
+    for i: i32 = 0; i < vec_size(cands); i = i + 1 {
+        if cands[i].token == tok && cands[i].stable {
+            return cands[i].kind;
+        }
+    }
+    return 0;
+}
+
+proven_collect_block: @unchecked proc(cands: Vec[Proven_Var], block: raw_ptr[Block_Node]);
+
+proven_collect_expr: @unchecked proc(cands: Vec[Proven_Var], expr: raw_ptr[Expression]) {
+    if expr == 0 {
+        return;
+    }
+    match e := expr {
+        Binary_Node => {},
+        Number_Node => {},
+        Variable_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Unary_Node => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+}
+
+proven_collect_if_chain: @unchecked proc(cands: Vec[Proven_Var], node: raw_ptr[If_Node]) {
+    proven_collect_block(cands, &node.block);
+    if node.next != 0 {
+        proven_collect_if_chain(cands, node.next);
+    }
+}
+
+proven_collect_stmt: @unchecked proc(cands: Vec[Proven_Var], statement: raw_ptr[Statement]) {
+    match stmt := statement {
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = stmt;
+            match inner := es {
+                Expression => {},
+                Expression_Statement_With_Block => {
+                    wb: raw_ptr[Expression_Statement_With_Block] = inner;
+                    match concrete := wb {
+                        If_Node => {
+                            node: raw_ptr[If_Node] = concrete;
+                            proven_collect_if_chain(cands, node);
+                        },
+                        For_Node => {
+                            node: raw_ptr[For_Node] = concrete;
+                            if node.init != 0 {
+                                proven_collect_stmt(cands, node.init);
+                            }
+                            proven_collect_block(cands, &node.block);
+                        },
+                        Match_Node => {
+                            node: raw_ptr[Match_Node] = concrete;
+                            for i: i32 = 0; i < vec_size(node.blocks); i = i + 1 {
+                                proven_collect_block(cands, &node.blocks[i]);
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        Decl_Node => {
+            dchoice: raw_ptr[Decl_Node] = stmt;
+            match d := dchoice {
+                Variable_Decl_Node => {
+                    if d.rhs != 0 {
+                        rhs: raw_ptr[Expression] = d.rhs;
+                        match re := rhs {
+                            Unary_Node => {
+                                if re.token != 0 {
+                                    if re.op == OP_NEW {
+                                        proven_add(cands, d.symbol, 2);
+                                    } else if re.op == OP_REFERENCE && !re.ref_raw {
+                                        proven_add(cands, d.symbol, 1);
+                                    }
+                                }
+                            },
+                            Binary_Node => {},
+                            Number_Node => {},
+                            Variable_Node => {},
+                            Call_Node => {},
+                            String_Literal => {},
+                            Struct_Init_Node => {},
+                            Array_Literal => {}
+                        }
+                    }
+                }
+            }
+        },
+        Return_Node => {},
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {},
+        Unchecked_Block_Node => {
+            proven_collect_block(cands, &stmt.block);
+        },
+        Arena_Block_Node => {
+            proven_collect_block(cands, &stmt.block);
+        },
+        Pool_Block_Node => {
+            proven_collect_block(cands, &stmt.block);
+        },
+        With_Arena_Node => {
+            proven_collect_block(cands, &stmt.block);
+        }
+    }
+}
+
+proven_collect_block: @unchecked proc(cands: Vec[Proven_Var], block: raw_ptr[Block_Node]) {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        proven_collect_stmt(cands, &block.statements[i]);
+    }
+}
+
+// Scan uses and invalidate any candidate that escapes or is reassigned.
+proven_scan_expr: @unchecked proc(cands: Vec[Proven_Var], expr: raw_ptr[Expression], direct_safe: bool);
+
+proven_scan_assign_lhs: @unchecked proc(cands: Vec[Proven_Var], lhs: raw_ptr[Expression]) {
+    if lhs == 0 {
+        return;
+    }
+    match l := lhs {
+        Variable_Node => {
+            proven_mark_unsafe(cands, l.resolved);
+        },
+        Binary_Node => {
+            proven_scan_expr(cands, lhs, false);
+        },
+        Unary_Node => {
+            proven_scan_expr(cands, lhs, false);
+        },
+        Number_Node => {},
+        Call_Node => {
+            proven_scan_expr(cands, lhs, false);
+        },
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+}
+
+proven_scan_expr: @unchecked proc(cands: Vec[Proven_Var], expr: raw_ptr[Expression], direct_safe: bool) {
+    if expr == 0 {
+        return;
+    }
+    match e := expr {
+        Variable_Node => {
+            if !direct_safe {
+                proven_mark_unsafe(cands, e.resolved);
+            }
+        },
+        Number_Node => {},
+        String_Literal => {},
+        Binary_Node => {
+            if e.op == OP_ACCESS {
+                // The base of a field access is a non-escaping use of a
+                // handle; the selector is a field name, not a variable value.
+                proven_scan_expr(cands, e.lhs, true);
+                return;
+            }
+            if e.op == OP_ASSIGN || e.op == OP_ADD_ASSIGN || e.op == OP_SUB_ASSIGN {
+                proven_scan_assign_lhs(cands, e.lhs);
+                proven_scan_expr(cands, e.rhs, false);
+                return;
+            }
+            if e.op == OP_EQUAL || e.op == OP_NOT_EQUAL {
+                proven_scan_expr(cands, e.lhs, true);
+                proven_scan_expr(cands, e.rhs, true);
+                return;
+            }
+            proven_scan_expr(cands, e.lhs, false);
+            proven_scan_expr(cands, e.rhs, false);
+        },
+        Unary_Node => {
+            if e.op == OP_REFERENCE {
+                // Taking the address of a handle variable lets it be changed
+                // through another pointer, so that variable is not stable.
+                if e.base != 0 {
+                    match b := e.base {
+                        Variable_Node => {
+                            proven_mark_unsafe(cands, b.resolved);
+                        },
+                        Binary_Node => {
+                            proven_scan_expr(cands, e.base, false);
+                        },
+                        Number_Node => {},
+                        Call_Node => {
+                            proven_scan_expr(cands, e.base, false);
+                        },
+                        String_Literal => {},
+                        Unary_Node => {
+                            proven_scan_expr(cands, e.base, false);
+                        },
+                        Struct_Init_Node => {},
+                        Array_Literal => {}
+                    }
+                }
+                return;
+            }
+            if e.op == OP_DEREF {
+                proven_scan_expr(cands, e.base, true);
+                return;
+            }
+            if e.op == OP_ARRAY_INDEX {
+                proven_scan_expr(cands, e.base, false);
+                proven_scan_expr(cands, e.expr, false);
+                return;
+            }
+            if e.op == OP_NEW {
+                return;
+            }
+            proven_scan_expr(cands, e.base, false);
+        },
+        Call_Node => {
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                proven_scan_expr(cands, &e.args[i], false);
+            }
+        },
+        Struct_Init_Node => {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                proven_scan_expr(cands, &e.exprs[i], false);
+            }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                proven_scan_expr(cands, &e.elements[i], false);
+            }
+        }
+    }
+}
+
+proven_scan_block: @unchecked proc(cands: Vec[Proven_Var], block: raw_ptr[Block_Node]);
+
+proven_scan_if_chain: @unchecked proc(cands: Vec[Proven_Var], node: raw_ptr[If_Node]) {
+    if node.condition != 0 {
+        proven_scan_expr(cands, node.condition, false);
+    }
+    proven_scan_block(cands, &node.block);
+    if node.next != 0 {
+        proven_scan_if_chain(cands, node.next);
+    }
+}
+
+proven_scan_stmt: @unchecked proc(cands: Vec[Proven_Var], statement: raw_ptr[Statement]) {
+    match stmt := statement {
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = stmt;
+            match inner := es {
+                Expression => {
+                    proven_scan_expr(cands, inner, false);
+                },
+                Expression_Statement_With_Block => {
+                    wb: raw_ptr[Expression_Statement_With_Block] = inner;
+                    match concrete := wb {
+                        If_Node => {
+                            node: raw_ptr[If_Node] = concrete;
+                            proven_scan_if_chain(cands, node);
+                        },
+                        For_Node => {
+                            node: raw_ptr[For_Node] = concrete;
+                            if node.init != 0 {
+                                proven_scan_stmt(cands, node.init);
+                            }
+                            if node.condition != 0 {
+                                proven_scan_expr(cands, node.condition, false);
+                            }
+                            if node.post != 0 {
+                                proven_scan_expr(cands, node.post, false);
+                            }
+                            proven_scan_block(cands, &node.block);
+                        },
+                        Match_Node => {
+                            node: raw_ptr[Match_Node] = concrete;
+                            if node.subject != 0 && node.subject.rhs != 0 {
+                                proven_scan_expr(cands, node.subject.rhs, false);
+                            }
+                            for i: i32 = 0; i < vec_size(node.blocks); i = i + 1 {
+                                proven_scan_block(cands, &node.blocks[i]);
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        Decl_Node => {
+            dchoice: raw_ptr[Decl_Node] = stmt;
+            match d := dchoice {
+                Variable_Decl_Node => {
+                    if d.rhs != 0 {
+                        proven_scan_expr(cands, d.rhs, false);
+                    }
+                }
+            }
+        },
+        Return_Node => {
+            if stmt.expr != 0 {
+                proven_scan_expr(cands, stmt.expr, false);
+            }
+        },
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {},
+        Unchecked_Block_Node => {
+            proven_scan_block(cands, &stmt.block);
+        },
+        Arena_Block_Node => {
+            proven_scan_block(cands, &stmt.block);
+        },
+        Pool_Block_Node => {
+            proven_scan_block(cands, &stmt.block);
+        },
+        With_Arena_Node => {
+            if stmt.expression != 0 {
+                proven_scan_expr(cands, stmt.expression, false);
+            }
+            proven_scan_block(cands, &stmt.block);
+        }
+    }
+}
+
+proven_scan_block: @unchecked proc(cands: Vec[Proven_Var], block: raw_ptr[Block_Node]) {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        proven_scan_stmt(cands, &block.statements[i]);
+    }
+    for i: i32 = 0; i < vec_size(block.defers); i = i + 1 {
+        proven_scan_expr(cands, &block.defers[i], false);
+    }
+}
+
+// Mark proven dereferences on the already-typed AST.
+proven_mark_expr: @unchecked proc(cands: Vec[Proven_Var], expr: raw_ptr[Expression]);
+
+proven_mark_block: @unchecked proc(cands: Vec[Proven_Var], block: raw_ptr[Block_Node]);
+
+proven_mark_if_chain: @unchecked proc(cands: Vec[Proven_Var], node: raw_ptr[If_Node]) {
+    if node.condition != 0 {
+        proven_mark_expr(cands, node.condition);
+    }
+    proven_mark_block(cands, &node.block);
+    if node.next != 0 {
+        proven_mark_if_chain(cands, node.next);
+    }
+}
+
+proven_mark_stmt: @unchecked proc(cands: Vec[Proven_Var], statement: raw_ptr[Statement]) {
+    match stmt := statement {
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = stmt;
+            match inner := es {
+                Expression => {
+                    proven_mark_expr(cands, inner);
+                },
+                Expression_Statement_With_Block => {
+                    wb: raw_ptr[Expression_Statement_With_Block] = inner;
+                    match concrete := wb {
+                        If_Node => {
+                            node: raw_ptr[If_Node] = concrete;
+                            proven_mark_if_chain(cands, node);
+                        },
+                        For_Node => {
+                            node: raw_ptr[For_Node] = concrete;
+                            if node.init != 0 {
+                                proven_mark_stmt(cands, node.init);
+                            }
+                            if node.condition != 0 {
+                                proven_mark_expr(cands, node.condition);
+                            }
+                            if node.post != 0 {
+                                proven_mark_expr(cands, node.post);
+                            }
+                            proven_mark_block(cands, &node.block);
+                        },
+                        Match_Node => {
+                            node: raw_ptr[Match_Node] = concrete;
+                            for i: i32 = 0; i < vec_size(node.blocks); i = i + 1 {
+                                proven_mark_block(cands, &node.blocks[i]);
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        Decl_Node => {
+            dchoice: raw_ptr[Decl_Node] = stmt;
+            match d := dchoice {
+                Variable_Decl_Node => {
+                    if d.rhs != 0 {
+                        proven_mark_expr(cands, d.rhs);
+                    }
+                }
+            }
+        },
+        Return_Node => {
+            if stmt.expr != 0 {
+                proven_mark_expr(cands, stmt.expr);
+            }
+        },
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {},
+        Unchecked_Block_Node => {
+            proven_mark_block(cands, &stmt.block);
+        },
+        Arena_Block_Node => {
+            proven_mark_block(cands, &stmt.block);
+        },
+        Pool_Block_Node => {
+            proven_mark_block(cands, &stmt.block);
+        },
+        With_Arena_Node => {
+            if stmt.expression != 0 {
+                proven_mark_expr(cands, stmt.expression);
+            }
+            proven_mark_block(cands, &stmt.block);
+        }
+    }
+}
+
+proven_mark_expr: @unchecked proc(cands: Vec[Proven_Var], expr: raw_ptr[Expression]) {
+    if expr == 0 {
+        return;
+    }
+    match e := expr {
+        Binary_Node => {
+            if e.op == OP_ACCESS {
+                if e.needs_ptr_deref && e.deref_checked && e.lhs != 0 {
+                    base: raw_ptr[Expression] = e.lhs;
+                    match le := base {
+                        Variable_Node => {
+                            k: i32 = proven_kind(cands, le.resolved);
+                            if k != 0 {
+                                e.deref_proven_kind = k;
+                            }
+                        },
+                        Binary_Node => {},
+                        Number_Node => {},
+                        Call_Node => {},
+                        String_Literal => {},
+                        Unary_Node => {},
+                        Struct_Init_Node => {},
+                        Array_Literal => {}
+                    }
+                }
+                proven_mark_expr(cands, e.lhs);
+                return;
+            }
+            proven_mark_expr(cands, e.lhs);
+            proven_mark_expr(cands, e.rhs);
+        },
+        Unary_Node => {
+            if e.op == OP_DEREF && e.deref_checked && e.base != 0 {
+                b: raw_ptr[Expression] = e.base;
+                match be := b {
+                    Variable_Node => {
+                        k2: i32 = proven_kind(cands, be.resolved);
+                        if k2 != 0 {
+                            e.deref_proven_kind = k2;
+                        }
+                    },
+                    Binary_Node => {},
+                    Number_Node => {},
+                    Call_Node => {},
+                    String_Literal => {},
+                    Unary_Node => {},
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+            }
+            proven_mark_expr(cands, e.base);
+            if e.op == OP_ARRAY_INDEX {
+                proven_mark_expr(cands, e.expr);
+            }
+        },
+        Call_Node => {
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                proven_mark_expr(cands, &e.args[i]);
+            }
+        },
+        Struct_Init_Node => {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                proven_mark_expr(cands, &e.exprs[i]);
+            }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                proven_mark_expr(cands, &e.elements[i]);
+            }
+        },
+        Number_Node => {},
+        Variable_Node => {},
+        String_Literal => {}
+    }
+}
+
+proven_mark_block: @unchecked proc(cands: Vec[Proven_Var], block: raw_ptr[Block_Node]) {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        proven_mark_stmt(cands, &block.statements[i]);
+    }
+    for i: i32 = 0; i < vec_size(block.defers); i = i + 1 {
+        proven_mark_expr(cands, &block.defers[i]);
+    }
+}
+
+proven_analyze_block: proc(block: raw_ptr[Block_Node]) {
+    cands: Vec[Proven_Var ]= vec_new(Proven_Var);
+    proven_collect_block(cands, block);
+    proven_scan_block(cands, block);
+    proven_mark_block(cands, block);
+}
+
+start_proof_analysis: @unchecked proc(ast: raw_ptr[Ast]) {
+    rb: raw_ptr[Block_Node] = &ast.root_block;
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
+        stmt: raw_ptr[Statement] = &rb.statements[i];
+        match st := stmt {
+            Decl_Node => {
+                dchoice: raw_ptr[Decl_Node] = st;
+                match d := dchoice {
+                    Variable_Decl_Node => {
+                        vt: Type = d.var_type;
+                        match pt := vt {
+                            Type_Proc => {
+                                if pt.block != 0 {
+                                    proven_analyze_block(pt.block);
+                                }
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
+        }
+    }
+}

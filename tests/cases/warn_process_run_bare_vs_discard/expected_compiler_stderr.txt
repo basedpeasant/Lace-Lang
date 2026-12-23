@@ -1,0 +1,9 @@
+
+main.lace:4:5:
+Compile warning: result of call 'run' is not used; use '_ = ...' to discard it explicitly
+2 | main: proc() {
+3 |     args: Vec[string] = vec_new(string)
+4 |     process.run("true", args)
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+5 |     _ = process.run("true", args)
+6 |     println("ran")

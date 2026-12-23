@@ -1,0 +1,8 @@
+main: proc() {
+    v: Vec[i64] = vec_new(i64);
+    x: i64 = 0 - 5;
+    vec_append(v, x);
+    vec_append(v, 9000000000);
+    println(v[0], " ", v[1]);
+    vec_free(v);
+}

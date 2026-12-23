@@ -1,0 +1,21 @@
+main: proc() {
+    bytes: Vec[u8] = vec_new(u8);
+    vec_append(bytes, 'a');
+    vec_append(bytes, 'b');
+    vec_append(bytes, 'c');
+    vec_append(bytes, 'd');
+    original: string = string_from_bytes(bytes);
+    vec_free(bytes);
+
+    copy: string = string_copy(original);
+    defer string_free(copy);
+    slice: string = string_slice(copy, 1, 3);
+    defer string_free(slice);
+    joined: string = string_concat(slice, "!");
+    defer string_free(joined);
+    println(copy, " ", slice, " ", joined, " ", copy.length, " ", slice.length);
+    println(string_equal(slice, "bc"), " ", string_equal(slice, "bd"));
+    println(string_starts_with(copy, "ab"), " ", string_starts_with(copy, "bc"));
+    string_free(original);
+    println(joined[0], " ", joined[2]);
+}

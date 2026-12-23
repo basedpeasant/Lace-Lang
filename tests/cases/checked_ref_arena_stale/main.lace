@@ -1,0 +1,11 @@
+Node: type struct { value: i32 }
+main: proc() {
+    r: Checked_Ref[i32]
+    arena scratch {
+        p: *Node = new Node
+        p.value = 11
+        r = checked_ref(p, p.value)
+        println(checked_ref_is_valid(r), " ", checked_ref_get(r))
+    }
+    println("after arena valid=", checked_ref_is_valid(r))
+}

@@ -1,0 +1,3524 @@
+// Compile-time borrow/lifetime analysis and proven borrow lowering.
+//
+// Rules implemented here (safe `&` borrows only; raw pointers and `unchecked`
+// remain the explicit boundary):
+// - A borrow stored in a variable is confined to that variable's lifetime and
+//   cannot escape through a return, aggregate store, or unknown call.
+// - Call-scoped borrows are allowed into parameters whose escape summary says
+//   they do not escape the call.
+// - Releasing, freeing, or mutating an owner while a loan is live along a path
+//   is rejected at compile time. Liveness is flow-sensitive (branch returns
+//   and non-continuing paths do not keep loans live).
+// - Proven local borrows and non-escaping call-scoped borrow parameters are
+//   lowered to plain C pointers and omit runtime scope checks entirely.
+
+B_LOCAL: i32 = 1;
+B_HANDLE: i32 = 2;
+B_VEC: i32 = 3;
+B_SLICE_ARRAY: i32 = 4;
+B_SLICE_VEC: i32 = 5;
+B_PLAIN_ACCESS: i32 = 3;
+B_EFFECT_FREE: i32 = 1;
+B_EFFECT_VEC_MUT: i32 = 2;
+
+B_Item: type struct {
+    token: raw_ptr[Token]
+}
+
+B_Tokens: type struct {
+    items: Vec[B_Item]
+}
+
+b_tokens_new: @unchecked proc() -> B_Tokens {
+    return B_Tokens{ vec_new(B_Item) };
+}
+
+b_t_has: @unchecked proc(ts: raw_ptr[B_Tokens], token: raw_ptr[Token]) -> bool {
+    for i: i32 = 0; i < vec_size(ts.items); i = i + 1 {
+        if ts.items[i].token == token {
+            return true;
+        }
+    }
+    return false;
+}
+
+b_t_add: @unchecked proc(ts: raw_ptr[B_Tokens], token: raw_ptr[Token]) {
+    if token == 0 || b_t_has(ts, token) {
+        return;
+    }
+    it: B_Item = B_Item{ token };
+    vec_append(ts.items, it);
+}
+
+b_t_remove: @unchecked proc(ts: raw_ptr[B_Tokens], token: raw_ptr[Token]) {
+    i: i32 = 0;
+    for i < vec_size(ts.items) {
+        if ts.items[i].token == token {
+            j: i32 = i;
+            for j + 1 < vec_size(ts.items) {
+                ts.items[j] = ts.items[j + 1];
+                j = j + 1;
+            }
+            vec_resize(ts.items, vec_size(ts.items) - 1);
+            return;
+        }
+        i = i + 1;
+    }
+}
+
+b_t_copy: @unchecked proc(dst: raw_ptr[B_Tokens], src: raw_ptr[B_Tokens]) {
+    vec_resize(dst.items, 0);
+    for i: i32 = 0; i < vec_size(src.items); i = i + 1 {
+        vec_append(dst.items, src.items[i]);
+    }
+}
+
+b_t_union: @unchecked proc(dst: raw_ptr[B_Tokens], src: raw_ptr[B_Tokens]) {
+    for i: i32 = 0; i < vec_size(src.items); i = i + 1 {
+        b_t_add(dst, src.items[i].token);
+    }
+}
+
+b_int_add_unique: @unchecked proc(items: Vec[i32], value: i32) {
+    for i: i32 = 0; i < vec_size(items); i = i + 1 {
+        if items[i] == value {
+            return;
+        }
+    }
+    vec_append(items, value);
+}
+
+b_int_copy: @unchecked proc(src: Vec[i32]) -> Vec[i32] {
+    ret: Vec[i32] = vec_new(i32);
+    for i: i32 = 0; i < vec_size(src); i = i + 1 {
+        vec_append(ret, src[i]);
+    }
+    return ret;
+}
+
+b_int_lists_equal: @unchecked proc(a: Vec[i32], b: Vec[i32]) -> bool {
+    if vec_size(a) != vec_size(b) {
+        return false;
+    }
+    for i: i32 = 0; i < vec_size(a); i = i + 1 {
+        found: bool = false;
+        for j: i32 = 0; j < vec_size(b); j = j + 1 {
+            if a[i] == b[j] {
+                found = true;
+            }
+        }
+        if !found {
+            return false;
+        }
+    }
+    return true;
+}
+
+b_int_overlap: @unchecked proc(a: Vec[i32], b: Vec[i32]) -> bool {
+    for i: i32 = 0; i < vec_size(a); i = i + 1 {
+        for j: i32 = 0; j < vec_size(b); j = j + 1 {
+            if a[i] == b[j] {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// Globals queried during borrow analysis and, afterwards, by codegen.
+// ---------------------------------------------------------------------------
+
+B_Site: type struct {
+    site_id: i32,
+    expr: raw_ptr[Expression],
+    kind: i32,
+    root_token: raw_ptr[Token],
+    root_name: string,
+    root_scope: u32
+}
+
+B_Live: type struct {
+    stmt: raw_ptr[Statement],
+    tokens: B_Tokens
+}
+
+B_Param: type struct {
+    escapes: bool,
+    effect: i32
+}
+
+B_Proc_Summary: type struct {
+    decl: raw_ptr[Variable_Decl_Node],
+    params: Vec[B_Param]
+}
+
+B_Loan: type struct {
+    site_id: i32,
+    groups: Vec[i32]
+}
+
+B_Origin: type struct {
+    token: raw_ptr[Token],
+    loans: Vec[B_Loan]
+}
+
+B_Group_Binding: type struct {
+    token: raw_ptr[Token],
+    groups: Vec[i32]
+}
+
+B_Flow: type struct {
+    origins: Vec[B_Origin],
+    groups: Vec[B_Group_Binding],
+    reachable: bool
+}
+
+B_Expr_Key: type struct {
+    expr: raw_ptr[Expression]
+}
+
+B_Context: type struct {
+    ast: raw_ptr[Ast],
+    scopes: Vec[Scope],
+    current_scope: u32,
+    unchecked_depth: i32,
+    next_group: i32,
+    current_return_pointer: bool
+}
+
+b_sites: Vec[B_Site];
+b_live: Vec[B_Live];
+b_live_heads: Vec[i32];
+b_live_next: Vec[i32];
+b_summaries: Vec[B_Proc_Summary];
+b_plain_vars: B_Tokens;
+b_plain_expr_items: Vec[B_Expr_Key];
+b_runtime_scopes: Vec[i32];
+borrow_ast: raw_ptr[Ast] = 0;
+
+b_proc_param_count: i32 = 0;
+
+b_expr_is_plain_internal: @unchecked proc(expr: raw_ptr[Expression]) -> bool;
+
+b_var_token_of: @unchecked proc(v: raw_ptr[Variable_Node]) -> raw_ptr[Token] {
+    if v.resolved != 0 {
+        return v.resolved;
+    }
+    return v.symbol;
+}
+
+b_var_expr_token: @unchecked proc(expr: raw_ptr[Expression]) -> raw_ptr[Token] {
+    if expr == 0 {
+        return 0;
+    }
+    match e := expr {
+        Variable_Node => { return b_var_token_of(e); },
+        Binary_Node => {},
+        Number_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Unary_Node => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return 0;
+}
+
+b_error_token: @unchecked proc(expr: raw_ptr[Expression], fallback: raw_ptr[Token]) -> raw_ptr[Token] {
+    if expr != 0 {
+        match e := expr {
+            Unary_Node => { if e.token != 0 { return e.token; } },
+            Binary_Node => { if e.token != 0 { return e.token; } },
+            Call_Node => { if e.name != 0 { return e.name; } },
+            Variable_Node => { if e.symbol != 0 { return e.symbol; } },
+            Number_Node => {},
+            String_Literal => {},
+            Struct_Init_Node => {},
+            Array_Literal => {}
+        }
+    }
+    return fallback;
+}
+
+b_decl_by_token: @unchecked proc(scopes: Vec[Scope], token: raw_ptr[Token]) -> raw_ptr[Variable_Decl_Node] {
+    for i: i32 = 0; i < vec_size(scopes); i = i + 1 {
+        map: Vec[Variable_Decl_Node] = scopes[i].map;
+        for j: i32 = 0; j < vec_size(map); j = j + 1 {
+            if map[j].symbol == token {
+                return &map[j];
+            }
+        }
+    }
+    return 0;
+}
+
+b_scope_of_token: @unchecked proc(scopes: Vec[Scope], token: raw_ptr[Token]) -> u32 {
+    for i: i32 = 0; i < vec_size(scopes); i = i + 1 {
+        map: Vec[Variable_Decl_Node] = scopes[i].map;
+        for j: i32 = 0; j < vec_size(map); j = j + 1 {
+            if map[j].symbol == token {
+                return scopes[i].id;
+            }
+        }
+    }
+    return 0;
+}
+
+b_scope_is_ancestor: @unchecked proc(scopes: Vec[Scope], ancestor: u32, descendant: u32) -> bool {
+    cur: u32 = descendant;
+    steps: i32 = 0;
+    for steps <= vec_size(scopes) {
+        if cur == ancestor {
+            return true;
+        }
+        if cur == 0 {
+            break;
+        }
+        found: bool = false;
+        for i: i32 = 0; i < vec_size(scopes); i = i + 1 {
+            if scopes[i].id == cur {
+                next: u32 = scopes[i].parent_scope;
+                if next == cur {
+                    return false;
+                }
+                cur = next;
+                found = true;
+            }
+        }
+        if !found {
+            break;
+        }
+        steps = steps + 1;
+    }
+    return false;
+}
+
+b_is_group_var_type: @unchecked proc(t: raw_ptr[Type]) -> bool {
+    return is_safe_pointer_type(t) || is_dynamic_array_type(t);
+}
+
+b_root_token: @unchecked proc(expr: raw_ptr[Expression]) -> raw_ptr[Token] {
+    if expr == 0 {
+        return 0;
+    }
+    match e := expr {
+        Variable_Node => { return b_var_token_of(e); },
+        Binary_Node => {
+            if e.op == OP_ACCESS {
+                return b_root_token(e.lhs);
+            }
+        },
+        Unary_Node => {
+            if e.op == OP_ARRAY_INDEX || e.op == OP_DEREF {
+                return b_root_token(e.base);
+            }
+        },
+        Number_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return 0;
+}
+
+b_base_is_variable: @unchecked proc(expr: raw_ptr[Expression]) -> bool {
+    if expr == 0 {
+        return false;
+    }
+    match e := expr {
+        Variable_Node => { return true; },
+        Binary_Node => {},
+        Number_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Unary_Node => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return false;
+}
+
+b_find_site_for_expr: @unchecked proc(expr: raw_ptr[Expression]) -> i32 {
+    for i: i32 = 0; i < vec_size(b_sites); i = i + 1 {
+        if b_sites[i].expr == expr {
+            return b_sites[i].site_id;
+        }
+    }
+    return 0;
+}
+
+b_site_by_id: @unchecked proc(site_id: i32) -> raw_ptr[B_Site] {
+    for i: i32 = 0; i < vec_size(b_sites); i = i + 1 {
+        if b_sites[i].site_id == site_id {
+            return &b_sites[i];
+        }
+    }
+    return 0;
+}
+
+b_get_site: @unchecked proc(expr: raw_ptr[Expression], ctx: raw_ptr[B_Context]) -> i32 {
+    existing: i32 = b_find_site_for_expr(expr);
+    if existing != 0 {
+        return existing;
+    }
+    base: raw_ptr[Expression] = 0;
+    match e := expr {
+        Unary_Node => { base = e.base; },
+        Binary_Node => {},
+        Number_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Variable_Node => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    root_tok: raw_ptr[Token] = b_root_token(base);
+    root_decl: raw_ptr[Variable_Decl_Node] = b_decl_by_token(ctx.scopes, root_tok);
+    root_scope: u32 = b_scope_of_token(ctx.scopes, root_tok);
+    root_name: string = "";
+    kind: i32 = B_LOCAL;
+    if root_decl != 0 {
+        root_name = root_decl.symbol.tok;
+        simple: bool = b_base_is_variable(base);
+        if !simple {
+            if is_dynamic_array_type(&root_decl.var_type) {
+                kind = B_VEC;
+            } else if is_safe_pointer_type(&root_decl.var_type) {
+                kind = B_HANDLE;
+            }
+        }
+    }
+    site_id: i32 = vec_size(b_sites) + 1;
+    s: B_Site = B_Site{ site_id, expr, kind, root_tok, root_name, root_scope };
+    vec_append(b_sites, s);
+    return site_id;
+}
+
+b_all_current_groups: @unchecked proc(st: raw_ptr[B_Flow]) -> Vec[i32] {
+    ret: Vec[i32] = vec_new(i32)
+    for i: i32 = 0; i < vec_size(st.groups); i = i + 1 {
+        gs: Vec[i32] = st.groups[i].groups
+        for j: i32 = 0; j < vec_size(gs); j = j + 1 {
+            b_int_add_unique(ret, gs[j])
+        }
+    }
+    return ret
+}
+
+b_get_slice_site: @unchecked proc(expr: raw_ptr[Expression], st: raw_ptr[B_Flow], ctx: raw_ptr[B_Context]) -> i32 {
+    existing: i32 = b_find_site_for_expr(expr)
+    if existing != 0 {
+        return existing
+    }
+    base: raw_ptr[Expression] = 0
+    match e := expr {
+        Call_Node => {
+            if vec_size(e.args) > 0 {
+                base = &e.args[0]
+            }
+        },
+        Binary_Node => {},
+        Number_Node => {},
+        Unary_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {},
+        Variable_Node => {}
+    }
+    root_tok: raw_ptr[Token] = b_root_token(base)
+    root_decl: raw_ptr[Variable_Decl_Node] = b_decl_by_token(ctx.scopes, root_tok)
+    root_scope: u32 = b_scope_of_token(ctx.scopes, root_tok)
+    root_name: string = ""
+    kind: i32 = B_SLICE_ARRAY
+    if root_decl != 0 {
+        root_name = root_decl.symbol.tok
+    }
+    match e := expr {
+        Call_Node => {
+            if e.intrinsic_kind == 2 {
+                kind = B_SLICE_VEC
+            }
+        },
+        Binary_Node => {},
+        Number_Node => {},
+        Unary_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {},
+        Variable_Node => {}
+    }
+    site_id: i32 = vec_size(b_sites) + 1
+    s: B_Site = B_Site{ site_id, expr, kind, root_tok, root_name, root_scope }
+    vec_append(b_sites, s)
+    return site_id
+}
+
+// ---------------------------------------------------------------------------
+// Procedure summaries: which pointer parameters escape, and which calls can
+// invalidate/free/mutate an object passed to them.
+// ---------------------------------------------------------------------------
+
+b_call_target_decl: @unchecked proc(call: raw_ptr[Call_Node]) -> raw_ptr[Variable_Decl_Node] {
+    name: string = call.name.tok;
+    if call.new_name != 0 {
+        name = call.new_name[0];
+    }
+    return find_proc_decl_by_name(borrow_ast, name);
+}
+
+b_summary_for_decl: @unchecked proc(decl: raw_ptr[Variable_Decl_Node]) -> raw_ptr[B_Proc_Summary] {
+    if decl == 0 {
+        return 0;
+    }
+    for i: i32 = 0; i < vec_size(b_summaries); i = i + 1 {
+        r: raw_ptr[B_Proc_Summary] = &b_summaries[i];
+        if r.decl == decl || r.decl.symbol == decl.symbol {
+            return r;
+        }
+    }
+    return 0;
+}
+
+b_summary_for_call: @unchecked proc(call: raw_ptr[Call_Node]) -> raw_ptr[B_Proc_Summary] {
+    return b_summary_for_decl(b_call_target_decl(call));
+}
+
+b_var_name_token: @unchecked proc(expr: raw_ptr[Expression]) -> raw_ptr[Token] {
+    return b_var_expr_token(expr);
+}
+
+b_t_has_expr: @unchecked proc(items: B_Tokens, token: raw_ptr[Token]) -> bool {
+    ts: B_Tokens = items;
+    return b_t_has(&ts, token);
+}
+
+b_contains_tainted: @unchecked proc(expr: raw_ptr[Expression], tainted: raw_ptr[B_Tokens]) -> bool {
+    if expr == 0 {
+        return false;
+    }
+    match e := expr {
+        Variable_Node => { return b_t_has(tainted, b_var_token_of(e)); },
+        Number_Node => {},
+        String_Literal => {},
+        Binary_Node => {
+            return b_contains_tainted(e.lhs, tainted) || b_contains_tainted(e.rhs, tainted);
+        },
+        Unary_Node => {
+            return b_contains_tainted(e.base, tainted) || b_contains_tainted(e.expr, tainted);
+        },
+        Call_Node => {
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                if b_contains_tainted(&e.args[i], tainted) {
+                    return true;
+                }
+            }
+        },
+        Struct_Init_Node => {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                if b_contains_tainted(&e.exprs[i], tainted) {
+                    return true;
+                }
+            }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                if b_contains_tainted(&e.elements[i], tainted) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+b_is_param_name: @unchecked proc(call: raw_ptr[Call_Node], name: string) -> bool {
+    return strcmp(call.name.tok, name);
+}
+
+b_is_free_call_name: @unchecked proc(name: string) -> bool {
+    return strcmp(name, "release") || strcmp(name, "vec_free") || strcmp(name, "array_free");
+}
+
+b_is_vec_mut_call_name: @unchecked proc(name: string) -> bool {
+    return strcmp(name, "vec_append") || strcmp(name, "array_append") ||
+           strcmp(name, "vec_insert") || strcmp(name, "array_insert") ||
+           strcmp(name, "vec_resize") || strcmp(name, "array_resize");
+}
+
+// Whether an expression's value is an alias of a tracked pointer, rather than
+// merely containing a load through one (e.g. `a.*` loads an i32, not a loan).
+b_rhs_pointer_tainted: @unchecked proc(expr: raw_ptr[Expression], tainted: raw_ptr[B_Tokens]) -> bool {
+    if expr == 0 { return false; }
+    match e := expr {
+        Variable_Node => { return b_t_has(tainted, b_var_token_of(e)); },
+        Binary_Node => {
+            if e.op == OP_ASSIGN { return b_rhs_pointer_tainted(e.rhs, tainted); }
+            return false;
+        },
+        Unary_Node => {
+            if e.op == OP_DEREF || e.op == OP_NEW { return false; }
+            return b_rhs_pointer_tainted(e.base, tainted);
+        },
+        Call_Node => {},
+        Number_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return false;
+}
+
+b_collect_taint_expr: @unchecked proc(expr: raw_ptr[Expression], tainted: raw_ptr[B_Tokens]) {
+    if expr == 0 {
+        return;
+    }
+    match e := expr {
+        Binary_Node => {
+            if e.op == OP_ASSIGN && e.lhs != 0 && e.rhs != 0 {
+                match l := e.lhs {
+                    Variable_Node => {
+                        if b_rhs_pointer_tainted(e.rhs, tainted) {
+                            b_t_add(tainted, b_var_token_of(l));
+                        }
+                    },
+                    Binary_Node => {},
+                    Number_Node => {},
+                    Call_Node => {},
+                    String_Literal => {},
+                    Unary_Node => {},
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+            }
+            b_collect_taint_expr(e.lhs, tainted);
+            b_collect_taint_expr(e.rhs, tainted);
+        },
+        Unary_Node => {
+            b_collect_taint_expr(e.base, tainted);
+            b_collect_taint_expr(e.expr, tainted);
+        },
+        Call_Node => {
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                b_collect_taint_expr(&e.args[i], tainted);
+            }
+        },
+        Struct_Init_Node => {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                b_collect_taint_expr(&e.exprs[i], tainted);
+            }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                b_collect_taint_expr(&e.elements[i], tainted);
+            }
+        },
+        Variable_Node => {},
+        Number_Node => {},
+        String_Literal => {}
+    }
+}
+
+b_collect_taint_block: @unchecked proc(block: raw_ptr[Block_Node], tainted: raw_ptr[B_Tokens]);
+b_collect_taint_if: @unchecked proc(node: raw_ptr[If_Node], tainted: raw_ptr[B_Tokens]) {
+    if node == 0 {
+        return;
+    }
+    if node.condition != 0 {
+        b_collect_taint_expr(node.condition, tainted);
+    }
+    b_collect_taint_block(&node.block, tainted);
+    if node.next != 0 {
+        b_collect_taint_if(node.next, tainted);
+    }
+}
+b_collect_taint_stmt: @unchecked proc(stmt: raw_ptr[Statement], tainted: raw_ptr[B_Tokens]) {
+    if stmt == 0 {
+        return;
+    }
+    match s := stmt {
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = s;
+            match inner := es {
+                Expression => {
+                    b_collect_taint_expr(inner, tainted);
+                },
+                Expression_Statement_With_Block => {
+                    wb: raw_ptr[Expression_Statement_With_Block] = inner;
+                    match w := wb {
+                        If_Node => {
+                            node: raw_ptr[If_Node] = w;
+                            b_collect_taint_if(node, tainted);
+                        },
+                        For_Node => {
+                            node: raw_ptr[For_Node] = w;
+                            if node.init != 0 {
+                                b_collect_taint_stmt(node.init, tainted);
+                            }
+                            b_collect_taint_block(&node.block, tainted);
+                        },
+                        Match_Node => {
+                            node: raw_ptr[Match_Node] = w;
+                            for i: i32 = 0; i < vec_size(node.blocks); i = i + 1 {
+                                b_collect_taint_block(&node.blocks[i], tainted);
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        Decl_Node => {
+            d: raw_ptr[Decl_Node] = s;
+            match dv := d {
+                Variable_Decl_Node => {
+                    if dv.is_match_binding { return; }
+                    if dv.rhs != 0 {
+                        if b_rhs_pointer_tainted(dv.rhs, tainted) {
+                            b_t_add(tainted, dv.symbol);
+                        }
+                        b_collect_taint_expr(dv.rhs, tainted);
+                    }
+                }
+            }
+        },
+        Return_Node => {
+            if s.expr != 0 {
+                b_collect_taint_expr(s.expr, tainted);
+            }
+        },
+        Unchecked_Block_Node => { b_collect_taint_block(&s.block, tainted); },
+        Arena_Block_Node => { b_collect_taint_block(&s.block, tainted); },
+        Pool_Block_Node => { b_collect_taint_block(&s.block, tainted); },
+        With_Arena_Node => {
+            if s.expression != 0 {
+                b_collect_taint_expr(s.expression, tainted);
+            }
+            b_collect_taint_block(&s.block, tainted);
+        },
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Per-parameter escape and invalidation summary scanners
+// ---------------------------------------------------------------------------
+
+b_wb_escape: @unchecked proc(wb: raw_ptr[Expression_Statement_With_Block], tainted: raw_ptr[B_Tokens]) -> bool;
+b_stmt_escape: @unchecked proc(stmt: raw_ptr[Statement], tainted: raw_ptr[B_Tokens]) -> bool;
+
+b_block_escape: @unchecked proc(block: raw_ptr[Block_Node], tainted: raw_ptr[B_Tokens]) -> bool {
+    found: bool = false;
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        if b_stmt_escape(&block.statements[i], tainted) {
+            found = true;
+        }
+    }
+    for i: i32 = 0; i < vec_size(block.defers); i = i + 1 {
+        if b_expr_escape(&block.defers[i], tainted, false) {
+            found = true;
+        }
+    }
+    return found;
+}
+
+b_if_escape: @unchecked proc(node: raw_ptr[If_Node], tainted: raw_ptr[B_Tokens]) -> bool {
+    if node == 0 {
+        return false;
+    }
+    found: bool = b_block_escape(&node.block, tainted);
+    if node.condition != 0 && b_expr_escape(node.condition, tainted, false) {
+        found = true;
+    }
+    if node.next != 0 && b_if_escape(node.next, tainted) {
+        found = true;
+    }
+    return found;
+}
+
+b_wb_escape: @unchecked proc(wb: raw_ptr[Expression_Statement_With_Block], tainted: raw_ptr[B_Tokens]) -> bool {
+    match w := wb {
+        If_Node => {
+            node: raw_ptr[If_Node] = w;
+            return b_if_escape(node, tainted);
+        },
+        For_Node => {
+            node: raw_ptr[For_Node] = w;
+            found: bool = b_block_escape(&node.block, tainted);
+            if node.init != 0 && b_stmt_escape(node.init, tainted) { found = true; }
+            if node.condition != 0 && b_expr_escape(node.condition, tainted, false) { found = true; }
+            if node.post != 0 && b_expr_escape(node.post, tainted, false) { found = true; }
+            return found;
+        },
+        Match_Node => {
+            node: raw_ptr[Match_Node] = w;
+            found: bool = false;
+            if node.subject != 0 && node.subject.rhs != 0 && b_expr_escape(node.subject.rhs, tainted, false) { found = true; }
+            for i: i32 = 0; i < vec_size(node.blocks); i = i + 1 {
+                if b_block_escape(&node.blocks[i], tainted) { found = true; }
+            }
+            return found;
+        }
+    }
+    return false;
+}
+
+b_stmt_escape: @unchecked proc(stmt: raw_ptr[Statement], tainted: raw_ptr[B_Tokens]) -> bool {
+    if stmt == 0 {
+        return false;
+    }
+    match s := stmt {
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = s;
+            match inner := es {
+                Expression => { return b_expr_escape(inner, tainted, false); },
+                Expression_Statement_With_Block => { return b_wb_escape(inner, tainted); }
+            }
+        },
+        Decl_Node => {
+            d: raw_ptr[Decl_Node] = s;
+            match dv := d {
+                Variable_Decl_Node => {
+                    if dv.is_match_binding || dv.rhs == 0 {
+                        return false;
+                    }
+                    return b_expr_escape(dv.rhs, tainted, false);
+                }
+            }
+        },
+        Return_Node => {
+            if s.expr == 0 {
+                return false;
+            }
+            return b_expr_escape(s.expr, tainted, true);
+        },
+        Unchecked_Block_Node => { return b_block_escape(&s.block, tainted); },
+        Arena_Block_Node => { return b_block_escape(&s.block, tainted); },
+        Pool_Block_Node => { return b_block_escape(&s.block, tainted); },
+        With_Arena_Node => {
+            r: bool = b_block_escape(&s.block, tainted);
+            if s.expression != 0 && b_expr_escape(s.expression, tainted, false) { r = true; }
+            return r;
+        },
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {}
+    }
+    return false;
+}
+
+b_expr_escape: @unchecked proc(expr: raw_ptr[Expression], tainted: raw_ptr[B_Tokens], value_mode: bool) -> bool {
+    if expr == 0 {
+        return false;
+    }
+    match e := expr {
+        Variable_Node => {
+            if value_mode {
+                return b_t_has(tainted, b_var_token_of(e));
+            }
+            return false;
+        },
+        Number_Node => {},
+        String_Literal => {},
+        Binary_Node => {
+            if e.op == OP_ASSIGN {
+                rhs_value_mode: bool = true
+                match le := e.lhs {
+                    Variable_Node => { rhs_value_mode = value_mode },
+                    Binary_Node => {},
+                    Number_Node => {},
+                    Call_Node => {},
+                    String_Literal => {},
+                    Unary_Node => {},
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+                return b_expr_escape(e.rhs, tainted, rhs_value_mode) || b_expr_escape(e.lhs, tainted, false)
+            }
+            if e.op == OP_ACCESS {
+                l: bool = b_expr_escape(e.lhs, tainted, false);
+                r: bool = b_expr_escape(e.rhs, tainted, false);
+                return l || r;
+            }
+            if (e.op == OP_EQUAL || e.op == OP_NOT_EQUAL) && e.ptr_cmp != 0 {
+                return false;
+            }
+            l: bool = b_expr_escape(e.lhs, tainted, value_mode)
+            r: bool = b_expr_escape(e.rhs, tainted, value_mode)
+            return l || r
+        },
+        Unary_Node => {
+            if e.op == OP_DEREF {
+                return b_expr_escape(e.base, tainted, false);
+            }
+            if e.op == OP_NEW {
+                return false;
+            }
+            if e.op == OP_REFERENCE {
+                return b_contains_tainted(e.base, tainted);
+            }
+            if e.op == OP_ARRAY_INDEX {
+                return b_expr_escape(e.base, tainted, false) || b_expr_escape(e.expr, tainted, true);
+            }
+            return b_expr_escape(e.base, tainted, value_mode);
+        },
+        Call_Node => {
+            found: bool = false;
+            nm: string = e.name.tok;
+            summary: raw_ptr[B_Proc_Summary] = b_summary_for_call(e);
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                arg: raw_ptr[Expression] = &e.args[i];
+                has_t: bool = b_contains_tainted(arg, tainted);
+                if has_t {
+                    if b_is_free_call_name(nm) || b_is_vec_mut_call_name(nm) {
+                        // Lifetime/invalidation effect, handled separately.
+                    } else if summary != 0 {
+                        if i < vec_size(summary.params) {
+                            if summary.params[i].escapes {
+                                found = true;
+                            }
+                        } else {
+                            found = true;
+                        }
+                    } else {
+                        found = true;
+                    }
+                }
+                if b_expr_escape(arg, tainted, false) {
+                    found = true;
+                }
+            }
+            return found;
+        },
+        Struct_Init_Node => {
+            found: bool = false;
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                if b_expr_escape(&e.exprs[i], tainted, true) { found = true; }
+            }
+            return found;
+        },
+        Array_Literal => {
+            found: bool = false;
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                if b_expr_escape(&e.elements[i], tainted, true) { found = true; }
+            }
+            return found;
+        }
+    }
+    return false;
+}
+
+b_expr_effect: @unchecked proc(expr: raw_ptr[Expression], tainted: raw_ptr[B_Tokens]) -> i32 {
+    if expr == 0 {
+        return 0;
+    }
+    effect: i32 = 0;
+    match e := expr {
+        Binary_Node => {
+            effect = b_expr_effect(e.lhs, tainted) | b_expr_effect(e.rhs, tainted);
+        },
+        Unary_Node => {
+            effect = b_expr_effect(e.base, tainted) | b_expr_effect(e.expr, tainted);
+        },
+        Call_Node => {
+            nm: string = e.name.tok;
+            if b_is_free_call_name(nm) && vec_size(e.args) > 0 {
+                if b_contains_tainted(&e.args[0], tainted) {
+                    effect = effect | B_EFFECT_FREE;
+                }
+            } else if b_is_vec_mut_call_name(nm) && vec_size(e.args) > 0 {
+                if b_contains_tainted(&e.args[0], tainted) {
+                    effect = effect | B_EFFECT_VEC_MUT;
+                }
+            } else {
+                summary: raw_ptr[B_Proc_Summary] = b_summary_for_call(e);
+                if summary != 0 {
+                    for i: i32 = 0; i < vec_size(e.args) && i < vec_size(summary.params); i = i + 1 {
+                        if b_contains_tainted(&e.args[i], tainted) {
+                            effect = effect | summary.params[i].effect;
+                        }
+                    }
+                }
+            }
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                effect = effect | b_expr_effect(&e.args[i], tainted);
+            }
+        },
+        Struct_Init_Node => {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                effect = effect | b_expr_effect(&e.exprs[i], tainted);
+            }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                effect = effect | b_expr_effect(&e.elements[i], tainted);
+            }
+        },
+        Variable_Node => {},
+        Number_Node => {},
+        String_Literal => {}
+    }
+    return effect;
+}
+
+b_wb_effect: @unchecked proc(wb: raw_ptr[Expression_Statement_With_Block], tainted: raw_ptr[B_Tokens]) -> i32;
+b_block_effect: @unchecked proc(block: raw_ptr[Block_Node], tainted: raw_ptr[B_Tokens]) -> i32;
+b_stmt_effect: @unchecked proc(stmt: raw_ptr[Statement], tainted: raw_ptr[B_Tokens]) -> i32 {
+    if stmt == 0 { return 0; }
+    effect: i32 = 0;
+    match s := stmt {
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = s;
+            match inner := es {
+                Expression => { return b_expr_effect(inner, tainted); },
+                Expression_Statement_With_Block => { return b_wb_effect(inner, tainted); }
+            }
+        },
+        Decl_Node => {
+            d: raw_ptr[Decl_Node] = s;
+            match dv := d {
+                Variable_Decl_Node => { if dv.is_match_binding { return 0; } if dv.rhs != 0 { return b_expr_effect(dv.rhs, tainted); } },
+            }
+        },
+        Return_Node => { if s.expr != 0 { return b_expr_effect(s.expr, tainted); } },
+        Unchecked_Block_Node => { return b_block_effect(&s.block, tainted); },
+        Arena_Block_Node => { return b_block_effect(&s.block, tainted); },
+        Pool_Block_Node => { return b_block_effect(&s.block, tainted); },
+        With_Arena_Node => {
+            effect = b_block_effect(&s.block, tainted);
+            if s.expression != 0 { effect = effect | b_expr_effect(s.expression, tainted); }
+            return effect;
+        },
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {}
+    }
+    return effect;
+}
+
+b_if_effect: @unchecked proc(node: raw_ptr[If_Node], tainted: raw_ptr[B_Tokens]) -> i32;
+b_block_effect: @unchecked proc(block: raw_ptr[Block_Node], tainted: raw_ptr[B_Tokens]) -> i32 {
+    effect: i32 = 0;
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        effect = effect | b_stmt_effect(&block.statements[i], tainted);
+    }
+    for i: i32 = 0; i < vec_size(block.defers); i = i + 1 {
+        effect = effect | b_expr_effect(&block.defers[i], tainted);
+    }
+    return effect;
+}
+
+b_wb_effect: @unchecked proc(wb: raw_ptr[Expression_Statement_With_Block], tainted: raw_ptr[B_Tokens]) -> i32 {
+    effect: i32 = 0;
+    match w := wb {
+        If_Node => {
+            node: raw_ptr[If_Node] = w;
+            return b_if_effect(node, tainted);
+        },
+        For_Node => {
+            node: raw_ptr[For_Node] = w;
+            effect = effect | b_stmt_effect(node.init, tainted);
+            effect = effect | b_expr_effect(node.condition, tainted);
+            effect = effect | b_expr_effect(node.post, tainted);
+            effect = effect | b_block_effect(&node.block, tainted);
+        },
+        Match_Node => {
+            node: raw_ptr[Match_Node] = w;
+            for i: i32 = 0; i < vec_size(node.blocks); i = i + 1 {
+                effect = effect | b_block_effect(&node.blocks[i], tainted);
+            }
+        }
+    }
+    return effect;
+}
+b_if_effect: @unchecked proc(node: raw_ptr[If_Node], tainted: raw_ptr[B_Tokens]) -> i32 {
+    effect: i32 = 0;
+    if node == 0 { return 0; }
+    effect = effect | b_expr_effect(node.condition, tainted);
+    effect = effect | b_block_effect(&node.block, tainted);
+    if node.next != 0 { effect = effect | b_if_effect(node.next, tainted); }
+    return effect;
+}
+
+b_build_summaries: @unchecked proc(ast: raw_ptr[Ast]) {
+    rb: raw_ptr[Block_Node] = &ast.root_block;
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
+        stmt: raw_ptr[Statement] = &rb.statements[i];
+        match s := stmt {
+            Decl_Node => {
+                d: raw_ptr[Decl_Node] = s;
+                match dv := d {
+                    Variable_Decl_Node => {
+                        vt: Type = dv.var_type;
+                        match pt := vt {
+                            Type_Proc => {
+                                if pt.block != 0 && !pt.is_generic && !pt.is_variadic {
+                                    params: Vec[B_Param] = vec_new(B_Param);
+                                    for ai: i32 = 0; ai < vec_size(pt.args); ai = ai + 1 {
+                                        p: B_Param = B_Param{ false, 0 };
+                                        vec_append(params, p);
+                                    }
+                                    ps: B_Proc_Summary = B_Proc_Summary{ dv, params };
+                                    vec_append(b_summaries, ps);
+                                }
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
+        }
+    }
+}
+
+b_compute_summaries: @unchecked proc() {
+    for pass: i32 = 0; pass < 32; pass = pass + 1 {
+        changed: bool = false;
+        for i: i32 = 0; i < vec_size(b_summaries); i = i + 1 {
+            row: raw_ptr[B_Proc_Summary] = &b_summaries[i];
+            vt: Type = row.decl.var_type;
+            match pt := vt {
+                Type_Proc => {
+                    block: raw_ptr[Block_Node] = pt.block;
+                    if block != 0 {
+                        for j: i32 = 0; j < vec_size(pt.args) && j < vec_size(row.params); j = j + 1 {
+                            arg: raw_ptr[Variable_Decl_Node] = &pt.args[j];
+                            tainted: B_Tokens = b_tokens_new();
+                            b_t_add(&tainted, arg.symbol);
+                            for inner_pass: i32 = 0; inner_pass < 32; inner_pass = inner_pass + 1 {
+                                before_n: i32 = vec_size(tainted.items);
+                                b_collect_taint_block(block, &tainted);
+                                if vec_size(tainted.items) == before_n {
+                                    break;
+                                }
+                            }
+                            if b_block_escape(block, &tainted) && !row.params[j].escapes {
+                                row.params[j].escapes = true;
+                                changed = true;
+                            }
+                            new_effect: i32 = b_block_effect(block, &tainted) | row.params[j].effect;
+                            if new_effect != row.params[j].effect {
+                                row.params[j].effect = new_effect;
+                                changed = true;
+                            }
+                        }
+                    }
+                },
+                Type_Builtin => {},
+                Type_Pointer => {},
+                Type_Array => {},
+                Type_Dynamic_Array => {},
+                Type_Choice => {},
+                Type_Custom_Decl => {},
+                Type_Custom => {},
+                Type_Unknown => {}
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Backward liveness of safe-pointer variables.
+// We track variable tokens that can hold loans; forward checks consult this
+// set at each release/mutation statement so a release is allowed once all
+// aliases of a loan are dead on that path.
+// ---------------------------------------------------------------------------
+
+b_live_bucket: @unchecked proc(stmt: raw_ptr[Statement]) -> i32 {
+    addr: u64 = cast(u64)stmt
+    mixed: u64 = (addr >> 4) ^ (addr >> 17)
+    return cast(i32)(mixed & 8191)
+}
+
+b_live_find: @unchecked proc(stmt: raw_ptr[Statement]) -> raw_ptr[B_Live] {
+    bucket: i32 = b_live_bucket(stmt)
+    j: i32 = b_live_heads[bucket]
+    for j >= 0 {
+        if b_live[j].stmt == stmt {
+            return &b_live[j];
+        }
+        j = b_live_next[j]
+    }
+    return 0;
+}
+
+b_live_for: @unchecked proc(stmt: raw_ptr[Statement]) -> raw_ptr[B_Live] {
+    r: raw_ptr[B_Live] = b_live_find(stmt);
+    if r != 0 {
+        return r;
+    }
+    bucket: i32 = b_live_bucket(stmt)
+    index: i32 = vec_size(b_live)
+    toks: B_Tokens = b_tokens_new();
+    rec: B_Live = B_Live{ stmt, toks };
+    vec_append(b_live, rec);
+    vec_append(b_live_next, b_live_heads[bucket]);
+    b_live_heads[bucket] = index;
+    return &b_live[index];
+}
+
+b_live_store_after: @unchecked proc(stmt: raw_ptr[Statement], after: raw_ptr[B_Tokens]) {
+    r: raw_ptr[B_Live] = b_live_for(stmt);
+    b_t_copy(&r.tokens, after);
+}
+
+b_after_for_statement: @unchecked proc(stmt: raw_ptr[Statement], fallback: raw_ptr[B_Tokens]) -> raw_ptr[B_Tokens] {
+    r: raw_ptr[B_Live] = b_live_find(stmt);
+    if r != 0 {
+        return &r.tokens;
+    }
+    return fallback;
+}
+
+b_collect_used_tokens: @unchecked proc(expr: raw_ptr[Expression], out: raw_ptr[B_Tokens]);
+b_collect_assign_lhs_kill: @unchecked proc(lhs: raw_ptr[Expression], before: raw_ptr[B_Tokens]) {
+    if lhs == 0 { return; }
+    match l := lhs {
+        Variable_Node => { b_t_remove(before, b_var_token_of(l)); },
+        Binary_Node => {},
+        Number_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Unary_Node => { b_collect_used_tokens(l.base, before); },
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+}
+
+b_stmt_terminates: @unchecked proc(stmt: raw_ptr[Statement]) -> bool {
+    if stmt == 0 { return false; }
+    match s := stmt {
+        Return_Node => { return true; },
+        Break_Node => { return true; },
+        Continue_Node => { return true; },
+        Expression_Statement => {},
+        Decl_Node => {},
+        Reserve_Statement => {},
+        Unchecked_Block_Node => {},
+        Arena_Block_Node => {},
+        Pool_Block_Node => {},
+        With_Arena_Node => {}
+    }
+    return false;
+}
+
+b_live_block: @unchecked proc(block: raw_ptr[Block_Node], incoming: raw_ptr[B_Tokens]) -> B_Tokens;
+b_live_if: @unchecked proc(node: raw_ptr[If_Node], incoming: raw_ptr[B_Tokens]) -> B_Tokens {
+    out: B_Tokens = b_tokens_new();
+    if node == 0 {
+        b_t_copy(&out, incoming);
+        return out;
+    }
+    then_before: B_Tokens = b_live_block(&node.block, incoming);
+    b_t_copy(&out, &then_before);
+    if node.next != 0 {
+        else_before: B_Tokens = b_live_if(node.next, incoming);
+        b_t_union(&out, &else_before);
+    } else {
+        b_t_union(&out, incoming);
+    }
+    if node.condition != 0 {
+        cond_uses: B_Tokens = b_tokens_new();
+        b_collect_used_tokens(node.condition, &cond_uses);
+        b_t_union(&out, &cond_uses);
+    }
+    return out;
+}
+
+b_live_stmt: @unchecked proc(stmt: raw_ptr[Statement], after: raw_ptr[B_Tokens]) -> B_Tokens;
+b_live_wb: @unchecked proc(wb: raw_ptr[Expression_Statement_With_Block], after: raw_ptr[B_Tokens]) -> B_Tokens {
+    res: B_Tokens = b_tokens_new();
+    match w := wb {
+        If_Node => {
+            node: raw_ptr[If_Node] = w;
+            if node.condition != 0 {
+                c_use: B_Tokens = b_tokens_new();
+                b_collect_used_tokens(node.condition, &c_use);
+                b_t_union(&c_use, after);
+                r: B_Tokens = b_live_if(node, &c_use);
+                b_t_copy(&res, &r);
+            } else {
+                r: B_Tokens = b_live_if(node, after);
+                b_t_copy(&res, &r);
+            }
+        },
+        For_Node => {
+            node: raw_ptr[For_Node] = w;
+            seed: B_Tokens = b_tokens_new();
+            b_t_copy(&seed, after);
+            if node.condition != 0 { b_collect_used_tokens(node.condition, &seed); }
+            if node.post != 0 { b_collect_used_tokens(node.post, &seed); }
+            if node.init != 0 { b_collect_used_tokens(b_stmt_expr_ptr(node.init), &seed); }
+            for pass: i32 = 0; pass < 8; pass = pass + 1 {
+                body_after: B_Tokens = b_tokens_new();
+                b_t_copy(&body_after, &seed);
+                body_before: B_Tokens = b_live_block(&node.block, &body_after);
+                b_t_union(&seed, &body_before);
+            }
+            before_loop: B_Tokens = b_live_block(&node.block, &seed);
+            if node.init != 0 {
+                before_init: B_Tokens = b_live_stmt(node.init, &before_loop);
+                b_t_copy(&res, &before_init);
+            } else {
+                b_t_copy(&res, &before_loop);
+            }
+        },
+        Match_Node => {
+            node: raw_ptr[Match_Node] = w;
+            out: B_Tokens = b_tokens_new();
+            for i: i32 = 0; i < vec_size(node.blocks); i = i + 1 {
+                arm: B_Tokens = b_live_block(&node.blocks[i], after);
+                if i == 0 { b_t_copy(&out, &arm); } else { b_t_union(&out, &arm); }
+            }
+            if node.subject != 0 && node.subject.rhs != 0 {
+                b_collect_used_tokens(node.subject.rhs, &out);
+            }
+            b_t_copy(&res, &out);
+        }
+    }
+    return res;
+}
+
+b_stmt_expr_ptr: @unchecked proc(stmt: raw_ptr[Statement]) -> raw_ptr[Expression] {
+    if stmt == 0 { return 0; }
+    match s := stmt {
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = s;
+            match inner := es {
+                Expression => { return inner; },
+                Expression_Statement_With_Block => { return 0; }
+            }
+        },
+        Decl_Node => {},
+        Return_Node => {},
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {},
+        Unchecked_Block_Node => {},
+        Arena_Block_Node => {},
+        Pool_Block_Node => {},
+        With_Arena_Node => {}
+    }
+    return 0;
+}
+
+b_collect_used_tokens: @unchecked proc(expr: raw_ptr[Expression], out: raw_ptr[B_Tokens]) {
+    if expr == 0 { return; }
+    match e := expr {
+        Variable_Node => { b_t_add(out, b_var_token_of(e)); },
+        Binary_Node => {
+            if e.op == OP_ASSIGN {
+                b_collect_used_tokens(e.rhs, out);
+                match le := e.lhs {
+                    Variable_Node => { b_t_remove(out, b_var_token_of(le)); },
+                    Binary_Node => { b_collect_used_tokens(e.lhs, out); },
+                    Number_Node => {},
+                    Call_Node => { b_collect_used_tokens(e.lhs, out); },
+                    String_Literal => {},
+                    Unary_Node => { b_collect_used_tokens(e.lhs, out); },
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+            } else if e.op == OP_ACCESS {
+                b_collect_used_tokens(e.lhs, out);
+            } else {
+                b_collect_used_tokens(e.lhs, out);
+                b_collect_used_tokens(e.rhs, out);
+            }
+        },
+        Unary_Node => {
+            b_collect_used_tokens(e.base, out);
+            b_collect_used_tokens(e.expr, out);
+        },
+        Call_Node => {
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                b_collect_used_tokens(&e.args[i], out);
+            }
+        },
+        Struct_Init_Node => {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                b_collect_used_tokens(&e.exprs[i], out);
+            }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                b_collect_used_tokens(&e.elements[i], out);
+            }
+        },
+        Number_Node => {},
+        String_Literal => {}
+    }
+}
+
+b_live_stmt: @unchecked proc(stmt: raw_ptr[Statement], after: raw_ptr[B_Tokens]) -> B_Tokens {
+    out: B_Tokens = b_tokens_new();
+    if stmt == 0 { return out; }
+    if b_stmt_terminates(stmt) {
+        empty: B_Tokens = b_tokens_new();
+        b_live_store_after(stmt, &empty);
+        match term := stmt {
+            Return_Node => { if term.expr != 0 { b_collect_used_tokens(term.expr, &out); } },
+            Continue_Node => {},
+            Break_Node => {},
+            Expression_Statement => {},
+            Decl_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
+        }
+        return out;
+    }
+    b_live_store_after(stmt, after);
+    match s := stmt {
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = s;
+            match inner := es {
+                Expression => {
+                    b_t_copy(&out, after);
+                    b_collect_used_tokens(inner, &out);
+                    return out;
+                },
+                Expression_Statement_With_Block => {
+                    return b_live_wb(inner, after);
+                }
+            }
+        },
+        Decl_Node => {
+            d: raw_ptr[Decl_Node] = s;
+            match dv := d {
+                Variable_Decl_Node => {
+                    b_t_copy(&out, after);
+                    if dv.is_match_binding { return out; }
+                    if dv.rhs != 0 { b_collect_used_tokens(dv.rhs, &out); }
+                    b_t_remove(&out, dv.symbol);
+                    return out;
+                }
+            }
+        },
+        Unchecked_Block_Node => {
+            return b_live_block(&s.block, after);
+        },
+        Arena_Block_Node => {
+            return b_live_block(&s.block, after);
+        },
+        Pool_Block_Node => {
+            return b_live_block(&s.block, after);
+        },
+        With_Arena_Node => {
+            r: B_Tokens = b_live_block(&s.block, after);
+            if s.expression != 0 { b_collect_used_tokens(s.expression, &r); }
+            return r;
+        },
+        Return_Node => {},
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {}
+    }
+    b_t_copy(&out, after);
+    return out;
+}
+
+b_live_block: @unchecked proc(block: raw_ptr[Block_Node], incoming: raw_ptr[B_Tokens]) -> B_Tokens {
+    live: B_Tokens = b_tokens_new();
+    b_t_copy(&live, incoming);
+    i: i32 = vec_size(block.statements) - 1;
+    for i >= 0 {
+        before: B_Tokens = b_live_stmt(&block.statements[i], &live);
+        b_t_copy(&live, &before);
+        i = i - 1;
+    }
+    return live;
+}
+
+// ---------------------------------------------------------------------------
+// Forward abstract state for loan bindings and handle/vector groups
+// ---------------------------------------------------------------------------
+
+bf_new: @unchecked proc() -> B_Flow {
+    return B_Flow{ vec_new(B_Origin), vec_new(B_Group_Binding), true };
+}
+
+b_loan_clone: @unchecked proc(loan: raw_ptr[B_Loan]) -> B_Loan {
+    return B_Loan{ loan.site_id, b_int_copy(loan.groups) };
+}
+
+b_loans_copy: @unchecked proc(src: Vec[B_Loan]) -> Vec[B_Loan] {
+    ret: Vec[B_Loan] = vec_new(B_Loan);
+    for i: i32 = 0; i < vec_size(src); i = i + 1 {
+        vec_append(ret, b_loan_clone(&src[i]));
+    }
+    return ret;
+}
+
+b_loan_same: @unchecked proc(a: raw_ptr[B_Loan], b: raw_ptr[B_Loan]) -> bool {
+    return a.site_id == b.site_id && b_int_lists_equal(a.groups, b.groups);
+}
+
+b_loan_list_add: @unchecked proc(dst: Vec[B_Loan], loan: raw_ptr[B_Loan]) {
+    for i: i32 = 0; i < vec_size(dst); i = i + 1 {
+        if b_loan_same(&dst[i], loan) {
+            return;
+        }
+    }
+    vec_append(dst, b_loan_clone(loan));
+}
+
+b_loan_list_union: @unchecked proc(dst: Vec[B_Loan], src: Vec[B_Loan]) {
+    for i: i32 = 0; i < vec_size(src); i = i + 1 {
+        b_loan_list_add(dst, &src[i]);
+    }
+}
+
+b_origins_clone: @unchecked proc(src: Vec[B_Origin]) -> Vec[B_Origin] {
+    ret: Vec[B_Origin] = vec_new(B_Origin);
+    for i: i32 = 0; i < vec_size(src); i = i + 1 {
+        r: B_Origin = B_Origin{ src[i].token, b_loans_copy(src[i].loans) };
+        vec_append(ret, r);
+    }
+    return ret;
+}
+
+b_groups_clone: @unchecked proc(src: Vec[B_Group_Binding]) -> Vec[B_Group_Binding] {
+    ret: Vec[B_Group_Binding] = vec_new(B_Group_Binding);
+    for i: i32 = 0; i < vec_size(src); i = i + 1 {
+        g: B_Group_Binding = B_Group_Binding{ src[i].token, b_int_copy(src[i].groups) };
+        vec_append(ret, g);
+    }
+    return ret;
+}
+
+bf_clone: @unchecked proc(st: raw_ptr[B_Flow]) -> B_Flow {
+    return B_Flow{ b_origins_clone(st.origins), b_groups_clone(st.groups), st.reachable };
+}
+
+bf_copy: @unchecked proc(dst: raw_ptr[B_Flow], src: raw_ptr[B_Flow]) {
+    dst.origins = b_origins_clone(src.origins);
+    dst.groups = b_groups_clone(src.groups);
+    dst.reachable = src.reachable;
+}
+
+bf_find_origin: @unchecked proc(st: raw_ptr[B_Flow], token: raw_ptr[Token]) -> i32 {
+    for i: i32 = 0; i < vec_size(st.origins); i = i + 1 {
+        if st.origins[i].token == token {
+            return i;
+        }
+    }
+    return 0 - 1;
+}
+
+bf_find_group: @unchecked proc(st: raw_ptr[B_Flow], token: raw_ptr[Token]) -> i32 {
+    for i: i32 = 0; i < vec_size(st.groups); i = i + 1 {
+        if st.groups[i].token == token {
+            return i;
+        }
+    }
+    return 0 - 1;
+}
+
+bf_merge_into: @unchecked proc(dst: raw_ptr[B_Flow], src: raw_ptr[B_Flow]) {
+    if !src.reachable {
+        return;
+    }
+    if !dst.reachable {
+        bf_copy(dst, src);
+        return;
+    }
+    for i: i32 = 0; i < vec_size(src.origins); i = i + 1 {
+        si: i32 = bf_find_origin(dst, src.origins[i].token);
+        if si < 0 {
+            entry: B_Origin = B_Origin{ src.origins[i].token, b_loans_copy(src.origins[i].loans) };
+            vec_append(dst.origins, entry);
+        } else {
+            b_loan_list_union(dst.origins[si].loans, src.origins[i].loans);
+        }
+    }
+    for i: i32 = 0; i < vec_size(src.groups); i = i + 1 {
+        gi: i32 = bf_find_group(dst, src.groups[i].token);
+        if gi < 0 {
+            entry_g: B_Group_Binding = B_Group_Binding{ src.groups[i].token, b_int_copy(src.groups[i].groups) };
+            vec_append(dst.groups, entry_g);
+        } else {
+            for k: i32 = 0; k < vec_size(src.groups[i].groups); k = k + 1 {
+                b_int_add_unique(dst.groups[gi].groups, src.groups[i].groups[k]);
+            }
+        }
+    }
+    dst.reachable = true;
+}
+
+bf_loans_for_token: @unchecked proc(st: raw_ptr[B_Flow], token: raw_ptr[Token]) -> Vec[B_Loan] {
+    i: i32 = bf_find_origin(st, token);
+    if i < 0 {
+        return vec_new(B_Loan);
+    }
+    return b_loans_copy(st.origins[i].loans);
+}
+
+bf_set_token_loans: @unchecked proc(st: raw_ptr[B_Flow], token: raw_ptr[Token], loans: Vec[B_Loan]) {
+    i: i32 = bf_find_origin(st, token);
+    copied: Vec[B_Loan] = b_loans_copy(loans);
+    if i >= 0 {
+        st.origins[i].loans = copied;
+    } else {
+        entry: B_Origin = B_Origin{ token, copied };
+        vec_append(st.origins, entry);
+    }
+}
+
+bf_groups_for_token: @unchecked proc(st: raw_ptr[B_Flow], token: raw_ptr[Token]) -> Vec[i32] {
+    i: i32 = bf_find_group(st, token);
+    if i < 0 {
+        return vec_new(i32);
+    }
+    return b_int_copy(st.groups[i].groups);
+}
+
+bf_set_token_groups: @unchecked proc(st: raw_ptr[B_Flow], token: raw_ptr[Token], groups: Vec[i32]) {
+    i: i32 = bf_find_group(st, token);
+    copied: Vec[i32] = b_int_copy(groups);
+    if i >= 0 {
+        st.groups[i].groups = copied;
+    } else {
+        entry: B_Group_Binding = B_Group_Binding{ token, copied };
+        vec_append(st.groups, entry);
+    }
+}
+
+bf_fresh_groups: @unchecked proc(st: raw_ptr[B_Flow], ctx: raw_ptr[B_Context]) -> Vec[i32] {
+    id: i32 = ctx.next_group;
+    ctx.next_group = ctx.next_group + 1;
+    ret: Vec[i32] = vec_new(i32);
+    vec_append(ret, id);
+    return ret;
+}
+
+b_root_groups: @unchecked proc(st: raw_ptr[B_Flow], root_tok: raw_ptr[Token], ctx: raw_ptr[B_Context]) -> Vec[i32] {
+    g: Vec[i32] = bf_groups_for_token(st, root_tok);
+    if vec_size(g) == 0 && root_tok != 0 {
+        g = bf_fresh_groups(st, ctx);
+        bf_set_token_groups(st, root_tok, g);
+    }
+    return g;
+}
+
+b_expr_groups: @unchecked proc(expr: raw_ptr[Expression], st: raw_ptr[B_Flow], ctx: raw_ptr[B_Context]) -> Vec[i32] {
+    if expr == 0 { return vec_new(i32); }
+    match e := expr {
+        Variable_Node => { return bf_groups_for_token(st, b_var_token_of(e)); },
+        Binary_Node => {
+            if e.op == OP_ASSIGN {
+                return b_expr_groups(e.rhs, st, ctx);
+            }
+            if e.op == OP_ACCESS {
+                root: raw_ptr[Token] = b_root_token(expr);
+                return bf_groups_for_token(st, root);
+            }
+        },
+        Unary_Node => {},
+        Number_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return vec_new(i32);
+}
+
+b_expr_loans_mode: @unchecked proc(expr: raw_ptr[Expression], st: raw_ptr[B_Flow], ctx: raw_ptr[B_Context], pointer_context: bool) -> Vec[B_Loan] {
+    ret: Vec[B_Loan] = vec_new(B_Loan);
+    if expr == 0 {
+        return ret;
+    }
+    match e := expr {
+        Unary_Node => {
+            if e.op == OP_REFERENCE && !e.ref_raw {
+                site_id: i32 = b_get_site(expr, ctx);
+                site: raw_ptr[B_Site] = b_site_by_id(site_id);
+                g: Vec[i32] = vec_new(i32);
+                if site != 0 && (site.kind == B_HANDLE || site.kind == B_VEC) {
+                    g = b_root_groups(st, site.root_token, ctx);
+                }
+                item: B_Loan = B_Loan{ site_id, g };
+                vec_append(ret, item);
+            }
+        },
+        Variable_Node => {
+            return bf_loans_for_token(st, b_var_token_of(e));
+        },
+        Binary_Node => {
+            if e.op == OP_ASSIGN {
+                return b_expr_loans_mode(e.rhs, st, ctx, pointer_context);
+            }
+            if e.op == OP_ACCESS && pointer_context {
+                return b_expr_loans_mode(e.lhs, st, ctx, true);
+            }
+        },
+        Number_Node => {},
+        Call_Node => {
+            if strcmp(e.name.tok, "slice") && vec_size(e.args) > 0 {
+                base_arg: raw_ptr[Expression] = &e.args[0]
+                inherited: Vec[B_Loan] = b_expr_loans(base_arg, st, ctx)
+                if vec_size(inherited) > 0 {
+                    return inherited
+                }
+                site_id: i32 = b_get_slice_site(expr, st, ctx)
+                site: raw_ptr[B_Site] = b_site_by_id(site_id)
+                groups: Vec[i32] = vec_new(i32)
+                if site != 0 && site.kind == B_SLICE_VEC {
+                    if b_base_is_variable(base_arg) {
+                        groups = b_root_groups(st, site.root_token, ctx)
+                    } else {
+                        groups = b_all_current_groups(st)
+                    }
+                }
+                item: B_Loan = B_Loan{ site_id, groups }
+                vec_append(ret, item)
+            }
+        },
+        String_Literal => {},
+        Struct_Init_Node => {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                sub: Vec[B_Loan] = b_expr_loans_mode(&e.exprs[i], st, ctx, false);
+                b_loan_list_union(ret, sub);
+            }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                sub_a: Vec[B_Loan] = b_expr_loans_mode(&e.elements[i], st, ctx, false);
+                b_loan_list_union(ret, sub_a);
+            }
+        }
+    }
+    return ret;
+}
+
+
+b_expr_loans: @unchecked proc(expr: raw_ptr[Expression], st: raw_ptr[B_Flow], ctx: raw_ptr[B_Context]) -> Vec[B_Loan] {
+    return b_expr_loans_mode(expr, st, ctx, false);
+}
+
+b_expr_loans_ptr: @unchecked proc(expr: raw_ptr[Expression], st: raw_ptr[B_Flow], ctx: raw_ptr[B_Context]) -> Vec[B_Loan] {
+    return b_expr_loans_mode(expr, st, ctx, true);
+}
+
+b_lhs_is_safe_ptr_type: @unchecked proc(ctx: raw_ptr[B_Context], token: raw_ptr[Token]) -> bool {
+    vd: raw_ptr[Variable_Decl_Node] = b_decl_by_token(ctx.scopes, token);
+    if vd == 0 { return false; }
+    return is_safe_pointer_type(&vd.var_type);
+}
+
+b_summary_param_is_safe_ptr: @unchecked proc(summary: raw_ptr[B_Proc_Summary], idx: i32) -> bool {
+    if summary == 0 { return false; }
+    vt: Type = summary.decl.var_type;
+    match pt := vt {
+        Type_Proc => {
+            if idx < 0 || idx >= vec_size(pt.args) { return false; }
+            arg: raw_ptr[Variable_Decl_Node] = &pt.args[idx];
+            return is_safe_pointer_type(&arg.var_type) || is_slice_type(&arg.var_type);
+        },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return false;
+}
+
+b_check_loan_scope: @unchecked proc(ctx: raw_ptr[B_Context], borrower_tok: raw_ptr[Token], loans: Vec[B_Loan], err_tok: raw_ptr[Token]) {
+    borrower_scope: u32 = b_scope_of_token(ctx.scopes, borrower_tok);
+    for i: i32 = 0; i < vec_size(loans); i = i + 1 {
+        site: raw_ptr[B_Site] = b_site_by_id(loans[i].site_id);
+        if site != 0 {
+            if !b_scope_is_ancestor(ctx.scopes, site.root_scope, borrower_scope) {
+                compile_error(err_tok, "borrow escapes owner scope", #FILE, #LINE);
+            }
+        }
+    }
+}
+
+// mode: 0 = any non-local loan, 1 = Vec loans only, 2 = handle loans only.
+b_check_live_overlap: @unchecked proc(st: raw_ptr[B_Flow], after_live: raw_ptr[B_Tokens], target_groups: Vec[i32], mode: i32, msg: string, err_tok: raw_ptr[Token]) {
+    for i: i32 = 0; i < vec_size(st.origins); i = i + 1 {
+        orig: raw_ptr[B_Origin] = &st.origins[i];
+        if !b_t_has(after_live, orig.token) {
+            continue;
+        }
+        for j: i32 = 0; j < vec_size(orig.loans); j = j + 1 {
+            loan: raw_ptr[B_Loan] = &orig.loans[j];
+            site: raw_ptr[B_Site] = b_site_by_id(loan.site_id);
+            if site == 0 || (site.kind != B_HANDLE && site.kind != B_VEC && site.kind != B_SLICE_VEC) {
+                continue
+            }
+            if mode == 1 && site.kind != B_VEC && site.kind != B_SLICE_VEC {
+                continue;
+            }
+            if mode == 2 && site.kind != B_HANDLE {
+                continue;
+            }
+            if b_int_overlap(loan.groups, target_groups) {
+                compile_error(err_tok, msg, #FILE, #LINE);
+            }
+        }
+    }
+}
+
+b_assign_state_groups: @unchecked proc(st: raw_ptr[B_Flow], lhs_tok: raw_ptr[Token], rhs: raw_ptr[Expression], ctx: raw_ptr[B_Context]) {
+    g: Vec[i32] = vec_new(i32);
+    if rhs != 0 {
+        match r := rhs {
+            Variable_Node => {
+                g = bf_groups_for_token(st, b_var_token_of(r));
+            },
+            Binary_Node => {},
+            Number_Node => {},
+            Call_Node => {},
+            String_Literal => {},
+            Unary_Node => {},
+            Struct_Init_Node => {},
+            Array_Literal => {}
+        }
+    }
+    if vec_size(g) == 0 {
+        g = bf_fresh_groups(st, ctx);
+    }
+    bf_set_token_groups(st, lhs_tok, g);
+}
+
+b_flow_expr: @unchecked proc(ctx: raw_ptr[B_Context], expr: raw_ptr[Expression], st: raw_ptr[B_Flow], after_live: raw_ptr[B_Tokens]);
+b_flow_block: @unchecked proc(ctx: raw_ptr[B_Context], block: raw_ptr[Block_Node], st: raw_ptr[B_Flow], after_live: raw_ptr[B_Tokens]);
+b_flow_statement: @unchecked proc(ctx: raw_ptr[B_Context], stmt: raw_ptr[Statement], st: raw_ptr[B_Flow], after_live: raw_ptr[B_Tokens]);
+
+b_rhs_is_aggregate_origin: @unchecked proc(rhs: raw_ptr[Expression]) -> bool {
+    if rhs == 0 { return false; }
+    match r := rhs {
+        Struct_Init_Node => { return true; },
+        Array_Literal => { return true; },
+        Variable_Node => { return true; },
+        Binary_Node => {},
+        Number_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Unary_Node => {}
+    }
+    return false;
+}
+
+b_flow_var_decl: @unchecked proc(ctx: raw_ptr[B_Context], v: raw_ptr[Variable_Decl_Node], st: raw_ptr[B_Flow], after_live: raw_ptr[B_Tokens]) {
+    if v.rhs != 0 {
+        b_flow_expr(ctx, v.rhs, st, after_live);
+    }
+    loans: Vec[B_Loan] = b_expr_loans(v.rhs, st, ctx);
+    if is_safe_pointer_type(&v.var_type) {
+        loans = b_expr_loans_ptr(v.rhs, st, ctx);
+    }
+    if vec_size(loans) > 0 {
+        b_check_loan_scope(ctx, v.symbol, loans, v.symbol);
+    }
+    if b_is_group_var_type(&v.var_type) {
+        b_assign_state_groups(st, v.symbol, v.rhs, ctx);
+    }
+    if is_safe_pointer_type(&v.var_type) || is_slice_type(&v.var_type) || b_rhs_is_aggregate_origin(v.rhs) {
+        bf_set_token_loans(st, v.symbol, loans);
+    } else {
+        empty_loans: Vec[B_Loan] = vec_new(B_Loan);
+        bf_set_token_loans(st, v.symbol, empty_loans);
+    }
+}
+
+b_summary_param_checked: @unchecked proc(summary: raw_ptr[B_Proc_Summary], idx: i32) -> bool {
+    if summary == 0 {
+        return false;
+    }
+    vt: Type = summary.decl.var_type;
+    match pt := vt {
+        Type_Proc => {
+            if idx < 0 || idx >= vec_size(pt.args) {
+                return false;
+            }
+            arg: raw_ptr[Variable_Decl_Node] = &pt.args[idx];
+            return !is_raw_pointer_type(&arg.var_type);
+        },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return false;
+}
+
+b_check_call_forward: @unchecked proc(ctx: raw_ptr[B_Context], e: raw_ptr[Call_Node], st: raw_ptr[B_Flow], after_live: raw_ptr[B_Tokens]) {
+    if ctx.unchecked_depth > 0 {
+        return;
+    }
+    nm: string = e.name.tok
+    if strcmp(nm, "slice") || strcmp(nm, "checked_ref") || strcmp(nm, "vec_view") {
+        return
+    }
+    if strcmp(nm, "release") && vec_size(e.args) == 1 {
+        arg: raw_ptr[Expression] = &e.args[0];
+        arg_loans: Vec[B_Loan] = b_expr_loans(arg, st, ctx);
+        err_tok: raw_ptr[Token] = b_error_token(arg, e.name);
+        if vec_size(arg_loans) > 0 {
+            compile_error(err_tok, "cannot release a borrow", #FILE, #LINE);
+        }
+        if !e.release_arena {
+            groups: Vec[i32] = b_expr_groups(arg, st, ctx);
+            b_check_live_overlap(st, after_live, groups, 2, "cannot release owner while borrow is live", err_tok);
+        }
+        return;
+    }
+    if (strcmp(nm, "vec_free") || strcmp(nm, "array_free")) && vec_size(e.args) >= 1 {
+        arg0: raw_ptr[Expression] = &e.args[0];
+        groups0: Vec[i32] = b_expr_groups(arg0, st, ctx);
+        b_check_live_overlap(st, after_live, groups0, 1, "cannot free vector while borrow is live", b_error_token(arg0, e.name));
+        return;
+    }
+    if b_is_vec_mut_call_name(nm) && vec_size(e.args) >= 1 {
+        marg: raw_ptr[Expression] = &e.args[0];
+        mgroups: Vec[i32] = b_expr_groups(marg, st, ctx);
+        b_check_live_overlap(st, after_live, mgroups, 1, "cannot mutate vector while borrow is live", b_error_token(marg, e.name));
+        // Vec mutating calls can also be variadic/generic wrappers; return here only for direct builtins.
+        return;
+    }
+
+    summary: raw_ptr[B_Proc_Summary] = b_summary_for_call(e);
+    for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+        argi: raw_ptr[Expression] = &e.args[i];
+        loans_i: Vec[B_Loan] = b_expr_loans(argi, st, ctx);
+        if b_summary_param_is_safe_ptr(summary, i) {
+            loans_i = b_expr_loans_ptr(argi, st, ctx);
+        }
+        if vec_size(loans_i) > 0 {
+            param_escapes: bool = true;
+            if summary != 0 {
+                param_escapes = false;
+                if i < vec_size(summary.params) && b_summary_param_checked(summary, i) {
+                    param_escapes = summary.params[i].escapes;
+                }
+            }
+            if param_escapes {
+                compile_error(b_error_token(argi, e.name), "borrow escapes into procedure call", #FILE, #LINE);
+            }
+        }
+        if summary != 0 && i < vec_size(summary.params) && b_summary_param_checked(summary, i) {
+            peffect: i32 = summary.params[i].effect;
+            if peffect != 0 {
+                tgroups: Vec[i32] = b_expr_groups(argi, st, ctx);
+                if (peffect & B_EFFECT_FREE) != 0 {
+                    b_check_live_overlap(st, after_live, tgroups, 0, "call frees an owner while borrow is live", b_error_token(argi, e.name));
+                }
+                if (peffect & B_EFFECT_VEC_MUT) != 0 {
+                    b_check_live_overlap(st, after_live, tgroups, 1, "call mutates a vector while borrow is live", b_error_token(argi, e.name));
+                }
+            }
+        }
+    }
+}
+
+b_flow_expr: @unchecked proc(ctx: raw_ptr[B_Context], expr: raw_ptr[Expression], st: raw_ptr[B_Flow], after_live: raw_ptr[B_Tokens]) {
+    if expr == 0 {
+        return;
+    }
+    match e := expr {
+        Binary_Node => {
+            if e.op == OP_ASSIGN {
+                b_flow_expr(ctx, e.rhs, st, after_live);
+                loans: Vec[B_Loan] = b_expr_loans(e.rhs, st, ctx);
+                match l_chk := e.lhs {
+                    Variable_Node => {
+                        if b_lhs_is_safe_ptr_type(ctx, b_var_token_of(l_chk)) {
+                            loans = b_expr_loans_ptr(e.rhs, st, ctx);
+                        }
+                    },
+                    Binary_Node => {},
+                    Number_Node => {},
+                    Call_Node => {},
+                    String_Literal => {},
+                    Unary_Node => {},
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+                match l := e.lhs {
+                    Variable_Node => {
+                        lt: raw_ptr[Token] = b_var_token_of(l);
+                        if vec_size(loans) > 0 {
+                            b_check_loan_scope(ctx, lt, loans, b_error_token(e.lhs, e.token));
+                        }
+                        if b_lhs_is_group_var(ctx, lt) {
+                            b_assign_state_groups(st, lt, e.rhs, ctx);
+                        }
+                        if b_lhs_is_group_var(ctx, lt) || b_lhs_is_slice_var(ctx, lt) || b_rhs_is_aggregate_origin(e.rhs) {
+                            bf_set_token_loans(st, lt, loans);
+                        } else {
+                            clear_loans: Vec[B_Loan] = vec_new(B_Loan);
+                            bf_set_token_loans(st, lt, clear_loans);
+                        }
+                    },
+                    Binary_Node => {
+                        if vec_size(loans) > 0 {
+                            compile_error(b_error_token(e.lhs, e.token), "borrow cannot be stored in a field or aggregate", #FILE, #LINE);
+                        }
+                        b_flow_expr(ctx, e.lhs, st, after_live);
+                    },
+                    Unary_Node => {
+                        if vec_size(loans) > 0 {
+                            compile_error(b_error_token(e.lhs, e.token), "borrow cannot be stored through another reference", #FILE, #LINE);
+                        }
+                        b_flow_expr(ctx, e.lhs, st, after_live);
+                    },
+                    Number_Node => {},
+                    Call_Node => {
+                        if vec_size(loans) > 0 { compile_error(b_error_token(e.rhs, e.token), "borrow cannot be stored through a call", #FILE, #LINE); }
+                        b_flow_expr(ctx, e.lhs, st, after_live);
+                    },
+                    String_Literal => {},
+                    Struct_Init_Node => {
+                        if vec_size(loans) > 0 { compile_error(b_error_token(e.rhs, e.token), "borrow cannot be stored in an aggregate", #FILE, #LINE); }
+                        b_flow_expr(ctx, e.lhs, st, after_live);
+                    },
+                    Array_Literal => {
+                        if vec_size(loans) > 0 { compile_error(b_error_token(e.rhs, e.token), "borrow cannot be stored in an aggregate", #FILE, #LINE); }
+                        b_flow_expr(ctx, e.lhs, st, after_live);
+                    }
+                }
+                return;
+            }
+            b_flow_expr(ctx, e.lhs, st, after_live);
+            b_flow_expr(ctx, e.rhs, st, after_live);
+        },
+        Unary_Node => {
+            if e.base != 0 {
+                b_flow_expr(ctx, e.base, st, after_live);
+            }
+            if e.expr != 0 {
+                b_flow_expr(ctx, e.expr, st, after_live);
+            }
+            if e.op == OP_REFERENCE && !e.ref_raw {
+                site_id_for_expr: i32 = b_get_site(expr, ctx);
+            }
+        },
+        Call_Node => {
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                b_flow_expr(ctx, &e.args[i], st, after_live);
+            }
+            b_check_call_forward(ctx, e, st, after_live);
+        },
+        Struct_Init_Node => {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                field_e: raw_ptr[Expression] = &e.exprs[i];
+                b_flow_expr(ctx, field_e, st, after_live);
+            }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                el_e: raw_ptr[Expression] = &e.elements[i];
+                b_flow_expr(ctx, el_e, st, after_live);
+            }
+        },
+        Variable_Node => {},
+        Number_Node => {},
+        String_Literal => {}
+    }
+}
+
+b_lhs_is_group_var: @unchecked proc(ctx: raw_ptr[B_Context], token: raw_ptr[Token]) -> bool {
+    vd: raw_ptr[Variable_Decl_Node] = b_decl_by_token(ctx.scopes, token);
+    if vd == 0 {
+        return false;
+    }
+    return b_is_group_var_type(&vd.var_type);
+}
+
+b_lhs_is_slice_var: @unchecked proc(ctx: raw_ptr[B_Context], token: raw_ptr[Token]) -> bool {
+    vd: raw_ptr[Variable_Decl_Node] = b_decl_by_token(ctx.scopes, token)
+    if vd == 0 { return false }
+    return is_slice_type(&vd.var_type)
+}
+
+b_flow_if_node: @unchecked proc(ctx: raw_ptr[B_Context], node: raw_ptr[If_Node], st: raw_ptr[B_Flow], after_live: raw_ptr[B_Tokens]) {
+    if node == 0 { return; }
+    if node.condition != 0 {
+        b_flow_expr(ctx, node.condition, st, after_live);
+    }
+    if node.is_else && node.condition == 0 {
+        b_flow_block(ctx, &node.block, st, after_live);
+        return;
+    }
+    then_s: B_Flow = bf_clone(st);
+    b_flow_block(ctx, &node.block, &then_s, after_live);
+    else_s: B_Flow = bf_clone(st);
+    if node.next != 0 {
+        b_flow_if_node(ctx, node.next, &else_s, after_live);
+    }
+    merged: B_Flow = bf_new();
+    merged.reachable = false;
+    bf_merge_into(&merged, &then_s);
+    bf_merge_into(&merged, &else_s);
+    bf_copy(st, &merged);
+}
+
+b_flow_wb: @unchecked proc(ctx: raw_ptr[B_Context], wb: raw_ptr[Expression_Statement_With_Block], st: raw_ptr[B_Flow], after_live: raw_ptr[B_Tokens]) {
+    match w := wb {
+        If_Node => {
+            node: raw_ptr[If_Node] = w;
+            b_flow_if_node(ctx, node, st, after_live);
+        },
+        For_Node => {
+            node: raw_ptr[For_Node] = w;
+            if node.init != 0 {
+                b_flow_statement(ctx, node.init, st, after_live);
+            }
+            if node.condition != 0 {
+                b_flow_expr(ctx, node.condition, st, after_live);
+            }
+            body_s: B_Flow = bf_clone(st);
+            b_flow_block(ctx, &node.block, &body_s, after_live);
+            bf_merge_into(st, &body_s);
+            if node.post != 0 {
+                b_flow_expr(ctx, node.post, st, after_live);
+            }
+        },
+        Match_Node => {
+            node: raw_ptr[Match_Node] = w;
+            if node.subject != 0 && node.subject.rhs != 0 {
+                b_flow_expr(ctx, node.subject.rhs, st, after_live);
+            }
+            merged: B_Flow = bf_new();
+            merged.reachable = false;
+            for i: i32 = 0; i < vec_size(node.blocks); i = i + 1 {
+                arm_s: B_Flow = bf_clone(st);
+                b_flow_block(ctx, &node.blocks[i], &arm_s, after_live);
+                bf_merge_into(&merged, &arm_s);
+            }
+            if vec_size(node.blocks) == 0 {
+                bf_copy(&merged, st);
+            }
+            bf_copy(st, &merged);
+        }
+    }
+}
+
+b_flow_statement: @unchecked proc(ctx: raw_ptr[B_Context], stmt: raw_ptr[Statement], st: raw_ptr[B_Flow], after_live: raw_ptr[B_Tokens]) {
+    if stmt == 0 || !st.reachable {
+        return;
+    }
+    local_after: raw_ptr[B_Tokens] = b_after_for_statement(stmt, after_live);
+    match s := stmt {
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = s;
+            match inner := es {
+                Expression => { b_flow_expr(ctx, inner, st, local_after); },
+                Expression_Statement_With_Block => { b_flow_wb(ctx, inner, st, local_after); }
+            }
+        },
+        Decl_Node => {
+            d: raw_ptr[Decl_Node] = s;
+            match dv := d {
+                Variable_Decl_Node => { if !dv.is_match_binding { b_flow_var_decl(ctx, dv, st, local_after); } }
+            }
+        },
+        Return_Node => {
+            if s.expr != 0 {
+                b_flow_expr(ctx, s.expr, st, local_after);
+                if ctx.unchecked_depth == 0 && ctx.current_return_pointer {
+                    ret_loans: Vec[B_Loan] = b_expr_loans_ptr(s.expr, st, ctx);
+                    if vec_size(ret_loans) > 0 {
+                        compile_error(b_error_token(s.expr, 0), "borrow escapes via return", #FILE, #LINE);
+                    }
+                }
+            }
+            st.reachable = false;
+        },
+        Continue_Node => { st.reachable = false; },
+        Break_Node => { st.reachable = false; },
+        Unchecked_Block_Node => {
+            ctx.unchecked_depth = ctx.unchecked_depth + 1;
+            b_flow_block(ctx, &s.block, st, local_after);
+            ctx.unchecked_depth = ctx.unchecked_depth - 1;
+        },
+        Arena_Block_Node => {
+            b_flow_block(ctx, &s.block, st, local_after);
+        },
+        Pool_Block_Node => {
+            b_flow_block(ctx, &s.block, st, local_after);
+        },
+        With_Arena_Node => {
+            if s.expression != 0 {
+                b_flow_expr(ctx, s.expression, st, local_after);
+            }
+            b_flow_block(ctx, &s.block, st, local_after);
+        },
+        Reserve_Statement => {}
+    }
+}
+
+b_flow_block: @unchecked proc(ctx: raw_ptr[B_Context], block: raw_ptr[Block_Node], st: raw_ptr[B_Flow], after_live: raw_ptr[B_Tokens]) {
+    saved_scope: u32 = ctx.current_scope;
+    ctx.current_scope = block.scope;
+    for i: i32 = 0; i < vec_size(block.statements) && st.reachable; i = i + 1 {
+        b_flow_statement(ctx, &block.statements[i], st, after_live);
+    }
+    ctx.current_scope = saved_scope;
+}
+
+b_analyze_one_proc: @unchecked proc(ctx: raw_ptr[B_Context], decl: raw_ptr[Variable_Decl_Node], run_liveness: bool) {
+    vt: Type = decl.var_type;
+    match pt := vt {
+        Type_Proc => {
+            if pt.block == 0 || pt.is_variadic {
+                return;
+            }
+            block: raw_ptr[Block_Node] = pt.block;
+            saved_depth: i32 = ctx.unchecked_depth;
+            saved_ret: bool = ctx.current_return_pointer;
+            ctx.current_return_pointer = false;
+            if pt.return_type != 0 {
+                ctx.current_return_pointer = is_safe_pointer_type(pt.return_type) || is_slice_type(pt.return_type);
+            }
+            ctx.unchecked_depth = 0;
+            if proc_has_attribute(pt.attributes, ATTRIBUTE_UNCHECKED) {
+                ctx.unchecked_depth = 1;
+            }
+            empty: B_Tokens = b_tokens_new();
+            if run_liveness {
+                live_for_block: B_Tokens = b_live_block(block, &empty);
+            } else {
+                st: B_Flow = bf_new();
+                for i: i32 = 0; i < vec_size(pt.args); i = i + 1 {
+                    arg: raw_ptr[Variable_Decl_Node] = &pt.args[i];
+                    if b_is_group_var_type(&arg.var_type) {
+                        g: Vec[i32] = bf_fresh_groups(&st, ctx);
+                        bf_set_token_groups(&st, arg.symbol, g);
+                    }
+                }
+                b_flow_block(ctx, block, &st, &empty);
+            }
+            ctx.unchecked_depth = saved_depth;
+            ctx.current_return_pointer = saved_ret;
+        },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+}
+
+start_borrow_analysis: @unchecked proc(ast: raw_ptr[Ast]) {
+    borrow_ast = ast;
+    b_sites = vec_new(B_Site);
+    b_live = vec_new(B_Live);
+    b_live_heads = vec_new(i32);
+    b_live_next = vec_new(i32);
+    vec_resize(b_live_heads, 8192);
+    for i: i32 = 0; i < vec_size(b_live_heads); i = i + 1 {
+        b_live_heads[i] = -1;
+    }
+    b_summaries = vec_new(B_Proc_Summary);
+    b_plain_vars = b_tokens_new();
+    b_plain_expr_items = vec_new(B_Expr_Key);
+    b_runtime_scopes = vec_new(i32);
+    b_proc_param_count = 0;
+    b_build_summaries(ast);
+    b_compute_summaries();
+
+    ctx: B_Context = B_Context{ ast, ast.scopes, 0, 0, 1, false };
+    rb: raw_ptr[Block_Node] = &ast.root_block;
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
+        stmt: raw_ptr[Statement] = &rb.statements[i];
+        match s := stmt {
+            Decl_Node => {
+                d: raw_ptr[Decl_Node] = s;
+                match dv := d {
+                    Variable_Decl_Node => { b_analyze_one_proc(&ctx, dv, true); }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
+        }
+    }
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
+        stmt2: raw_ptr[Statement] = &rb.statements[i];
+        match s2 := stmt2 {
+            Decl_Node => {
+                d2: raw_ptr[Decl_Node] = s2;
+                match dv2 := d2 {
+                    Variable_Decl_Node => { b_analyze_one_proc(&ctx, dv2, false); }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
+        }
+    }
+    b_finalize_borrow_lowering(&ctx);
+}
+
+
+b_collect_taint_block: @unchecked proc(block: raw_ptr[Block_Node], tainted: raw_ptr[B_Tokens]) {
+    if block == 0 {
+        return;
+    }
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        b_collect_taint_stmt(&block.statements[i], tainted);
+    }
+    for i: i32 = 0; i < vec_size(block.defers); i = i + 1 {
+        b_collect_taint_expr(&block.defers[i], tainted);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Phase 4: mark proven local/call borrows for plain C pointer lowering.
+// ---------------------------------------------------------------------------
+
+b_plain_expr_add: @unchecked proc(expr: raw_ptr[Expression]) {
+    for i: i32 = 0; i < vec_size(b_plain_expr_items); i = i + 1 {
+        if b_plain_expr_items[i].expr == expr {
+            return;
+        }
+    }
+    key: B_Expr_Key = B_Expr_Key{ expr };
+    vec_append(b_plain_expr_items, key);
+}
+
+b_plain_expr_list_has: @unchecked proc(expr: raw_ptr[Expression]) -> bool {
+    for i: i32 = 0; i < vec_size(b_plain_expr_items); i = i + 1 {
+        if b_plain_expr_items[i].expr == expr {
+            return true;
+        }
+    }
+    return false;
+}
+
+b_expr_is_plain_internal: @unchecked proc(expr: raw_ptr[Expression]) -> bool {
+    if expr == 0 {
+        return false;
+    }
+    match e := expr {
+        Variable_Node => {
+            return b_t_has(&b_plain_vars, b_var_token_of(e));
+        },
+        Unary_Node => {},
+        Binary_Node => {},
+        Number_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return b_plain_expr_list_has(expr);
+}
+
+borrow_expr_is_plain: @unchecked proc(expr: raw_ptr[Expression]) -> bool {
+    return b_expr_is_plain_internal(expr);
+}
+
+borrow_decl_is_plain: @unchecked proc(token: raw_ptr[Token]) -> bool {
+    return b_t_has(&b_plain_vars, token);
+}
+
+borrow_scope_is_runtime: @unchecked proc(scope_id: u32) -> bool {
+    v: i32 = cast(i32)scope_id;
+    for i: i32 = 0; i < vec_size(b_runtime_scopes); i = i + 1 {
+        if b_runtime_scopes[i] == v {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Candidate variables may be used only as the pointer operand of a deref or
+// field access, or compared with zero. They may not be reassigned, returned,
+// stored into aggregates, or passed as pointer values.
+b_call_param_is_already_plain: @unchecked proc(call: raw_ptr[Call_Node], idx: i32) -> bool {
+    summary: raw_ptr[B_Proc_Summary] = b_summary_for_call(call)
+    if summary == 0 {
+        return false
+    }
+    vt: Type = summary.decl.var_type
+    match pt := vt {
+        Type_Proc => {
+            if idx < 0 || idx >= vec_size(pt.args) {
+                return false
+            }
+            arg: raw_ptr[Variable_Decl_Node] = &pt.args[idx]
+            return b_t_has(&b_plain_vars, arg.symbol)
+        },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return false
+}
+
+b_plain_expr_safe: @unchecked proc(expr: raw_ptr[Expression], token: raw_ptr[Token], value_role: bool) -> bool {
+    if expr == 0 {
+        return true;
+    }
+    match e := expr {
+        Variable_Node => {
+            if b_var_token_of(e) == token {
+                return !value_role;
+            }
+            return true;
+        },
+        Number_Node => { return true; },
+        String_Literal => { return true; },
+        Binary_Node => {
+            if e.op == OP_ASSIGN {
+                lhs_ok: bool = true;
+                match le := e.lhs {
+                    Variable_Node => {
+                        if b_var_token_of(le) == token {
+                            lhs_ok = false;
+                        }
+                    },
+                    Binary_Node => { lhs_ok = b_plain_expr_safe(e.lhs, token, false); },
+                    Number_Node => {},
+                    Call_Node => { lhs_ok = b_plain_expr_safe(e.lhs, token, false); },
+                    String_Literal => {},
+                    Unary_Node => { lhs_ok = b_plain_expr_safe(e.lhs, token, false); },
+                    Struct_Init_Node => { lhs_ok = b_plain_expr_safe(e.lhs, token, false); },
+                    Array_Literal => { lhs_ok = b_plain_expr_safe(e.lhs, token, false); }
+                }
+                return lhs_ok && b_plain_expr_safe(e.rhs, token, true);
+            }
+            if e.op == OP_ACCESS {
+                return b_plain_expr_safe(e.lhs, token, false) && b_plain_expr_safe(e.rhs, token, true);
+            }
+            if (e.op == OP_EQUAL || e.op == OP_NOT_EQUAL) && (e.ptr_cmp == 1 || e.ptr_cmp == 2) {
+                return b_plain_expr_safe(e.lhs, token, false) && b_plain_expr_safe(e.rhs, token, false);
+            }
+            return b_plain_expr_safe(e.lhs, token, true) && b_plain_expr_safe(e.rhs, token, true);
+        },
+        Unary_Node => {
+            if e.op == OP_DEREF {
+                return b_plain_expr_safe(e.base, token, false);
+            }
+            if e.op == OP_REFERENCE {
+                return b_plain_expr_safe(e.base, token, true);
+            }
+            return b_plain_expr_safe(e.base, token, true) && b_plain_expr_safe(e.expr, token, true);
+        },
+        Call_Node => {
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                arg_i: raw_ptr[Expression] = &e.args[i]
+                cand_var: bool = false
+                match av := arg_i {
+                    Variable_Node => {
+                        if b_var_token_of(av) == token {
+                            cand_var = true
+                        }
+                    },
+                    Binary_Node => {},
+                    Number_Node => {},
+                    Call_Node => {},
+                    String_Literal => {},
+                    Unary_Node => {},
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+                if cand_var {
+                    if !b_call_param_is_already_plain(e, i) {
+                        return false
+                    }
+                } else if !b_plain_expr_safe(arg_i, token, true) {
+                    return false
+                }
+            }
+            return true
+        },
+        Struct_Init_Node => {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                if !b_plain_expr_safe(&e.exprs[i], token, true) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                if !b_plain_expr_safe(&e.elements[i], token, true) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+    return true;
+}
+
+b_plain_stmt_safe: @unchecked proc(stmt: raw_ptr[Statement], token: raw_ptr[Token]) -> bool;
+b_plain_block_safe: @unchecked proc(block: raw_ptr[Block_Node], token: raw_ptr[Token]) -> bool {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        if !b_plain_stmt_safe(&block.statements[i], token) {
+            return false;
+        }
+    }
+    for i: i32 = 0; i < vec_size(block.defers); i = i + 1 {
+        if !b_plain_expr_safe(&block.defers[i], token, true) {
+            return false;
+        }
+    }
+    return true;
+}
+
+b_plain_if_safe: @unchecked proc(node: raw_ptr[If_Node], token: raw_ptr[Token]) -> bool {
+    if node == 0 { return true; }
+    if node.condition != 0 && !b_plain_expr_safe(node.condition, token, true) { return false; }
+    if !b_plain_block_safe(&node.block, token) { return false; }
+    if node.next != 0 { return b_plain_if_safe(node.next, token); }
+    return true;
+}
+
+b_expr_has_var_token: @unchecked proc(expr: raw_ptr[Expression], token: raw_ptr[Token]) -> bool {
+    if expr == 0 { return false; }
+    match e := expr {
+        Variable_Node => { return b_var_token_of(e) == token; },
+        Binary_Node => { return b_expr_has_var_token(e.lhs, token) || b_expr_has_var_token(e.rhs, token); },
+        Unary_Node => { return b_expr_has_var_token(e.base, token) || b_expr_has_var_token(e.expr, token); },
+        Call_Node => {
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                if b_expr_has_var_token(&e.args[i], token) { return true; }
+            }
+        },
+        Struct_Init_Node => {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                if b_expr_has_var_token(&e.exprs[i], token) { return true; }
+            }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                if b_expr_has_var_token(&e.elements[i], token) { return true; }
+            }
+        },
+        Number_Node => {},
+        String_Literal => {}
+    }
+    return false;
+}
+
+b_plain_wb_safe: @unchecked proc(wb: raw_ptr[Expression_Statement_With_Block], token: raw_ptr[Token]) -> bool {
+    match w := wb {
+        If_Node => {
+            node: raw_ptr[If_Node] = w;
+            return b_plain_if_safe(node, token);
+        },
+        For_Node => {
+            node: raw_ptr[For_Node] = w;
+            if node.init != 0 && !b_plain_stmt_safe(node.init, token) { return false; }
+            if node.condition != 0 && !b_plain_expr_safe(node.condition, token, true) { return false; }
+            if node.post != 0 && !b_plain_expr_safe(node.post, token, true) { return false; }
+            return b_plain_block_safe(&node.block, token);
+        },
+        Match_Node => {
+            node: raw_ptr[Match_Node] = w;
+            if node.subject != 0 && node.subject.rhs != 0 {
+                if b_expr_has_var_token(node.subject.rhs, token) { return false; }
+                if !b_plain_expr_safe(node.subject.rhs, token, true) { return false; }
+            }
+            for i: i32 = 0; i < vec_size(node.blocks); i = i + 1 {
+                if !b_plain_block_safe(&node.blocks[i], token) { return false; }
+            }
+            return true;
+        }
+    }
+    return true;
+}
+
+b_plain_stmt_safe: @unchecked proc(stmt: raw_ptr[Statement], token: raw_ptr[Token]) -> bool {
+    if stmt == 0 { return true; }
+    match s := stmt {
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = s;
+            match inner := es {
+                Expression => { return b_plain_expr_safe(inner, token, true); },
+                Expression_Statement_With_Block => { return b_plain_wb_safe(inner, token); }
+            }
+        },
+        Decl_Node => {
+            d: raw_ptr[Decl_Node] = s;
+            match dv := d {
+                Variable_Decl_Node => {
+                    if dv.is_match_binding || dv.rhs == 0 { return true; }
+                    return b_plain_expr_safe(dv.rhs, token, true);
+                }
+            }
+        },
+        Return_Node => {
+            if s.expr == 0 { return true; }
+            return b_plain_expr_safe(s.expr, token, true);
+        },
+        Unchecked_Block_Node => { return b_plain_block_safe(&s.block, token); },
+        Arena_Block_Node => { return b_plain_block_safe(&s.block, token); },
+        Pool_Block_Node => { return b_plain_block_safe(&s.block, token); },
+        With_Arena_Node => {
+            if s.expression != 0 && !b_plain_expr_safe(s.expression, token, true) { return false; }
+            return b_plain_block_safe(&s.block, token);
+        },
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {}
+    }
+    return true;
+}
+
+b_collect_plain_locals_block: @unchecked proc(ctx: raw_ptr[B_Context], block: raw_ptr[Block_Node]);
+b_collect_plain_locals_stmt: @unchecked proc(ctx: raw_ptr[B_Context], stmt: raw_ptr[Statement]) {
+    if stmt == 0 { return; }
+    match s := stmt {
+        Decl_Node => {
+            d: raw_ptr[Decl_Node] = s;
+            match dv := d {
+                Variable_Decl_Node => {
+                    if dv.is_match_binding || dv.rhs == 0 { return; }
+                    match r := dv.rhs {
+                        Unary_Node => {
+                            if r.op == OP_REFERENCE && !r.ref_raw {
+                                site_id: i32 = b_get_site(dv.rhs, ctx);
+                                site: raw_ptr[B_Site] = b_site_by_id(site_id);
+                                if site != 0 && site.kind == B_LOCAL && b_plain_block_safe_for_decl(ctx, dv.symbol) {
+                                    b_t_add(&b_plain_vars, dv.symbol);
+                                    b_plain_expr_add(dv.rhs);
+                                }
+                            }
+                        },
+                        Binary_Node => {},
+                        Number_Node => {},
+                        Call_Node => {},
+                        String_Literal => {},
+                        Variable_Node => {},
+                        Struct_Init_Node => {},
+                        Array_Literal => {}
+                    }
+                }
+            }
+        },
+        Expression_Statement => {},
+        Return_Node => {},
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {},
+        Unchecked_Block_Node => { b_collect_plain_locals_block(ctx, &s.block); },
+        Arena_Block_Node => { b_collect_plain_locals_block(ctx, &s.block); },
+        Pool_Block_Node => { b_collect_plain_locals_block(ctx, &s.block); },
+        With_Arena_Node => { b_collect_plain_locals_block(ctx, &s.block); }
+    }
+}
+
+b_plain_current_proc_block: @unchecked proc(ctx: raw_ptr[B_Context], token: raw_ptr[Token]) -> raw_ptr[Block_Node];
+
+b_plain_block_safe_for_decl: @unchecked proc(ctx: raw_ptr[B_Context], token: raw_ptr[Token]) -> bool {
+    owner_block: raw_ptr[Block_Node] = b_plain_current_proc_block(ctx, token);
+    if owner_block == 0 {
+        return false;
+    }
+    return b_plain_block_safe(owner_block, token);
+}
+
+
+b_collect_plain_locals_if: @unchecked proc(ctx: raw_ptr[B_Context], node: raw_ptr[If_Node]);
+b_collect_calls_if: @unchecked proc(node: raw_ptr[If_Node]);
+b_finalize_lowering_mark_if: @unchecked proc(node: raw_ptr[If_Node]);
+b_finalize_lowering_mark_stmt: @unchecked proc(stmt: raw_ptr[Statement]);
+B_Call_Ref: type struct {
+    call: raw_ptr[Call_Node]
+}
+
+b_all_calls: Vec[B_Call_Ref];
+
+b_stmt_has_decl_token: @unchecked proc(stmt: raw_ptr[Statement], token: raw_ptr[Token]) -> bool;
+
+b_block_has_decl_token: @unchecked proc(block: raw_ptr[Block_Node], token: raw_ptr[Token]) -> bool {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        if b_stmt_has_decl_token(&block.statements[i], token) {
+            return true;
+        }
+    }
+    return false;
+}
+
+b_if_has_decl_token: @unchecked proc(node: raw_ptr[If_Node], token: raw_ptr[Token]) -> bool {
+    if node == 0 { return false; }
+    if b_block_has_decl_token(&node.block, token) { return true; }
+    if node.next != 0 { return b_if_has_decl_token(node.next, token); }
+    return false;
+}
+
+b_stmt_has_decl_token: @unchecked proc(stmt: raw_ptr[Statement], token: raw_ptr[Token]) -> bool {
+    if stmt == 0 { return false; }
+    match s := stmt {
+        Decl_Node => {
+            d: raw_ptr[Decl_Node] = s;
+            match dv := d {
+                Variable_Decl_Node => { return dv.symbol == token; }
+            }
+        },
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = s;
+            match inner := es {
+                Expression => { return false; },
+                Expression_Statement_With_Block => {
+                    wb: raw_ptr[Expression_Statement_With_Block] = inner;
+                    match w := wb {
+                        If_Node => { node: raw_ptr[If_Node] = w; return b_if_has_decl_token(node, token); },
+                        For_Node => {
+                            node: raw_ptr[For_Node] = w;
+                            return b_block_has_decl_token(&node.block, token) || (node.init != 0 && b_stmt_has_decl_token(node.init, token));
+                        },
+                        Match_Node => {
+                            node: raw_ptr[Match_Node] = w;
+                            for i: i32 = 0; i < vec_size(node.blocks); i = i + 1 {
+                                if b_block_has_decl_token(&node.blocks[i], token) { return true; }
+                            }
+                            return false;
+                        }
+                    }
+                }
+            }
+        },
+        Unchecked_Block_Node => { return b_block_has_decl_token(&s.block, token); },
+        Arena_Block_Node => { return b_block_has_decl_token(&s.block, token); },
+        Pool_Block_Node => { return b_block_has_decl_token(&s.block, token); },
+        With_Arena_Node => { return b_block_has_decl_token(&s.block, token); },
+        Return_Node => {},
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {}
+    }
+    return false;
+}
+
+b_plain_current_proc_block: @unchecked proc(ctx: raw_ptr[B_Context], token: raw_ptr[Token]) -> raw_ptr[Block_Node] {
+    rb: raw_ptr[Block_Node] = &ctx.ast.root_block;
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
+        stmt: raw_ptr[Statement] = &rb.statements[i];
+        match s := stmt {
+            Decl_Node => {
+                d: raw_ptr[Decl_Node] = s;
+                match dv := d {
+                    Variable_Decl_Node => {
+                        vt: Type = dv.var_type;
+                        match pt := vt {
+                            Type_Proc => {
+                                if pt.block != 0 && b_block_has_decl_token(pt.block, token) {
+                                    return pt.block;
+                                }
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
+        }
+    }
+    return 0;
+}
+
+b_collect_plain_locals_block: @unchecked proc(ctx: raw_ptr[B_Context], block: raw_ptr[Block_Node]) {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        stmt: raw_ptr[Statement] = &block.statements[i];
+        b_collect_plain_locals_stmt(ctx, stmt);
+        match s := stmt {
+            Expression_Statement => {
+                es: raw_ptr[Expression_Statement] = s;
+                match inner := es {
+                    Expression => {},
+                    Expression_Statement_With_Block => {
+                        wb: raw_ptr[Expression_Statement_With_Block] = inner;
+                        match w := wb {
+                            If_Node => {
+                                node: raw_ptr[If_Node] = w;
+                                b_collect_plain_locals_if(ctx, node);
+                            },
+                            For_Node => {
+                                node: raw_ptr[For_Node] = w;
+                                if node.init != 0 { b_collect_plain_locals_stmt(ctx, node.init); }
+                                b_collect_plain_locals_block(ctx, &node.block);
+                            },
+                            Match_Node => {
+                                node: raw_ptr[Match_Node] = w;
+                                for k: i32 = 0; k < vec_size(node.blocks); k = k + 1 {
+                                    b_collect_plain_locals_block(ctx, &node.blocks[k]);
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            Unchecked_Block_Node => { b_collect_plain_locals_block(ctx, &s.block); },
+            Arena_Block_Node => { b_collect_plain_locals_block(ctx, &s.block); },
+            Pool_Block_Node => { b_collect_plain_locals_block(ctx, &s.block); },
+            With_Arena_Node => { b_collect_plain_locals_block(ctx, &s.block); },
+            Decl_Node => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {}
+        }
+    }
+}
+
+b_collect_plain_locals_if: @unchecked proc(ctx: raw_ptr[B_Context], node: raw_ptr[If_Node]) {
+    if node == 0 { return; }
+    b_collect_plain_locals_block(ctx, &node.block);
+    if node.next != 0 { b_collect_plain_locals_if(ctx, node.next); }
+}
+
+b_collect_calls_expr: @unchecked proc(expr: raw_ptr[Expression]);
+b_collect_calls_block: @unchecked proc(block: raw_ptr[Block_Node]) {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        stmt: raw_ptr[Statement] = &block.statements[i];
+        match s := stmt {
+            Expression_Statement => {
+                es: raw_ptr[Expression_Statement] = s;
+                match inner := es {
+                    Expression => { b_collect_calls_expr(inner); },
+                    Expression_Statement_With_Block => {
+                        wb: raw_ptr[Expression_Statement_With_Block] = inner;
+                        match w := wb {
+                            If_Node => {
+                                node: raw_ptr[If_Node] = w;
+                                b_collect_calls_if(node);
+                            },
+                            For_Node => {
+                                node: raw_ptr[For_Node] = w;
+                                if node.init != 0 { b_collect_calls_expr(b_stmt_expr_ptr(node.init)); }
+                                b_collect_calls_expr(node.condition);
+                                b_collect_calls_expr(node.post);
+                                b_collect_calls_block(&node.block);
+                            },
+                            Match_Node => {
+                                node: raw_ptr[Match_Node] = w;
+                                if node.subject != 0 { b_collect_calls_expr(node.subject.rhs); }
+                                for k: i32 = 0; k < vec_size(node.blocks); k = k + 1 {
+                                    b_collect_calls_block(&node.blocks[k]);
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            Decl_Node => {
+                d: raw_ptr[Decl_Node] = s;
+                match dv := d {
+                    Variable_Decl_Node => { if dv.rhs != 0 { b_collect_calls_expr(dv.rhs); } }
+                }
+            },
+            Return_Node => { if s.expr != 0 { b_collect_calls_expr(s.expr); } },
+            Unchecked_Block_Node => { b_collect_calls_block(&s.block); },
+            Arena_Block_Node => { b_collect_calls_block(&s.block); },
+            Pool_Block_Node => { b_collect_calls_block(&s.block); },
+            With_Arena_Node => {
+                if s.expression != 0 { b_collect_calls_expr(s.expression); }
+                b_collect_calls_block(&s.block);
+            },
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {}
+        }
+    }
+}
+
+b_collect_calls_if: @unchecked proc(node: raw_ptr[If_Node]) {
+    if node == 0 { return; }
+    b_collect_calls_expr(node.condition);
+    b_collect_calls_block(&node.block);
+    if node.next != 0 { b_collect_calls_if(node.next); }
+}
+
+b_collect_calls_expr: @unchecked proc(expr: raw_ptr[Expression]) {
+    if expr == 0 { return; }
+    match e := expr {
+        Call_Node => {
+            ref_c: B_Call_Ref = B_Call_Ref{ e };
+            vec_append(b_all_calls, ref_c);
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                b_collect_calls_expr(&e.args[i]);
+            }
+        },
+        Binary_Node => {
+            b_collect_calls_expr(e.lhs);
+            b_collect_calls_expr(e.rhs);
+        },
+        Unary_Node => {
+            b_collect_calls_expr(e.base);
+            b_collect_calls_expr(e.expr);
+        },
+        Struct_Init_Node => {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 { b_collect_calls_expr(&e.exprs[i]); }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 { b_collect_calls_expr(&e.elements[i]); }
+        },
+        Variable_Node => {},
+        Number_Node => {},
+        String_Literal => {}
+    }
+}
+
+b_mark_plain_params: @unchecked proc(ctx: raw_ptr[B_Context]) {
+    for si: i32 = 0; si < vec_size(b_summaries); si = si + 1 {
+        row: raw_ptr[B_Proc_Summary] = &b_summaries[si];
+        vt: Type = row.decl.var_type;
+        match pt := vt {
+            Type_Proc => {
+                if pt.block == 0 || pt.is_variadic || pt.is_generic {
+                    // generic templates are not called directly after monomorphization
+                } else {
+                    for pi: i32 = 0; pi < vec_size(pt.args) && pi < vec_size(row.params); pi = pi + 1 {
+                        arg: raw_ptr[Variable_Decl_Node] = &pt.args[pi];
+                        if !is_safe_pointer_type(&arg.var_type) || row.params[pi].escapes {
+                            continue;
+                        }
+                        if !b_plain_block_safe(pt.block, arg.symbol) {
+                            continue;
+                        }
+                        count_calls: i32 = 0;
+                        all_good: bool = true;
+                        found_args: Vec[B_Expr_Key] = vec_new(B_Expr_Key);
+                        for ci: i32 = 0; ci < vec_size(b_all_calls); ci = ci + 1 {
+                            c: raw_ptr[Call_Node] = b_all_calls[ci].call;
+                            cr: raw_ptr[B_Proc_Summary] = b_summary_for_call(c);
+                            if cr == 0 || (cr.decl != row.decl && cr.decl.symbol != row.decl.symbol) {
+                                continue;
+                            }
+                            if pi >= vec_size(c.args) {
+                                all_good = false;
+                                continue;
+                            }
+                            arg_e: raw_ptr[Expression] = &c.args[pi];
+                            ok_ref: bool = false;
+                            match ae := arg_e {
+                                Unary_Node => {
+                                    if ae.op == OP_REFERENCE && !ae.ref_raw {
+                                        sid: i32 = b_get_site(arg_e, ctx);
+                                        site: raw_ptr[B_Site] = b_site_by_id(sid);
+                                        if site != 0 && site.kind == B_LOCAL {
+                                            ok_ref = true;
+                                        }
+                                    }
+                                },
+                                Binary_Node => {},
+                                Number_Node => {},
+                                Call_Node => {},
+                                String_Literal => {},
+                                Variable_Node => {},
+                                Struct_Init_Node => {},
+                                Array_Literal => {}
+                            }
+                            if !ok_ref {
+                                all_good = false;
+                            }
+                            count_calls = count_calls + 1;
+                            key: B_Expr_Key = B_Expr_Key{ arg_e };
+                            vec_append(found_args, key);
+                        }
+                        if count_calls == 0 || !all_good {
+                            continue;
+                        }
+                        b_t_add(&b_plain_vars, arg.symbol);
+                        for ki: i32 = 0; ki < vec_size(found_args); ki = ki + 1 {
+                            b_plain_expr_add(found_args[ki].expr);
+                        }
+                    }
+                }
+            },
+            Type_Builtin => {},
+            Type_Pointer => {},
+            Type_Array => {},
+            Type_Dynamic_Array => {},
+            Type_Choice => {},
+            Type_Custom_Decl => {},
+            Type_Custom => {},
+            Type_Unknown => {}
+        }
+    }
+}
+
+b_finalize_lowering_mark_expr: @unchecked proc(expr: raw_ptr[Expression]) {
+    if expr == 0 { return; }
+    match e := expr {
+        Binary_Node => {
+            if e.op == OP_ACCESS {
+                if e.needs_ptr_deref && b_expr_is_plain_internal(e.lhs) {
+                    e.deref_proven_kind = B_PLAIN_ACCESS;
+                }
+            }
+            b_finalize_lowering_mark_expr(e.lhs);
+            b_finalize_lowering_mark_expr(e.rhs);
+        },
+        Unary_Node => {
+            if e.op == OP_REFERENCE && !e.ref_raw && !b_expr_is_plain_internal(expr) {
+                b_int_add_unique(b_runtime_scopes, cast(i32)e.ref_scope_id);
+            }
+            b_finalize_lowering_mark_expr(e.base);
+            b_finalize_lowering_mark_expr(e.expr);
+        },
+        Call_Node => {
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                b_finalize_lowering_mark_expr(&e.args[i]);
+            }
+        },
+        Struct_Init_Node => {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                b_finalize_lowering_mark_expr(&e.exprs[i]);
+            }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                b_finalize_lowering_mark_expr(&e.elements[i]);
+            }
+        },
+        Variable_Node => {},
+        Number_Node => {},
+        String_Literal => {}
+    }
+}
+
+b_finalize_lowering_mark_block: @unchecked proc(block: raw_ptr[Block_Node]);
+b_finalize_lowering_mark_if: @unchecked proc(node: raw_ptr[If_Node]) {
+    if node == 0 { return; }
+    b_finalize_lowering_mark_expr(node.condition);
+    b_finalize_lowering_mark_block(&node.block);
+    if node.next != 0 { b_finalize_lowering_mark_if(node.next); }
+}
+
+b_finalize_lowering_mark_wb: @unchecked proc(wb: raw_ptr[Expression_Statement_With_Block]) {
+    match w := wb {
+        If_Node => { node: raw_ptr[If_Node] = w; b_finalize_lowering_mark_if(node); },
+        For_Node => {
+            node: raw_ptr[For_Node] = w;
+            b_finalize_lowering_mark_stmt(node.init);
+            b_finalize_lowering_mark_expr(node.condition);
+            b_finalize_lowering_mark_expr(node.post);
+            b_finalize_lowering_mark_block(&node.block);
+        },
+        Match_Node => {
+            node: raw_ptr[Match_Node] = w;
+            if node.subject != 0 { b_finalize_lowering_mark_expr(node.subject.rhs); }
+            for i: i32 = 0; i < vec_size(node.blocks); i = i + 1 {
+                b_finalize_lowering_mark_block(&node.blocks[i]);
+            }
+        }
+    }
+}
+
+b_finalize_lowering_mark_stmt: @unchecked proc(stmt: raw_ptr[Statement]) {
+    if stmt == 0 { return; }
+    match s := stmt {
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = s;
+            match inner := es {
+                Expression => { b_finalize_lowering_mark_expr(inner); },
+                Expression_Statement_With_Block => { b_finalize_lowering_mark_wb(inner); }
+            }
+        },
+        Decl_Node => {
+            d: raw_ptr[Decl_Node] = s;
+            match dv := d {
+                Variable_Decl_Node => { if dv.rhs != 0 { b_finalize_lowering_mark_expr(dv.rhs); } }
+            }
+        },
+        Return_Node => { if s.expr != 0 { b_finalize_lowering_mark_expr(s.expr); } },
+        Unchecked_Block_Node => { b_finalize_lowering_mark_block(&s.block); },
+        Arena_Block_Node => { b_finalize_lowering_mark_block(&s.block); },
+        Pool_Block_Node => { b_finalize_lowering_mark_block(&s.block); },
+        With_Arena_Node => {
+            if s.expression != 0 { b_finalize_lowering_mark_expr(s.expression); }
+            b_finalize_lowering_mark_block(&s.block);
+        },
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {}
+    }
+}
+
+b_finalize_lowering_mark_block: @unchecked proc(block: raw_ptr[Block_Node]) {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        b_finalize_lowering_mark_stmt(&block.statements[i]);
+    }
+    for i: i32 = 0; i < vec_size(block.defers); i = i + 1 {
+        b_finalize_lowering_mark_expr(&block.defers[i]);
+    }
+}
+
+
+b_g_local_superset_if: @unchecked proc(ctx: raw_ptr[B_Context], node: raw_ptr[If_Node], out: raw_ptr[B_Tokens]);
+b_g_local_superset_block: @unchecked proc(ctx: raw_ptr[B_Context], block: raw_ptr[Block_Node], out: raw_ptr[B_Tokens]);
+
+b_g_local_superset_stmt: @unchecked proc(stmt: raw_ptr[Statement], ctx: raw_ptr[B_Context], out: raw_ptr[B_Tokens]) {
+    if stmt == 0 { return }
+    match s := stmt {
+        Decl_Node => {
+            d: raw_ptr[Decl_Node] = s
+            match dv := d {
+                Variable_Decl_Node => {
+                    if !dv.is_match_binding && dv.rhs != 0 {
+                        match r := dv.rhs {
+                            Unary_Node => {
+                                if r.op == OP_REFERENCE && !r.ref_raw {
+                                    sid: i32 = b_get_site(dv.rhs, ctx)
+                                    site: raw_ptr[B_Site] = b_site_by_id(sid)
+                                    if site != 0 && site.kind == B_LOCAL {
+                                        b_t_add(out, dv.symbol)
+                                    }
+                                }
+                            },
+                            Binary_Node => {},
+                            Number_Node => {},
+                            Call_Node => {},
+                            String_Literal => {},
+                            Variable_Node => {},
+                            Struct_Init_Node => {},
+                            Array_Literal => {}
+                        }
+                    }
+                }
+            }
+        },
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = s
+            match inner := es {
+                Expression => {},
+                Expression_Statement_With_Block => {
+                    wb: raw_ptr[Expression_Statement_With_Block] = inner
+                    match w := wb {
+                        If_Node => {
+                            n: raw_ptr[If_Node] = w
+                            b_g_local_superset_if(ctx, n, out)
+                        },
+                        For_Node => {
+                            n: raw_ptr[For_Node] = w
+                            if n.init != 0 { b_g_local_superset_stmt(n.init, ctx, out) }
+                            b_g_local_superset_block(ctx, &n.block, out)
+                        },
+                        Match_Node => {
+                            n: raw_ptr[Match_Node] = w
+                            for k: i32 = 0; k < vec_size(n.blocks); k = k + 1 { b_g_local_superset_block(ctx, &n.blocks[k], out) }
+                        }
+                    }
+                }
+            }
+        },
+        Unchecked_Block_Node => { b_g_local_superset_block(ctx, &s.block, out) },
+        Arena_Block_Node => { b_g_local_superset_block(ctx, &s.block, out) },
+        Pool_Block_Node => { b_g_local_superset_block(ctx, &s.block, out) },
+        With_Arena_Node => { b_g_local_superset_block(ctx, &s.block, out) },
+        Return_Node => {},
+        Continue_Node => {},
+        Break_Node => {},
+        Reserve_Statement => {}
+    }
+}
+
+b_g_local_superset_if: @unchecked proc(ctx: raw_ptr[B_Context], node: raw_ptr[If_Node], out: raw_ptr[B_Tokens]) {
+    if node == 0 { return }
+    b_g_local_superset_block(ctx, &node.block, out)
+    if node.next != 0 { b_g_local_superset_if(ctx, node.next, out) }
+}
+
+b_g_local_superset_block: @unchecked proc(ctx: raw_ptr[B_Context], block: raw_ptr[Block_Node], out: raw_ptr[B_Tokens]) {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        b_g_local_superset_stmt(&block.statements[i], ctx, out)
+    }
+}
+
+b_g_param_check_ok: @unchecked proc(ctx: raw_ptr[B_Context], param_tok: raw_ptr[Token]) -> bool {
+    for si: i32 = 0; si < vec_size(b_summaries); si = si + 1 {
+        row: raw_ptr[B_Proc_Summary] = &b_summaries[si]
+        vt: Type = row.decl.var_type
+        match pt := vt {
+            Type_Proc => {
+                if pt.is_generic || pt.is_variadic || pt.block == 0 { continue }
+                for pi: i32 = 0; pi < vec_size(pt.args) && pi < vec_size(row.params); pi = pi + 1 {
+                    arg: raw_ptr[Variable_Decl_Node] = &pt.args[pi]
+                    if arg.symbol != param_tok { continue }
+                    if !is_safe_pointer_type(&arg.var_type) || row.params[pi].escapes { return false }
+                    if !b_plain_block_safe(pt.block, param_tok) { return false }
+                    for ci: i32 = 0; ci < vec_size(b_all_calls); ci = ci + 1 {
+                        c: raw_ptr[Call_Node] = b_all_calls[ci].call
+                        cr: raw_ptr[B_Proc_Summary] = b_summary_for_call(c)
+                        if cr == 0 || (cr.decl != row.decl && cr.decl.symbol != row.decl.symbol) { continue }
+                        if pi >= vec_size(c.args) { return false }
+                        arg_e: raw_ptr[Expression] = &c.args[pi]
+                        ok_call: bool = false
+                        match ae := arg_e {
+                            Unary_Node => {
+                                if ae.op == OP_REFERENCE && !ae.ref_raw {
+                                    sid: i32 = b_get_site(arg_e, ctx)
+                                    site: raw_ptr[B_Site] = b_site_by_id(sid)
+                                    if site != 0 && site.kind == B_LOCAL { ok_call = true }
+                                }
+                            },
+                            Variable_Node => {
+                                if b_t_has(&b_plain_vars, b_var_token_of(ae)) { ok_call = true }
+                            },
+                            Binary_Node => {},
+                            Number_Node => {},
+                            Call_Node => {},
+                            String_Literal => {},
+                            Struct_Init_Node => {},
+                            Array_Literal => {}
+                        }
+                        if !ok_call { return false }
+                    }
+                    return true
+                }
+            },
+            Type_Builtin => {},
+            Type_Pointer => {},
+            Type_Array => {},
+            Type_Dynamic_Array => {},
+            Type_Choice => {},
+            Type_Custom_Decl => {},
+            Type_Custom => {},
+            Type_Unknown => {}
+        }
+    }
+    return false
+}
+
+b_g_rebuild_expr_marks_block: @unchecked proc(ctx: raw_ptr[B_Context], block: raw_ptr[Block_Node]) {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        stmt: raw_ptr[Statement] = &block.statements[i]
+        match s := stmt {
+            Decl_Node => {
+                d: raw_ptr[Decl_Node] = s
+                match dv := d {
+                    Variable_Decl_Node => {
+                        if dv.rhs != 0 && b_t_has(&b_plain_vars, dv.symbol) {
+                            b_plain_expr_add(dv.rhs)
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => { b_g_rebuild_expr_marks_block(ctx, &s.block) },
+            Arena_Block_Node => { b_g_rebuild_expr_marks_block(ctx, &s.block) },
+            Pool_Block_Node => { b_g_rebuild_expr_marks_block(ctx, &s.block) },
+            With_Arena_Node => { b_g_rebuild_expr_marks_block(ctx, &s.block) }
+        }
+    }
+}
+
+b_greatest_plain_lowering: @unchecked proc(ctx: raw_ptr[B_Context]) {
+    b_plain_vars = b_tokens_new()
+    b_plain_expr_items = vec_new(B_Expr_Key)
+    local_cands: B_Tokens = b_tokens_new()
+    param_cands: B_Tokens = b_tokens_new()
+
+    rb: raw_ptr[Block_Node] = &ctx.ast.root_block
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
+        stmt: raw_ptr[Statement] = &rb.statements[i]
+        match s := stmt {
+            Decl_Node => {
+                d: raw_ptr[Decl_Node] = s
+                match dv := d {
+                    Variable_Decl_Node => {
+                        vt: Type = dv.var_type
+                        match pt := vt {
+                            Type_Proc => {
+                                if pt.block != 0 { b_g_local_superset_block(ctx, pt.block, &local_cands) }
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
+        }
+    }
+    for li: i32 = 0; li < vec_size(local_cands.items); li = li + 1 {
+        b_t_add(&b_plain_vars, local_cands.items[li].token)
+    }
+    for si: i32 = 0; si < vec_size(b_summaries); si = si + 1 {
+        row: raw_ptr[B_Proc_Summary] = &b_summaries[si]
+        vt: Type = row.decl.var_type
+        match pt := vt {
+            Type_Proc => {
+                if pt.is_generic || pt.is_variadic || pt.block == 0 { continue }
+                for pi: i32 = 0; pi < vec_size(pt.args) && pi < vec_size(row.params); pi = pi + 1 {
+                    arg: raw_ptr[Variable_Decl_Node] = &pt.args[pi]
+                    if is_safe_pointer_type(&arg.var_type) && !row.params[pi].escapes {
+                        b_t_add(&param_cands, arg.symbol)
+                        b_t_add(&b_plain_vars, arg.symbol)
+                    }
+                }
+            },
+            Type_Builtin => {},
+            Type_Pointer => {},
+            Type_Array => {},
+            Type_Dynamic_Array => {},
+            Type_Choice => {},
+            Type_Custom_Decl => {},
+            Type_Custom => {},
+            Type_Unknown => {}
+        }
+    }
+    for pass: i32 = 0; pass < 32; pass = pass + 1 {
+        removed: bool = false
+        for li: i32 = 0; li < vec_size(local_cands.items); li = li + 1 {
+            tok: raw_ptr[Token] = local_cands.items[li].token
+            if !b_t_has(&b_plain_vars, tok) { continue }
+            blk: raw_ptr[Block_Node] = b_plain_current_proc_block(ctx, tok)
+            if blk == 0 || !b_plain_block_safe(blk, tok) {
+                b_t_remove(&b_plain_vars, tok)
+                removed = true
+            }
+        }
+        for pi: i32 = 0; pi < vec_size(param_cands.items); pi = pi + 1 {
+            tok_p: raw_ptr[Token] = param_cands.items[pi].token
+            if !b_t_has(&b_plain_vars, tok_p) { continue }
+            if !b_g_param_check_ok(ctx, tok_p) {
+                b_t_remove(&b_plain_vars, tok_p)
+                removed = true
+            }
+        }
+        if !removed { break }
+    }
+    for ri: i32 = 0; ri < vec_size(rb.statements); ri = ri + 1 {
+        stmt2: raw_ptr[Statement] = &rb.statements[ri]
+        match s2 := stmt2 {
+            Decl_Node => {
+                d2: raw_ptr[Decl_Node] = s2
+                match dv2 := d2 {
+                    Variable_Decl_Node => {
+                        vt2: Type = dv2.var_type
+                        match pt2 := vt2 {
+                            Type_Proc => {
+                                if pt2.block != 0 { b_g_rebuild_expr_marks_block(ctx, pt2.block) }
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
+        }
+    }
+    for ci: i32 = 0; ci < vec_size(b_all_calls); ci = ci + 1 {
+        c: raw_ptr[Call_Node] = b_all_calls[ci].call
+        cr: raw_ptr[B_Proc_Summary] = b_summary_for_call(c)
+        if cr == 0 { continue }
+        for ai: i32 = 0; ai < vec_size(c.args); ai = ai + 1 {
+            arg_e: raw_ptr[Expression] = &c.args[ai]
+            match ae := arg_e {
+                Unary_Node => {
+                    if ae.op == OP_REFERENCE && !ae.ref_raw {
+                        vt_c: Type = cr.decl.var_type
+                        match pt_c := vt_c {
+                            Type_Proc => {
+                                if ai < vec_size(pt_c.args) && b_t_has(&b_plain_vars, pt_c.args[ai].symbol) {
+                                    b_plain_expr_add(arg_e)
+                                }
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                },
+                Binary_Node => {},
+                Number_Node => {},
+                Call_Node => {},
+                String_Literal => {},
+                Variable_Node => {},
+                Struct_Init_Node => {},
+                Array_Literal => {}
+            }
+        }
+    }
+}
+
+b_finalize_borrow_lowering: @unchecked proc(ctx: raw_ptr[B_Context]) {
+    b_plain_vars = b_tokens_new();
+    b_plain_expr_items = vec_new(B_Expr_Key);
+    b_runtime_scopes = vec_new(i32);
+    b_all_calls = vec_new(B_Call_Ref);
+
+    rb: raw_ptr[Block_Node] = &ctx.ast.root_block;
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
+        stmt: raw_ptr[Statement] = &rb.statements[i];
+        match s := stmt {
+            Decl_Node => {
+                d: raw_ptr[Decl_Node] = s;
+                match dv := d {
+                    Variable_Decl_Node => {
+                        vt: Type = dv.var_type;
+                        match pt := vt {
+                            Type_Proc => {
+                                if pt.block != 0 {
+                                    b_collect_plain_locals_block(ctx, pt.block);
+                                    b_collect_calls_block(pt.block);
+                                }
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
+        }
+    }
+    b_greatest_plain_lowering(ctx)
+
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
+        stmt2: raw_ptr[Statement] = &rb.statements[i];
+        match s2 := stmt2 {
+            Decl_Node => {
+                d2: raw_ptr[Decl_Node] = s2;
+                match dv2 := d2 {
+                    Variable_Decl_Node => {
+                        vt2: Type = dv2.var_type;
+                        match pt2 := vt2 {
+                            Type_Proc => {
+                                if pt2.block != 0 { b_finalize_lowering_mark_block(pt2.block); }
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
+        }
+    }
+}
+

@@ -25,7 +25,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES_DIR = ROOT / "tests" / "cases"
-CORE = ROOT / "src" / "core.lace"
+PRELUDE = ROOT / "src" / "prelude.lace"
+RUNTIME = ROOT / "src" / "runtime.lace"
 BOOTSTRAP_C = ROOT / "bootstrap" / "lace.c"
 
 COMPILE_TIMEOUT = 120
@@ -59,14 +60,27 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
             "expect_compile_error.txt",
             "compiler_args.txt",
             "binary_name.txt",
+            "expect_source_contains.txt",
+            "expect_source_not_contains.txt",
+            "expected_compiler_exit.txt",
+            "expected_compiler_stderr.txt",
+            "expected_compiler_stdout.txt",
+            "compiler_env.txt",
+            "expect_compiler_stderr_contains.txt",
+            "expect_compiler_stderr_not_contains.txt",
+            "expect_c_file.txt",
+            "expect_files_absent.txt",
+            "repo_source.txt",
         )
         for item in case_dir.iterdir():
             if item.is_file() and item.name not in skip_files:
                 shutil.copy2(item, workdir / item.name)
             elif item.is_dir():
                 shutil.copytree(item, workdir / item.name)
-        if CORE.exists() and not (workdir / "core.lace").exists():
-            shutil.copy2(CORE, workdir / "core.lace")
+        if RUNTIME.exists() and not (workdir / "runtime.lace").exists():
+            shutil.copy2(RUNTIME, workdir / "runtime.lace")
+        if PRELUDE.exists() and not (workdir / "prelude.lace").exists():
+            shutil.copy2(PRELUDE, workdir / "prelude.lace")
         # Make the repository standard library available to tests without
         # overwriting any std/ fixtures supplied by the case itself.
         repo_std = ROOT / "std"
@@ -79,11 +93,25 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
                         dst.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(src_file, dst)
 
+        repo_src_path = case_dir / "repo_source.txt"
+        if repo_src_path.exists():
+            src_rel = repo_src_path.read_text().strip()
+            shutil.copy2(ROOT / src_rel, workdir / "main.lace")
+
         args_path = case_dir / "compiler_args.txt"
         compiler_args = shlex.split(args_path.read_text()) if args_path.exists() else ["main.lace"]
         bin_name_path = case_dir / "binary_name.txt"
         binary_name = bin_name_path.read_text().strip() if bin_name_path.exists() else "out"
 
+        comp_env = None
+        env_path = case_dir / "compiler_env.txt"
+        if env_path.exists():
+            comp_env = os.environ.copy()
+            for line in env_path.read_text().splitlines():
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    comp_env[k.strip()] = v.strip()
         try:
             comp = subprocess.run(
                 [str(compiler)] + compiler_args,
@@ -91,9 +119,51 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
                 capture_output=True,
                 text=True,
                 timeout=COMPILE_TIMEOUT,
+                env=comp_env,
             )
         except subprocess.TimeoutExpired:
             return False, "compiler timed out", None, None, None, None
+
+        def check_compiler_diagnostics():
+            cout_exact = case_dir / "expected_compiler_stdout.txt"
+            if cout_exact.exists():
+                want_out = cout_exact.read_text()
+                if comp.stdout != want_out:
+                    return f"compiler stdout mismatch: expected {want_out!r}, got {comp.stdout!r}"
+            exit_file = case_dir / "expected_compiler_exit.txt"
+            if exit_file.exists():
+                want_rc = int(exit_file.read_text().strip())
+                if comp.returncode != want_rc:
+                    return f"compiler exit code mismatch: expected {want_rc}, got {comp.returncode}\nstderr:\n{comp.stderr[-1500:]}"
+            cerr_exact = case_dir / "expected_compiler_stderr.txt"
+            if cerr_exact.exists():
+                want = cerr_exact.read_text()
+                if comp.stderr != want:
+                    diff = "".join(
+                        difflib.unified_diff(
+                            want.splitlines(keepends=True),
+                            comp.stderr.splitlines(keepends=True),
+                            fromfile="expected_compiler.stderr",
+                            tofile="actual_compiler.stderr",
+                        )
+                    )
+                    return f"compiler stderr mismatch:\n{diff}"
+            for fname, should_contain in (
+                ("expect_compiler_stderr_contains.txt", True),
+                ("expect_compiler_stderr_not_contains.txt", False),
+            ):
+                fpath = case_dir / fname
+                if fpath.exists():
+                    for needle in [l for l in fpath.read_text().splitlines() if l.strip()]:
+                        present = needle in comp.stderr
+                        if present != should_contain:
+                            verb = "contain" if should_contain else "not contain"
+                            return f"compiler stderr did not match check (expected to {verb} {needle!r}):\n{comp.stderr[-1500:]}"
+            return ""
+
+        diag_fail = check_compiler_diagnostics()
+        if diag_fail:
+            return False, diag_fail, None, None, None, None
 
         error_expect_path = case_dir / "expect_compile_error.txt"
         if error_expect_path.exists():
@@ -111,6 +181,41 @@ def run_case(name: str, case_dir: Path, compiler: Path, scratch_root: Path):
             return False, f"compiler failed (exit {comp.returncode}):\n{tail}", None, None, None, None
 
         binary = workdir / binary_name
+
+        source_checks = (
+            (case_dir / "expect_source_contains.txt", True),
+            (case_dir / "expect_source_not_contains.txt", False),
+        )
+        generated_c = workdir / f"{binary_name}.c"
+        has_source_expectations = any(path.exists() for path, _ in source_checks)
+        if has_source_expectations:
+            if not generated_c.exists():
+                return False, f"compiler succeeded but produced no {generated_c.name}", None, None, None, None
+            c_source = generated_c.read_text(errors="replace")
+            for path, should_contain in source_checks:
+                if not path.exists():
+                    continue
+                for needle in [line for line in path.read_text().splitlines() if line]:
+                    present = needle in c_source
+                    if present != should_contain:
+                        verb = "contain" if should_contain else "not contain"
+                        return False, f"generated C did {'' if present else 'not '}contain expected substring; expected to {verb}: {needle!r}", None, None, None, None
+
+        absent_file = case_dir / "expect_files_absent.txt"
+        if absent_file.exists():
+            for rel in [l.strip() for l in absent_file.read_text().splitlines() if l.strip()]:
+                if (workdir / rel).exists():
+                    return False, f"expected file to be absent but exists: {rel}", None, None, None, None
+
+        c_file_path = case_dir / "expect_c_file.txt"
+        if c_file_path.exists():
+            want_c = workdir / c_file_path.read_text().strip()
+            if not want_c.exists():
+                return False, f"expected generated C file missing: {want_c.name}", None, None, None, None
+            if "--emit-c" in compiler_args and binary.exists():
+                return False, "unexpected binary produced under --emit-c", None, None, None, None
+            return True, "", None, None, None, None
+
         if not binary.exists():
             return False, "compiler succeeded but produced no ./out binary", None, None, None, None
 
@@ -175,7 +280,10 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    cases = sorted(p for p in CASES_DIR.iterdir() if p.is_dir() and (p / "main.lace").exists())
+    cases = sorted(
+        p for p in CASES_DIR.iterdir()
+        if p.is_dir() and ((p / "main.lace").exists() or (p / "repo_source.txt").exists())
+    )
     if args.filter:
         cases = [p for p in cases if args.filter in p.name]
     if not cases:

@@ -1,0 +1,7 @@
+
+main.lace:6:
+Runtime error: cannot free string: it has already been released or is stale
+4 |     alias: string = s;
+5 |     string_free(s);
+6 |     string_free(alias);
+7 | }

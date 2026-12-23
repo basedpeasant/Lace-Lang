@@ -1,0 +1,8 @@
+
+main.lace:10:
+Runtime error: cannot access handle: it has been released or is stale
+ 8 |         b: *Node = new Node;
+ 9 |         b.value = 2;
+10 |         println(a.value);
+11 |     }
+12 | }

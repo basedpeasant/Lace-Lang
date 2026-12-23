@@ -1,0 +1,15 @@
+import process
+
+main: proc() {
+    args := process.args()
+    println("argc=", vec_size(args))
+
+    empty: Vec[string ]= vec_new(string)
+    println("true=", process.run("/bin/true", empty))
+    println("false=", process.run("/bin/false", empty))
+    println("missing=", process.run("/definitely/missing", empty))
+    println("path=", process.get_env("PATH").length > 0)
+
+    vec_free(empty)
+    vec_free(args)
+}

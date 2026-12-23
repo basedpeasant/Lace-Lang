@@ -1,0 +1,145 @@
+import "lib/m00.lace";
+import "lib/m01.lace";
+import "lib/m02.lace";
+import "lib/m03.lace";
+import "lib/m04.lace";
+import "lib/m05.lace";
+import "lib/m06.lace";
+import "lib/m07.lace";
+import "lib/m08.lace";
+import "lib/m09.lace";
+import "lib/m10.lace";
+import "lib/m11.lace";
+import "lib/m12.lace";
+import "lib/m13.lace";
+import "lib/m14.lace";
+import "lib/m15.lace";
+import "lib/m16.lace";
+import "lib/m17.lace";
+import "lib/m18.lace";
+import "lib/m19.lace";
+import "lib/m20.lace";
+import "lib/m21.lace";
+import "lib/m22.lace";
+import "lib/m23.lace";
+import "lib/m24.lace";
+import "lib/m25.lace";
+import "lib/m26.lace";
+import "lib/m27.lace";
+import "lib/m28.lace";
+import "lib/m29.lace";
+import "lib/m30.lace";
+import "lib/m31.lace";
+import "lib/m32.lace";
+import "lib/m33.lace";
+import "lib/m34.lace";
+import "lib/m35.lace";
+import "lib/m36.lace";
+import "lib/m37.lace";
+import "lib/m38.lace";
+import "lib/m39.lace";
+import "lib/m40.lace";
+import "lib/m41.lace";
+import "lib/m42.lace";
+import "lib/m43.lace";
+import "lib/m44.lace";
+import "lib/m45.lace";
+import "lib/m46.lace";
+import "lib/m47.lace";
+import "lib/m48.lace";
+import "lib/m49.lace";
+import "lib/m50.lace";
+import "lib/m51.lace";
+import "lib/m52.lace";
+import "lib/m53.lace";
+import "lib/m54.lace";
+import "lib/m55.lace";
+import "lib/m56.lace";
+import "lib/m57.lace";
+import "lib/m58.lace";
+import "lib/m59.lace";
+import "lib/m60.lace";
+import "lib/m61.lace";
+import "lib/m62.lace";
+import "lib/m63.lace";
+import "lib/m64.lace";
+import "lib/m65.lace";
+import "lib/m66.lace";
+import "lib/m67.lace";
+import "lib/m68.lace";
+import "lib/m69.lace";
+
+main: proc() {
+    total: i32 = 0
+    total = total + m00.value()
+    total = total + m01.value()
+    total = total + m02.value()
+    total = total + m03.value()
+    total = total + m04.value()
+    total = total + m05.value()
+    total = total + m06.value()
+    total = total + m07.value()
+    total = total + m08.value()
+    total = total + m09.value()
+    total = total + m10.value()
+    total = total + m11.value()
+    total = total + m12.value()
+    total = total + m13.value()
+    total = total + m14.value()
+    total = total + m15.value()
+    total = total + m16.value()
+    total = total + m17.value()
+    total = total + m18.value()
+    total = total + m19.value()
+    total = total + m20.value()
+    total = total + m21.value()
+    total = total + m22.value()
+    total = total + m23.value()
+    total = total + m24.value()
+    total = total + m25.value()
+    total = total + m26.value()
+    total = total + m27.value()
+    total = total + m28.value()
+    total = total + m29.value()
+    total = total + m30.value()
+    total = total + m31.value()
+    total = total + m32.value()
+    total = total + m33.value()
+    total = total + m34.value()
+    total = total + m35.value()
+    total = total + m36.value()
+    total = total + m37.value()
+    total = total + m38.value()
+    total = total + m39.value()
+    total = total + m40.value()
+    total = total + m41.value()
+    total = total + m42.value()
+    total = total + m43.value()
+    total = total + m44.value()
+    total = total + m45.value()
+    total = total + m46.value()
+    total = total + m47.value()
+    total = total + m48.value()
+    total = total + m49.value()
+    total = total + m50.value()
+    total = total + m51.value()
+    total = total + m52.value()
+    total = total + m53.value()
+    total = total + m54.value()
+    total = total + m55.value()
+    total = total + m56.value()
+    total = total + m57.value()
+    total = total + m58.value()
+    total = total + m59.value()
+    total = total + m60.value()
+    total = total + m61.value()
+    total = total + m62.value()
+    total = total + m63.value()
+    total = total + m64.value()
+    total = total + m65.value()
+    total = total + m66.value()
+    total = total + m67.value()
+    total = total + m68.value()
+    total = total + m69.value()
+    println("sum=", total)
+}

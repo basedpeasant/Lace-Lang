@@ -1,0 +1,7 @@
+
+main.lace:12:
+Runtime error: arena has already been released
+10 |     }
+11 |     release(a);
+12 |     println(keep.value);
+13 | }

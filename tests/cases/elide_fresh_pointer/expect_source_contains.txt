@@ -1,0 +1,1 @@
+__lace_proven_owned_addr(fresh_handle_xyz)

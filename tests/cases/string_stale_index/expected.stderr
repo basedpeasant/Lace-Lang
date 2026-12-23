@@ -1,0 +1,7 @@
+
+main.lace:7:
+Runtime error: cannot access string: it has already been released or is stale
+5 |     alias: string = s;
+6 |     string_free(s);
+7 |     println(alias[0]);
+8 | }

@@ -1,0 +1,6 @@
+do_nothing: proc() {
+}
+main: proc() {
+    do_nothing()
+    println("clean")
+}

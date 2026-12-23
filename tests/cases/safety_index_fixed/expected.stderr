@@ -1,1 +1,7 @@
-runtime panic: index out of bounds at main.lace:4
+
+main.lace:4:
+Runtime error: index 3 is out of bounds (length 3)
+2 |     a: [3]i32 = [1, 2, 3];
+3 |     i: i32 = 3;
+4 |     println(a[i]);
+5 | }

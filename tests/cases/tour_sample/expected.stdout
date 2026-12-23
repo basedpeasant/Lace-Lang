@@ -1,0 +1,8 @@
+point=3,4 sq=9 sum10=55
+boxes=42 boxed
+slice sum=90 head=2
+vec slice0=7 len=2
+arena vec0=99 borrow.x=7 nil_eq0=true
+heap y=11
+shapes=12 12
+doubled=42

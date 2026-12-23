@@ -1,0 +1,7 @@
+
+main.lace:8:
+Runtime error: cannot access vector: it has already been released or is stale
+ 6 |     b: Vec[i32] = vec_new(i32);
+ 7 |     vec_append(b, 2);
+ 8 |     println(old[0]);
+ 9 | }

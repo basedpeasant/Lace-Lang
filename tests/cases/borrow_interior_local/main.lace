@@ -1,0 +1,12 @@
+Point: type struct { x: i32, y: i32 }
+main: proc() {
+    p: Point = Point{ 3, 4 };
+    values: Vec[i32] = vec_new(i32);
+    vec_append(values, 10);
+    vec_append(values, 20);
+    px: *i32 = &p.x;
+    v0: *i32 = &values[0];
+    px.* = 8;
+    println(p.x, " ", p.y, " ", v0.*);
+    vec_free(values);
+}

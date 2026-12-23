@@ -1,0 +1,8 @@
+import builder
+import process
+
+main: proc() {
+    target := builder.executable("game", "main.lace")
+    status := builder.build(target)
+    process.exit(status)
+}

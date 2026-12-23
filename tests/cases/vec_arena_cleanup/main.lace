@@ -1,0 +1,11 @@
+main: proc() {
+    arena scratch {
+        a: Vec[i32] = vec_new(i32);
+        vec_append(a, 3);
+        vec_free(a);
+        b: Vec[i32] = vec_new(i32);
+        vec_append(b, 4);
+        println(b[0]);
+    }
+    println("ok");
+}

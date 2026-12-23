@@ -1,0 +1,908 @@
+// prelude.lace — the implicit safe prelude library, written in Lace.
+//
+// This file contains the high-level safe APIs normally imported as `core`
+// (strings, String_Builder, typed output, file helpers, and the Vec[T]
+// descriptor runtime). Only the small trusted sections marked @unchecked use
+// raw pointers / libc through runtime.lace; public procedures are checked.
+
+// ============================================================================
+// Vec[T] descriptor runtime — written in Lace over the kernel boundary
+// ============================================================================
+//
+// A Vec[T] is an opaque {id, generation} handle into a shared descriptor
+// table. Descriptor storage and element buffers are raw allocations managed
+// here; copies of a handle alias the same descriptor and vec_free increments
+// the descriptor generation so stale aliases fail rather than touching freed
+// memory. Arena-owned vectors are tagged with the active arena id and the
+// arena hooks below invalidate/reclaim them when the arena is released.
+
+Vec_Desc: type struct {
+    data: raw_ptr[u8],
+    len: u64,
+    capacity: u64,
+    elem_size: u64,
+    generation: u64,
+    owner: u64,
+    next_free: u64,
+    active: bool
+}
+
+vec_table: raw_ptr[Vec_Desc] = 0;
+vec_count: u64 = 0;
+vec_table_cap: u64 = 0;
+vec_free_head: u64 = 0;
+vec_active_owner: u64 = 0;
+vec_owner_stack: raw_ptr[u64] = 0;
+vec_owner_depth: u64 = 0;
+vec_owner_cap: u64 = 0;
+
+vec_file_string: @unchecked proc(file_ptr: void_ptr) -> string {
+    if file_ptr == 0 {
+        return "<runtime>";
+    }
+    p: raw_ptr[u8] = cast(raw_ptr[u8]) file_ptr;
+    n: i32 = strlen(p);
+    if n < 0 {
+        return "<runtime>";
+    }
+    return string{ cast(u32)n, p, 0, 0 };
+}
+
+vec_panic: @unchecked proc(msg: string, file_ptr: void_ptr, line: i32) {
+    panic(msg, vec_file_string(file_ptr), cast(u32)line);
+}
+
+vec_panic_index: @unchecked proc(index: u64, len: u64, file_ptr: void_ptr, line: i32) {
+    sb: String_Builder = sb_new();
+    sb_push_str(sb, "index ");
+    sb_push_u64(sb, index);
+    sb_push_str(sb, " is out of bounds (length ");
+    sb_push_u64(sb, len);
+    sb_push_str(sb, ")");
+    msg: string = sb_to_string(sb);
+    sb_free(sb);
+    panic(msg, vec_file_string(file_ptr), cast(u32)line);
+}
+
+vec_push_free_raw: @unchecked proc(idx: u64) {
+    vec_table[idx].data = 0;
+    vec_table[idx].len = 0;
+    vec_table[idx].capacity = 0;
+    vec_table[idx].elem_size = 0;
+    vec_table[idx].owner = 0;
+    vec_table[idx].active = false;
+    vec_table[idx].next_free = vec_free_head;
+    vec_free_head = idx;
+}
+
+vec_grow_table_raw: @unchecked proc(new_cap: u64, file_ptr: void_ptr, line: i32) {
+    desc_size: u64 = cast(u64)sizeof(Vec_Desc);
+    nv: raw_ptr[Vec_Desc] = cast(raw_ptr[Vec_Desc]) realloc(cast(void_ptr) vec_table, new_cap * desc_size);
+    if nv == 0 {
+        vec_panic("memory allocation failed", file_ptr, line);
+    }
+    i: u64 = vec_table_cap;
+    zero: Vec_Desc = Vec_Desc{ 0, 0, 0, 0, 0, 0, 0, false };
+    for i < new_cap {
+        nv[i] = zero;
+        i = i + 1;
+    }
+    vec_table = nv;
+    vec_table_cap = new_cap;
+}
+
+vec_take_raw: @unchecked proc(file_ptr: void_ptr, line: i32) -> u64 {
+    idx: u64 = 0;
+    if vec_free_head != 0 {
+        idx = vec_free_head;
+        vec_free_head = vec_table[idx].next_free;
+        vec_table[idx].next_free = 0;
+    } else {
+        idx = vec_count + 1;
+        if idx >= vec_table_cap {
+            newcap: u64 = 32;
+            if vec_table_cap != 0 {
+                newcap = vec_table_cap * 2;
+            }
+            if newcap <= idx {
+                newcap = idx + 16;
+            }
+            vec_grow_table_raw(newcap, file_ptr, line);
+        }
+        vec_count = idx;
+        vec_table[idx].generation = 1;
+    }
+    vec_table[idx].data = 0;
+    vec_table[idx].len = 0;
+    vec_table[idx].capacity = 0;
+    vec_table[idx].elem_size = 0;
+    vec_table[idx].owner = 0;
+    vec_table[idx].next_free = 0;
+    vec_table[idx].active = false;
+    return idx;
+}
+
+vec_resolve_raw: @unchecked proc(id: u64, generation: u64, file_ptr: void_ptr, line: i32) -> u64 {
+    if id == 0 {
+        if generation == 0 {
+            return 0;
+        }
+        vec_panic("invalid vector handle", file_ptr, line);
+    }
+    if id > vec_count || generation == 0 {
+        vec_panic("cannot access vector: it has already been released or is stale", file_ptr, line);
+    }
+    if !vec_table[id].active || vec_table[id].generation != generation {
+        vec_panic("cannot access vector: it has already been released or is stale", file_ptr, line);
+    }
+    return id;
+}
+
+lace_vec_new_raw: @unchecked proc(elem_size: u64, file_ptr: void_ptr, line: i32) -> Vec[u8] {
+    idx: u64 = vec_take_raw(file_ptr, line);
+    vec_table[idx].elem_size = elem_size;
+    vec_table[idx].active = true;
+    vec_table[idx].owner = vec_active_owner;
+    h: Vec[u8];
+    hp: raw_ptr[u64] = cast(raw_ptr[u64]) &h;
+    hp[0] = idx;
+    hp[1] = vec_table[idx].generation;
+    return h;
+}
+
+vec_ensure_raw: @unchecked proc(hp: raw_ptr[u64], elem_size: u64, file_ptr: void_ptr, line: i32) -> u64 {
+    if hp[0] == 0 {
+        if hp[1] != 0 {
+            vec_panic("invalid vector handle", file_ptr, line);
+        }
+        nh: Vec[u8] = lace_vec_new_raw(elem_size, file_ptr, line);
+        np: raw_ptr[u64] = cast(raw_ptr[u64]) &nh;
+        hp[0] = np[0];
+        hp[1] = np[1];
+        return np[0];
+    }
+    return vec_resolve_raw(hp[0], hp[1], file_ptr, line);
+}
+
+vec_grow_raw: @unchecked proc(idx: u64, need: u64, file_ptr: void_ptr, line: i32) {
+    cap: u64 = vec_table[idx].capacity;
+    if need <= cap {
+        return;
+    }
+    newcap: u64 = 10;
+    if cap != 0 {
+        newcap = cap * 2;
+    }
+    for newcap < need {
+        if newcap > 100000000000000000 {
+            vec_panic("vector capacity overflow", file_ptr, line);
+        }
+        newcap = newcap * 2;
+    }
+    elem_size: u64 = vec_table[idx].elem_size;
+    nd: raw_ptr[u8] = cast(raw_ptr[u8]) realloc(cast(void_ptr) vec_table[idx].data, newcap * elem_size);
+    if nd == 0 {
+        vec_panic("memory allocation failed", file_ptr, line);
+    }
+    vec_table[idx].data = nd;
+    vec_table[idx].capacity = newcap;
+}
+
+vec_store_item_raw: @unchecked proc(idx: u64, dst: raw_ptr[u8], item_ptr: void_ptr, item_size: u64, file_ptr: void_ptr, line: i32) {
+    elem_size: u64 = vec_table[idx].elem_size;
+    n: u64 = elem_size;
+    if item_size < n {
+        n = item_size;
+    }
+    memset(cast(void_ptr) dst, 0, elem_size);
+    if n > 0 {
+        memcpy(cast(void_ptr) dst, item_ptr, cast(u32)n);
+    }
+}
+
+lace_vec_append_raw: @unchecked proc(hp: raw_ptr[u64], item_ptr: void_ptr, elem_size: u64, file_ptr: void_ptr, line: i32) {
+    idx: u64 = vec_ensure_raw(hp, elem_size, file_ptr, line);
+    need: u64 = vec_table[idx].len + 1;
+    vec_grow_raw(idx, need, file_ptr, line);
+    offset: u64 = vec_table[idx].len * vec_table[idx].elem_size;
+    dst: raw_ptr[u8] = vec_table[idx].data + offset;
+    vec_store_item_raw(idx, dst, item_ptr, elem_size, file_ptr, line);
+    vec_table[idx].len = vec_table[idx].len + 1;
+}
+
+lace_vec_insert_raw: @unchecked proc(hp: raw_ptr[u64], item_ptr: void_ptr, index: u64, elem_size: u64, file_ptr: void_ptr, line: i32) {
+    idx: u64 = vec_ensure_raw(hp, elem_size, file_ptr, line);
+    old_len: u64 = vec_table[idx].len;
+    if index > old_len {
+        vec_panic_index(index, old_len, file_ptr, line);
+    }
+    vec_grow_raw(idx, old_len + 1, file_ptr, line);
+    esz: u64 = vec_table[idx].elem_size;
+    base: raw_ptr[u8] = vec_table[idx].data;
+    if index < old_len {
+        src: raw_ptr[u8] = base + index * esz;
+        dst: raw_ptr[u8] = base + (index + 1) * esz;
+        memmove(cast(void_ptr) dst, cast(void_ptr) src, cast(u32)((old_len - index) * esz));
+    }
+    dst_item: raw_ptr[u8] = base + index * esz;
+    vec_store_item_raw(idx, dst_item, item_ptr, elem_size, file_ptr, line);
+    vec_table[idx].len = old_len + 1;
+}
+
+lace_vec_resize_raw: @unchecked proc(hp: raw_ptr[u64], new_len: u64, file_ptr: void_ptr, line: i32) {
+    if hp[0] == 0 {
+        if hp[1] != 0 {
+            vec_panic("invalid vector handle", file_ptr, line);
+        }
+        if new_len == 0 {
+            return;
+        }
+        vec_panic("cannot resize an uninitialized vector", file_ptr, line);
+    }
+    idx: u64 = vec_resolve_raw(hp[0], hp[1], file_ptr, line);
+    if new_len > vec_table[idx].capacity {
+        vec_grow_raw(idx, new_len, file_ptr, line);
+    }
+    old_len: u64 = vec_table[idx].len;
+    if new_len > old_len && vec_table[idx].data != 0 {
+        offset: u64 = old_len * vec_table[idx].elem_size;
+        count: u64 = (new_len - old_len) * vec_table[idx].elem_size;
+        memset(cast(void_ptr)(vec_table[idx].data + offset), 0, count);
+    }
+    vec_table[idx].len = new_len;
+}
+
+lace_vec_free_raw: @unchecked proc(h: Vec[u8], file_ptr: void_ptr, line: i32) {
+    hp: raw_ptr[u64] = cast(raw_ptr[u64]) &h;
+    id: u64 = hp[0];
+    generation: u64 = hp[1];
+    if id == 0 && generation == 0 {
+        return;
+    }
+    if id == 0 || id > vec_count || generation == 0 {
+        vec_panic("cannot free vector: it has already been released or is stale", file_ptr, line);
+    }
+    if !vec_table[id].active || vec_table[id].generation != generation {
+        vec_panic("cannot free vector: it has already been released or is stale", file_ptr, line);
+    }
+    if vec_table[id].data != 0 {
+        free(cast(void_ptr) vec_table[id].data);
+    }
+    vec_table[id].data = 0;
+    vec_table[id].len = 0;
+    vec_table[id].capacity = 0;
+    vec_table[id].active = false;
+    vec_table[id].generation = vec_table[id].generation + 1;
+    if vec_table[id].owner == 0 {
+        vec_push_free_raw(id);
+    }
+}
+
+lace_vec_size_raw: @unchecked proc(h: Vec[u8], file_ptr: void_ptr, line: i32) -> u64 {
+    hp: raw_ptr[u64] = cast(raw_ptr[u64]) &h;
+    idx: u64 = vec_resolve_raw(hp[0], hp[1], file_ptr, line);
+    if idx == 0 {
+        return 0;
+    }
+    return vec_table[idx].len;
+}
+
+lace_vec_type_size_raw: @unchecked proc(h: Vec[u8], file_ptr: void_ptr, line: i32) -> u64 {
+    hp: raw_ptr[u64] = cast(raw_ptr[u64]) &h;
+    idx: u64 = vec_resolve_raw(hp[0], hp[1], file_ptr, line);
+    if idx == 0 {
+        return 0;
+    }
+    return vec_table[idx].elem_size;
+}
+
+lace_vec_addr_raw: @unchecked proc(h: Vec[u8], index: u64, file_ptr: void_ptr, line: i32) -> raw_ptr[u8] {
+    hp: raw_ptr[u64] = cast(raw_ptr[u64]) &h;
+    idx: u64 = vec_resolve_raw(hp[0], hp[1], file_ptr, line);
+    if idx == 0 {
+        vec_panic_index(index, 0, file_ptr, line);
+    }
+    old_len: u64 = vec_table[idx].len;
+    if index >= old_len {
+        vec_panic_index(index, old_len, file_ptr, line);
+    }
+    offset: u64 = index * vec_table[idx].elem_size;
+    return vec_table[idx].data + offset;
+}
+
+// Used by the string runtime when copying a string into a Vec[u8].
+lace_vec_from_bytes_raw: @unchecked proc(data: raw_ptr[u8], len: u64, file_ptr: void_ptr, line: i32) -> Vec[u8] {
+    if len > 0 && data == 0 {
+        vec_panic("cannot convert an invalid string", file_ptr, line);
+    }
+    h: Vec[u8] = lace_vec_new_raw(1, file_ptr, line);
+    hp: raw_ptr[u64] = cast(raw_ptr[u64]) &h;
+    idx: u64 = hp[0];
+    if len > vec_table[idx].capacity {
+        vec_grow_raw(idx, len, file_ptr, line);
+    }
+    if len > 0 {
+        memcpy(cast(void_ptr) vec_table[idx].data, cast(void_ptr) data, cast(u32)len);
+    }
+    vec_table[idx].len = len;
+    return h;
+}
+
+lace_vec_buffer_raw: @unchecked proc(h: Vec[u8], file_ptr: void_ptr, line: i32) -> raw_ptr[u8] {
+    hp: raw_ptr[u64] = cast(raw_ptr[u64]) &h
+    idx: u64 = vec_resolve_raw(hp[0], hp[1], file_ptr, line)
+    if idx == 0 {
+        return 0
+    }
+    return vec_table[idx].data
+}
+
+// Used by the string runtime when converting a Vec[u8] to a string.
+lace_vec_bytes_ptr_raw: @unchecked proc(h: Vec[u8], file_ptr: void_ptr, line: i32) -> raw_ptr[u8] {
+    hp: raw_ptr[u64] = cast(raw_ptr[u64]) &h;
+    idx: u64 = vec_resolve_raw(hp[0], hp[1], file_ptr, line);
+    if idx == 0 {
+        return 0;
+    }
+    if vec_table[idx].elem_size != 1 {
+        vec_panic("string_from_bytes expects Vec[u8]", file_ptr, line);
+    }
+    if vec_table[idx].len > 0 && vec_table[idx].data == 0 {
+        vec_panic("cannot convert an invalid vector", file_ptr, line);
+    }
+    return vec_table[idx].data;
+}
+
+// Arena lifecycle hooks called by the runtime's arena bookkeeping. Vectors
+// created while an arena is active remember that arena id; releasing the arena
+// reclaims their buffers and bumps generations so escaped handles become stale.
+lace_vec_arena_enter: @unchecked proc(id: u64) {
+    if vec_owner_depth >= vec_owner_cap {
+        newcap: u64 = 8;
+        if vec_owner_cap != 0 {
+            newcap = vec_owner_cap * 2;
+        }
+        ns: raw_ptr[u64] = cast(raw_ptr[u64]) realloc(cast(void_ptr) vec_owner_stack, newcap * cast(u64)sizeof(u64));
+        if ns == 0 {
+            panic("memory allocation failed", "<runtime>", 0);
+        }
+        vec_owner_stack = ns;
+        vec_owner_cap = newcap;
+    }
+    vec_owner_stack[vec_owner_depth] = vec_active_owner;
+    vec_owner_depth = vec_owner_depth + 1;
+    vec_active_owner = id;
+}
+
+lace_vec_arena_leave: @unchecked proc() {
+    if vec_owner_depth == 0 {
+        return;
+    }
+    vec_owner_depth = vec_owner_depth - 1;
+    vec_active_owner = vec_owner_stack[vec_owner_depth];
+}
+
+lace_vec_arena_released: @unchecked proc(id: u64) {
+    i: u64 = 1;
+    for i <= vec_count {
+        if vec_table[i].owner == id {
+            if vec_table[i].data != 0 {
+                free(cast(void_ptr) vec_table[i].data);
+            }
+            vec_table[i].data = 0;
+            vec_table[i].len = 0;
+            vec_table[i].capacity = 0;
+            vec_table[i].elem_size = 0;
+            vec_table[i].active = false;
+            vec_table[i].generation = vec_table[i].generation + 1;
+            vec_table[i].owner = 0;
+            vec_push_free_raw(i);
+        }
+        i = i + 1;
+    }
+}
+
+// Non-panicking vector handle checks for owner-validated views.
+lace_vec_is_live_raw: @unchecked proc(h: Vec[u8]) -> bool {
+    hp: raw_ptr[u64] = cast(raw_ptr[u64]) &h
+    id: u64 = hp[0]
+    generation: u64 = hp[1]
+    if id == 0 || generation == 0 || id > vec_count {
+        return false
+    }
+    if !vec_table[id].active || vec_table[id].generation != generation {
+        return false
+    }
+    return true
+}
+
+lace_vec_live_size_raw: @unchecked proc(h: Vec[u8]) -> u64 {
+    if !lace_vec_is_live_raw(h) {
+        return 0
+    }
+    hp: raw_ptr[u64] = cast(raw_ptr[u64]) &h
+    return vec_table[hp[0]].len
+}
+
+lace_vec_try_addr_raw: @unchecked proc(h: Vec[u8], index: u64) -> raw_ptr[u8] {
+    if !lace_vec_is_live_raw(h) {
+        return 0
+    }
+    hp: raw_ptr[u64] = cast(raw_ptr[u64]) &h
+    idx: u64 = hp[0]
+    if index >= vec_table[idx].len {
+        return 0
+    }
+    return vec_table[idx].data + index * vec_table[idx].elem_size
+}
+
+// ============================================================================
+// Opt-in runtime owner-checked interior references and Vec views
+// ============================================================================
+// Unlike `&` borrows, these values do not keep the owner alive and are allowed
+// to escape lexical borrow scopes. Each read validates the owner generation
+// before using the saved address (Checked_Ref) or resolving the live Vec buffer
+// (Vec_View).
+
+Checked_Ref: type struct[T] {
+    _owner: *u8
+    _target: raw_ptr[u8]
+}
+
+// Fallback definition used when an older bootstrap compiler builds this file
+// into the compiler binary. New compiler codegen lowers calls to this name to
+// the inline generation-check helper emitted in runtime C.
+checked_owner_alive: proc(h: *u8) -> bool {
+    return h != 0
+}
+
+checked_ref_is_valid: @unchecked proc[T](r: Checked_Ref[T]) -> bool {
+    return checked_owner_alive(r._owner)
+}
+
+checked_ref_get: @unchecked proc[T](r: Checked_Ref[T]) -> T {
+    if !checked_owner_alive(r._owner) {
+        panic("cannot read checked reference: owner has been released or is stale", #FILE, #LINE)
+    }
+    p: raw_ptr[T] = cast(raw_ptr[T]) r._target
+    return p[0]
+}
+
+checked_ref_try_get: @unchecked proc[T](r: Checked_Ref[T], out: *T) -> bool {
+    if !checked_owner_alive(r._owner) {
+        return false
+    }
+    p: raw_ptr[T] = cast(raw_ptr[T]) r._target
+    out.* = p[0]
+    return true
+}
+
+Vec_View: type struct[T] {
+    _owner: Vec[T]
+    _start: u64
+    _len: u64
+}
+
+// Half-open positional view [start, end) into a Vec. Positional semantics mean
+// appends/reallocations remain valid, while element insertion shifts positions.
+vec_view: @unchecked proc[T](v: Vec[T], start: i32, end: i32) -> Vec_View[T] {
+    total: i32 = cast(i32)vec_size(v)
+    if start < 0 || end < start || end > total {
+        panic("vec view range out of bounds", #FILE, #LINE)
+    }
+    return Vec_View[T]{ v, cast(u64)start, cast(u64)(end - start) }
+}
+
+vec_view_size: @unchecked proc[T](view: Vec_View[T]) -> u64 {
+    return view._len
+}
+
+vec_view_is_valid: @unchecked proc[T](view: Vec_View[T]) -> bool {
+    if !lace_vec_is_live_raw(view._owner) {
+        return false
+    }
+    size: u64 = lace_vec_live_size_raw(view._owner)
+    if view._start > size {
+        return false
+    }
+    if view._len > size - view._start {
+        return false
+    }
+    return true
+}
+
+vec_view_try_get: @unchecked proc[T](view: Vec_View[T], index: i32, out: *T) -> bool {
+    if index < 0 || !vec_view_is_valid(view) {
+        return false
+    }
+    uidx: u64 = cast(u64)index
+    if uidx >= view._len {
+        return false
+    }
+    addr: raw_ptr[u8] = lace_vec_try_addr_raw(view._owner, view._start + uidx)
+    if addr == 0 {
+        return false
+    }
+    p: raw_ptr[T] = cast(raw_ptr[T]) addr
+    out.* = p[0]
+    return true
+}
+
+vec_view_get: @unchecked proc[T](view: Vec_View[T], index: i32) -> T {
+    if index < 0 || !vec_view_is_valid(view) {
+        panic("cannot read Vec_View: stale owner or index out of bounds", #FILE, #LINE)
+    }
+    addr: raw_ptr[u8] = lace_vec_try_addr_raw(view._owner, view._start + cast(u64)index)
+    if addr == 0 {
+        panic("cannot read Vec_View: stale owner or index out of bounds", #FILE, #LINE)
+    }
+    p: raw_ptr[T] = cast(raw_ptr[T]) addr
+    return p[0]
+}
+
+// ============================================================================
+// Safe immutable string helpers
+// ============================================================================
+
+string_copy: proc(s: string) -> string {
+    bytes: Vec[u8] = vec_new(u8);
+    defer vec_free(bytes);
+    for i: i32 = 0; i < s.length; i = i + 1 {
+        vec_append(bytes, s[i]);
+    }
+    return string_from_bytes(bytes);
+}
+
+string_slice: proc(src: string, from_in: i32, to_in: i32) -> string {
+    from: i32 = from_in;
+    to: i32 = to_in;
+    if from < 0 {
+        from = 0;
+    }
+    if to > src.length {
+        to = src.length;
+    }
+    if from >= to {
+        return "";
+    }
+    sb: String_Builder = sb_new();
+    for i: i32 = from; i < to; i = i + 1 {
+        sb_push(sb, src[i]);
+    }
+    ret: string = sb_to_string(sb);
+    sb_free(sb);
+    return ret;
+}
+
+string_equal: proc(a: string, b: string) -> bool {
+    if a.length != b.length {
+        return false;
+    }
+    for i: i32 = 0; i < a.length; i = i + 1 {
+        if a[i] != b[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
+string_starts_with: proc(s: string, prefix: string) -> bool {
+    if prefix.length > s.length {
+        return false;
+    }
+    for i: i32 = 0; i < prefix.length; i = i + 1 {
+        if s[i] != prefix[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
+string_ends_with: proc(s: string, suffix: string) -> bool {
+    if suffix.length > s.length {
+        return false;
+    }
+    start: i32 = cast(i32)(s.length - suffix.length);
+    for i: i32 = 0; i < suffix.length; i = i + 1 {
+        if s[start + i] != suffix[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
+string_concat: proc(a: string, b: string) -> string {
+    sb: String_Builder = sb_new();
+    defer sb_free(sb);
+    sb_push_string(sb, a);
+    sb_push_string(sb, b);
+    return sb_to_string(sb);
+}
+
+// --- Safe growable byte builder; strings produced are immutable copies ---
+
+String_Builder: type struct {
+    bytes: Vec[u8]
+}
+
+sb_new: proc() -> String_Builder {
+    return String_Builder{ vec_new(u8) };
+}
+
+sb_push: proc(sb: String_Builder, c: u8) {
+    vec_append(sb.bytes, c);
+}
+
+sb_push_string: proc(sb: String_Builder, s: string) {
+    for i: i32 = 0; i < s.length; i = i + 1 {
+        vec_append(sb.bytes, s[i]);
+    }
+}
+
+sb_append_bytes: proc(sb: String_Builder, bytes: Vec[u8]) {
+    for i: i32 = 0; i < vec_size(bytes); i = i + 1 {
+        vec_append(sb.bytes, bytes[i]);
+    }
+}
+
+sb_clear: proc(sb: String_Builder) {
+    vec_resize(sb.bytes, 0);
+}
+
+sb_to_string: proc(sb: String_Builder) -> string {
+    return string_from_bytes(sb.bytes);
+}
+
+sb_free: proc(sb: String_Builder) {
+    vec_free(sb.bytes);
+}
+
+// --- File I/O over the tiny trusted syscall bridge ---
+
+read_file_bytes_trusted: @unchecked proc(path: string) -> Vec[u8] {
+    fd: i32 = open_file_or_negative(path, O_RDONLY, 0);
+    if fd < 0 {
+        panic("could not open file", #FILE, #LINE);
+    }
+    defer close_file_trusted(fd);
+
+    data: Vec[u8] = vec_new(u8);
+    chunk: [4096]u8;
+    for true {
+        n: i32 = read(fd, &chunk, sizeof(chunk));
+        if n <= 0 {
+            break;
+        }
+        for i: i32 = 0; i < n; i = i + 1 {
+            vec_append(data, chunk[i]);
+        }
+    }
+    return data;
+}
+
+read_file_bytes: proc(path: string) -> Vec[u8] {
+    return read_file_bytes_trusted(path);
+}
+
+read_file_string: proc(path: string) -> string {
+    bytes: Vec[u8] = read_file_bytes(path);
+    defer vec_free(bytes);
+    return string_from_bytes(bytes);
+}
+
+write_string: proc(fd: i32, s: string) -> i32 {
+    return write_string_trusted(fd, s);
+}
+
+write_bytes: proc(fd: i32, bytes: Vec[u8]) -> i32 {
+    s: string = string_from_bytes(bytes);
+    defer string_free(s);
+    return write_string_trusted(fd, s);
+}
+
+write_char: proc(fd: i32, c: u8) -> i32 {
+    return write_char_trusted(fd, c);
+}
+
+write_line: proc(fd: i32, s: string) -> i32 {
+    n: i32 = write_string(fd, s);
+    write_char(fd, '\n');
+    return n;
+}
+
+putc: proc(c: u8) {
+    write_char(1, c);
+}
+
+sb_push_str: proc(sb: String_Builder, s: string) {
+    sb_push_string(sb, s);
+}
+
+sb_push_int: proc(sb: String_Builder, value: i64) {
+    sb_push_i64(sb, value);
+}
+
+// Safe whole-file writes over the same tiny FFI bridge.
+write_string_to_file: proc(content: string, filename: string) {
+    fd: i32 = open_file_trusted(filename, O_WRONLY | O_CREAT | O_TRUNC, 420);
+    defer close_file_trusted(fd);
+    write_string_trusted(fd, content);
+}
+
+write_file_bytes: proc(data: Vec[u8], filename: string) {
+    fd: i32 = open_file_trusted(filename, O_WRONLY | O_CREAT | O_TRUNC, 420);
+    defer close_file_trusted(fd);
+    write_bytes(fd, data);
+}
+
+write_string_builder_to_file: proc(sb: String_Builder, filename: string) {
+    write_file_bytes(sb.bytes, filename);
+}
+
+// --- Safe typed output formatting (variadic choice dispatch) ---
+
+sb_push_i64: proc(sb: String_Builder, value: i64) {
+    if value == 0 {
+        sb_push(sb, '0');
+        return;
+    }
+    if value < 0 {
+        sb_push(sb, '-');
+        value = 0 - value;
+    }
+    buf: [20]u8;
+    len: i32 = 0;
+    for i: i32 = 0; value > 0; i = i + 1 {
+        remainder: i64 = value % 10;
+        buf[i] = '0' + remainder;
+        value = value / 10;
+        len = len + 1;
+    }
+    for i: i32 = len - 1; i >= 0; i = i - 1 {
+        sb_push(sb, buf[i]);
+    }
+}
+
+sb_push_u64: proc(sb: String_Builder, value: u64) {
+    if value == 0 {
+        sb_push(sb, '0');
+        return;
+    }
+    buf: [20]u8;
+    len: i32 = 0;
+    for i: i32 = 0; value > 0; i = i + 1 {
+        remainder: u64 = value % 10;
+        buf[i] = '0' + remainder;
+        value = value / 10;
+        len = len + 1;
+    }
+    for i: i32 = len - 1; i >= 0; i = i - 1 {
+        sb_push(sb, buf[i]);
+    }
+}
+
+sb_push_bool: proc(sb: String_Builder, value: bool) {
+    if value {
+        sb_push(sb, 't'); sb_push(sb, 'r'); sb_push(sb, 'u'); sb_push(sb, 'e');
+    } else {
+        sb_push(sb, 'f'); sb_push(sb, 'a'); sb_push(sb, 'l'); sb_push(sb, 's'); sb_push(sb, 'e');
+    }
+}
+
+print: proc(args: ...) {
+    sb: String_Builder = sb_new();
+    for i: i32 = 0; i < array_size(args); i = i + 1 {
+        match v := args[i] {
+            i8 => { sb_push_i64(sb, cast(i64)v); },
+            i16 => { sb_push_i64(sb, cast(i64)v); },
+            i32 => { sb_push_i64(sb, cast(i64)v); },
+            i64 => { sb_push_i64(sb, v); },
+            u8 => { sb_push_u64(sb, cast(u64)v); },
+            u16 => { sb_push_u64(sb, cast(u64)v); },
+            u32 => { sb_push_u64(sb, cast(u64)v); },
+            u64 => { sb_push_u64(sb, v); },
+            bool => { sb_push_bool(sb, v); },
+            string => { sb_push_string(sb, v); }
+        }
+    }
+    write_bytes(1, sb.bytes);
+    sb_free(sb);
+}
+
+println: proc(args: ...) {
+    sb: String_Builder = sb_new();
+    for i: i32 = 0; i < array_size(args); i = i + 1 {
+        match v := args[i] {
+            i8 => { sb_push_i64(sb, cast(i64)v); },
+            i16 => { sb_push_i64(sb, cast(i64)v); },
+            i32 => { sb_push_i64(sb, cast(i64)v); },
+            i64 => { sb_push_i64(sb, v); },
+            u8 => { sb_push_u64(sb, cast(u64)v); },
+            u16 => { sb_push_u64(sb, cast(u64)v); },
+            u32 => { sb_push_u64(sb, cast(u64)v); },
+            u64 => { sb_push_u64(sb, v); },
+            bool => { sb_push_bool(sb, v); },
+            string => { sb_push_string(sb, v); }
+        }
+    }
+    sb_push(sb, '\n');
+    write_bytes(1, sb.bytes);
+    sb_free(sb);
+}
+
+eprintln: proc(args: ...) {
+    sb: String_Builder = sb_new();
+    for i: i32 = 0; i < array_size(args); i = i + 1 {
+        match v := args[i] {
+            i8 => { sb_push_i64(sb, cast(i64)v); },
+            i16 => { sb_push_i64(sb, cast(i64)v); },
+            i32 => { sb_push_i64(sb, cast(i64)v); },
+            i64 => { sb_push_i64(sb, v); },
+            u8 => { sb_push_u64(sb, cast(u64)v); },
+            u16 => { sb_push_u64(sb, cast(u64)v); },
+            u32 => { sb_push_u64(sb, cast(u64)v); },
+            u64 => { sb_push_u64(sb, v); },
+            bool => { sb_push_bool(sb, v); },
+            string => { sb_push_string(sb, v); }
+        }
+    }
+    sb_push(sb, '\n');
+    write_bytes(2, sb.bytes);
+    sb_free(sb);
+}
+
+strcmp: proc(a: string, b: string) -> bool {
+    return string_equal(a, b);
+}
+
+is_valid_utf8: proc(s: string) -> bool {
+    len: i32 = s.length;
+    for i: i32 = 0; i < len; i = i + 1 {
+        c: u8 = s[i];
+        if c < 0x80 {
+            i = i + 1;
+            continue;
+        }
+        if c >= 0xc0 {
+            if c <= 0xdf {
+                tmp_next: i32 = i + 1;
+                if tmp_next >= len { return false; }
+                cont: u8 = s[tmp_next] & 0xc0;
+                if cont != 0x80 { return false; }
+                over: u8 = c & 0xfe;
+                if over == 0xc0 { return false; }
+                i = tmp_next + 1;
+                continue;
+            }
+        }
+        if c >= 0xe0 {
+            if c <= 0xef {
+                tmp_next: i32 = i + 2;
+                if tmp_next >= len { return false; }
+                cont1: u8 = s[i + 1] & 0xc0;
+                cont2: u8 = s[i + 2] & 0xc0;
+                if cont1 != 0x80 || cont2 != 0x80 { return false; }
+                i = tmp_next + 1;
+                continue;
+            }
+        }
+        if c >= 0xf0 {
+            if c <= 0xf7 {
+                tmp_next: i32 = i + 3;
+                if tmp_next >= len { return false; }
+                cont1: u8 = s[i + 1] & 0xc0;
+                cont2: u8 = s[i + 2] & 0xc0;
+                cont3: u8 = s[i + 3] & 0xc0;
+                if cont1 != 0x80 || cont2 != 0x80 || cont3 != 0x80 { return false; }
+                i = tmp_next + 1;
+                continue;
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
+read_file_to_string: proc(filename: string) -> string {
+    return read_file_string(filename);
+}

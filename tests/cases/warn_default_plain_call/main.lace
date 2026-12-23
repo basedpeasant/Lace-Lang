@@ -1,0 +1,7 @@
+plain_value: proc() -> i32 {
+    return 1
+}
+main: proc() {
+    plain_value()
+    println("warned")
+}

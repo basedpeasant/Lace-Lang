@@ -1,0 +1,3 @@
+Compile error: cannot release variable 'p': handle was already released
+Note: handle was previously released here
+^

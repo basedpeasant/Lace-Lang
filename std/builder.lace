@@ -1,0 +1,238 @@
+import process
+
+// A whole-program Lace executable target. Imported Lace modules are discovered
+// by the compiler; extra C sources can be added explicitly when needed.
+Target: type struct {
+    output: string,
+    source: string,
+    lace_compiler: string,
+    c_compiler: string,
+    import_paths: Vec[string],
+    c_flags: Vec[string],
+    c_sources: Vec[string],
+    library_directories: Vec[string],
+    libraries: Vec[string],
+    link_flags: Vec[string],
+    run_arguments: Vec[string],
+    verbose: bool,
+    // When true, pass --forbid-unchecked to the Lace compiler. Intended for
+    // user/library targets (not the compiler's own internal sources).
+    forbid_unchecked: bool
+}
+
+executable: proc(output: string, source: string) -> Target {
+    target: Target
+    target.output = output
+    target.source = source
+    target.lace_compiler = process.get_env("LACE")
+    if target.lace_compiler.length == 0 {
+        target.lace_compiler = "lace"
+    }
+    target.c_compiler = process.get_env("CC")
+    if target.c_compiler.length == 0 {
+        target.c_compiler = "cc"
+    }
+    return target
+}
+
+set_lace_compiler: proc(target: *Target, compiler: string) {
+    target.lace_compiler = compiler
+}
+
+set_c_compiler: proc(target: *Target, compiler: string) {
+    target.c_compiler = compiler
+}
+
+set_verbose: proc(target: *Target, verbose: bool) {
+    target.verbose = verbose
+}
+
+set_forbid_unchecked: proc(target: *Target, enabled: bool) {
+    target.forbid_unchecked = enabled
+}
+
+add_import_path: proc(target: *Target, path: string) {
+    vec_append(target.import_paths, path)
+}
+
+add_c_flag: proc(target: *Target, flag: string) {
+    vec_append(target.c_flags, flag)
+}
+
+add_c_source: proc(target: *Target, source: string) {
+    vec_append(target.c_sources, source)
+}
+
+add_library_directory: proc(target: *Target, path: string) {
+    vec_append(target.library_directories, path)
+}
+
+link: proc(target: *Target, library: string) {
+    vec_append(target.libraries, library)
+}
+
+add_link_flag: proc(target: *Target, flag: string) {
+    vec_append(target.link_flags, flag)
+}
+
+add_run_arg: proc(target: *Target, arg: string) {
+    vec_append(target.run_arguments, arg)
+}
+
+print_command: proc(program: string, args: Vec[string]) {
+    print(program)
+    for i: i32 = 0; i < vec_size(args); i = i + 1 {
+        print(" ", args[i])
+    }
+    println()
+}
+
+run_command: proc(target: Target, program: string, args: Vec[string]) -> i32 {
+    if target.verbose {
+        print_command(program, args)
+    }
+    return process.run(program, args)
+}
+
+output_parent: proc(output: string) -> string {
+    slash: i32 = -1
+    for i: i32 = 0; i < output.length; i = i + 1 {
+        if output[i] == '/' {
+            slash = i
+        }
+    }
+    if slash < 0 {
+        return ""
+    }
+    return string_slice(output, 0, slash)
+}
+
+make_parent_directories: proc(target: Target) -> i32 {
+    parent: string = output_parent(target.output)
+    if parent.length == 0 {
+        return 0
+    }
+    args: Vec[string ]= vec_new(string)
+    vec_append(args, "-p")
+    vec_append(args, parent)
+    status: i32 = run_command(target, "mkdir", args)
+    vec_free(args)
+    return status
+}
+
+build: proc(target: Target) -> i32 {
+    if target.output.length == 0 || target.source.length == 0 {
+        eprintln("builder: output and source are required")
+        return 2
+    }
+    if target.lace_compiler.length == 0 || target.c_compiler.length == 0 {
+        eprintln("builder: Lace and C compilers are required")
+        return 2
+    }
+
+    status: i32 = make_parent_directories(target)
+    if status != 0 {
+        return status
+    }
+
+    lace_args: Vec[string ]= vec_new(string)
+    vec_append(lace_args, "--emit-c")
+    vec_append(lace_args, "-o")
+    vec_append(lace_args, target.output)
+    for i: i32 = 0; i < vec_size(target.import_paths); i = i + 1 {
+        vec_append(lace_args, "-I")
+        vec_append(lace_args, target.import_paths[i])
+    }
+    if target.forbid_unchecked {
+        vec_append(lace_args, "--forbid-unchecked")
+    }
+    vec_append(lace_args, target.source)
+    status = run_command(target, target.lace_compiler, lace_args)
+    vec_free(lace_args)
+    if status != 0 {
+        return status
+    }
+
+    c_args: Vec[string ]= vec_new(string)
+    vec_append(c_args, "-std=c99")
+    vec_append(c_args, "-fno-builtin")
+    for i: i32 = 0; i < vec_size(target.c_flags); i = i + 1 {
+        vec_append(c_args, target.c_flags[i])
+    }
+    vec_append(c_args, string_concat(target.output, ".c"))
+    for i: i32 = 0; i < vec_size(target.c_sources); i = i + 1 {
+        vec_append(c_args, target.c_sources[i])
+    }
+    vec_append(c_args, "-o")
+    vec_append(c_args, target.output)
+    for i: i32 = 0; i < vec_size(target.library_directories); i = i + 1 {
+        vec_append(c_args, string_concat("-L", target.library_directories[i]))
+    }
+    for i: i32 = 0; i < vec_size(target.libraries); i = i + 1 {
+        vec_append(c_args, string_concat("-l", target.libraries[i]))
+    }
+    for i: i32 = 0; i < vec_size(target.link_flags); i = i + 1 {
+        vec_append(c_args, target.link_flags[i])
+    }
+    status = run_command(target, target.c_compiler, c_args)
+    vec_free(c_args)
+    return status
+}
+
+has_arg: proc(flag: string) -> bool {
+    args: Vec[string ]= process.args()
+    found: bool = false
+    for i: i32 = 1; i < vec_size(args); i = i + 1 {
+        if strcmp(args[i], "--") {
+            break
+        }
+        if strcmp(args[i], flag) {
+            found = true
+            break
+        }
+    }
+    vec_free(args)
+    return found
+}
+
+run_requested: proc() -> bool {
+    return has_arg("--run")
+}
+
+target_program_path: proc(output: string) -> string {
+    for i: i32 = 0; i < output.length; i = i + 1 {
+        if output[i] == '/' {
+            return output
+        }
+    }
+    return string_concat("./", output)
+}
+
+// Run the built target. Arguments following `--` in the build script's own
+// command line are forwarded after any explicitly configured run arguments.
+run: proc(target: Target) -> i32 {
+    if target.output.length == 0 {
+        eprintln("builder: cannot run a target without an output")
+        return 2
+    }
+    args: Vec[string ]= vec_new(string)
+    for i: i32 = 0; i < vec_size(target.run_arguments); i = i + 1 {
+        vec_append(args, target.run_arguments[i])
+    }
+
+    process_args: Vec[string ]= process.args()
+    forward: bool = false
+    for i: i32 = 1; i < vec_size(process_args); i = i + 1 {
+        if forward {
+            vec_append(args, process_args[i])
+        } else if strcmp(process_args[i], "--") {
+            forward = true
+        }
+    }
+    vec_free(process_args)
+
+    program: string = target_program_path(target.output)
+    status: i32 = run_command(target, program, args)
+    vec_free(args)
+    return status
+}

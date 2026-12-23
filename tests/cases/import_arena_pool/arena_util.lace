@@ -1,0 +1,11 @@
+Node: type struct { value: i32 }
+
+make_arena: proc() -> Arena {
+    return arena_new();
+}
+
+make_node: proc(v: i32) -> *Node {
+    p: *Node = new Node;
+    p.value = v;
+    return p;
+}

@@ -1,1 +1,6 @@
-runtime panic: assertion failed: nope at main.lace:2
+
+main.lace:2:
+Runtime error: assertion failed: nope
+1 | main: proc() {
+2 |     assert(false, "nope", #FILE, #LINE);
+3 | }

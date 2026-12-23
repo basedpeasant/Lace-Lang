@@ -1,0 +1,12 @@
+Left: type struct { value: i32 }
+Right: type struct { value: i32 }
+Either: type choice { Left, Right }
+main: proc() {
+    e: Either = Either{ Left{ 1 } }
+    match v := e {
+        Left => {
+        },
+        _ => {
+        }
+    }
+}

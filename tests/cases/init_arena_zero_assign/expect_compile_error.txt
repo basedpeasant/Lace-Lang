@@ -1,0 +1,1 @@
+cannot assign zero to a non-zeroable value

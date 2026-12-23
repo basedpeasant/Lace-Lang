@@ -1,0 +1,8 @@
+main: proc() {
+    s: []i32
+    if true {
+        a: [2]i32 = [1, 2]
+        s = a[:]
+    }
+    println(s[0])
+}

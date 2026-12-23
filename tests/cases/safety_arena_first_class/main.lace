@@ -1,0 +1,33 @@
+Node: type struct { value: i32 }
+
+make_arena: proc() -> Arena {
+    return arena_new();
+}
+
+fill: proc(a: Arena) -> *Node {
+    with arena a {
+        p: *Node = new Node;
+        p.value = 9;
+        return p;
+    }
+}
+
+main: proc() {
+    a: Arena = make_arena();
+    with arena a {
+        p: *Node = new Node;
+        p.value = 3;
+        println(p.value);
+        arena inner {
+            with arena inner {
+                q: *Node = new Node;
+                q.value = 4;
+                println(q.value);
+            }
+        }
+        r: *Node = fill(a);
+        println(r.value);
+    }
+    release(a);
+    println("done");
+}

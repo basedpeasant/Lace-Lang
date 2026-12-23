@@ -1,0 +1,3 @@
+Compile error:
+^
+main.lace:2:5:

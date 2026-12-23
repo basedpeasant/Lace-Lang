@@ -1,78 +1,194 @@
 DEBUG_MODE: bool = false;
+compiler_forbid_unchecked: bool = false;
 
-include "core.lace";
+include "runtime.lace";
+include "prelude.lace";
 include "tokenize.lace";
 include "ast.lace";
 include "modules.lace";
 include "static_analysis.lace";
+include "init_analysis.lace";
+include "handle_analysis.lace";
+include "borrow_analysis.lace";
 include "codegen.lace";
 include "error.lace";
 
-print_usage: @unchecked proc(i: i32) {
-	PROGRAM_NAME: string = "lace";
-    println("Usage: ", PROGRAM_NAME, " [-o OUTPUT] [-I DIR]... FILENAME");
+print_usage: proc() {
+    eprintln("Usage: lace [OPTIONS] FILE.lace");
+    eprintln("  -o NAME             output binary NAME (writes C to NAME.c)");
+    eprintln("  --c-out PATH        write generated C to exact PATH (overrides NAME.c)");
+    eprintln("  --emit-c            write C only, do not invoke C compiler");
+    eprintln("  --debug             compile C with -O0 -g3 (default is -O2 -g)");
+    eprintln("  --release           compile C with -O3 -g0");
+    eprintln("  --cc-flag FLAG      pass an extra flag to the C compiler (repeatable)");
+    eprintln("  -l LIB, -L DIR      link library / add library search dir (also -lLIB, -LDIR)");
+    eprintln("  -I DIR              add module import search directory");
+    eprintln("  --forbid-unchecked  reject unchecked blocks and @unchecked procs in user code");
+    eprintln("  (CFLAGS env var is also appended to direct C compiler invocations)");
+    eprintln("       lace build.lace [BUILDER_ARGS...]");
+}
+
+is_build_script: proc(filename: string) -> bool {
+    return strcmp(filename, "build.lace") || string_ends_with(filename, "/build.lace");
+}
+
+builder_executable_path: proc(path: string) -> string {
+    for i: i32 = 0; i < path.length; i = i + 1 {
+        if path[i] == '/' {
+            return path;
+        }
+    }
+    return string_concat("./", path);
+}
+
+append_cc_word: proc(sb: String_Builder, word: string) {
+    if word.length == 0 {
+        return;
+    }
+    if vec_size(sb.bytes) > 0 {
+        sb_push(sb, ' ');
+    }
+    sb_push_str(sb, word);
 }
 
 main: @unchecked proc(argc: i32, argv: raw_ptr[raw_ptr[u8]]) {
     out_name: string = "out";
+    out_name_explicit: bool = false;
+    c_out_name: string = "";
+    cc_mode: i32 = 2;
+    emit_c_only: bool = false;
+    build_script: bool = false;
     filename: string = "";
-    search_dirs: [+]string = array_new(string);
+    search_dirs: Vec[string ]= vec_new(string);
+    builder_args: Vec[string ]= vec_new(string);
+    flags_sb: String_Builder = sb_new();
     i: i32 = 1;
     for i < argc {
-        arg: string = string{strlen(argv[i]), argv[i]};
-        if strcmp(arg, "-o") {
+        arg: string = string_from_cstr(argv[i]);
+        if build_script {
+            vec_append(builder_args, arg);
+            i = i + 1;
+            continue;
+        }
+        if strcmp(arg, "--emit-c") {
+            emit_c_only = true;
+        } else if strcmp(arg, "--forbid-unchecked") {
+            compiler_forbid_unchecked = true;
+        } else if strcmp(arg, "--debug") {
+            cc_mode = 0;
+        } else if strcmp(arg, "--release") {
+            cc_mode = 3;
+        } else if strcmp(arg, "--cc-flag") {
             i = i + 1;
             if i >= argc {
-                print_usage(0);
+                eprintln("Option --cc-flag requires an argument");
                 exit(1);
             }
-            out_name = string{strlen(argv[i]), argv[i]};
+            append_cc_word(flags_sb, string_from_cstr(argv[i]));
+        } else if strcmp(arg, "-l") || strcmp(arg, "-L") {
+            is_lib: bool = strcmp(arg, "-l");
+            i = i + 1;
+            if i >= argc {
+                eprintln("Option -l/-L requires an argument");
+                exit(1);
+            }
+            val: string = string_from_cstr(argv[i]);
+            sb_push_str(flags_sb, " ");
+            if is_lib {
+                sb_push_str(flags_sb, "-l");
+            } else {
+                sb_push_str(flags_sb, "-L");
+            }
+            sb_push_str(flags_sb, val);
+        } else if arg.length > 2 && arg[0] == '-' && (arg[1] == 'l' || arg[1] == 'L') {
+            append_cc_word(flags_sb, arg);
+        } else if strcmp(arg, "-o") {
+            i = i + 1;
+            if i >= argc {
+                eprintln("Option -o requires an argument");
+                exit(1);
+            }
+            out_name = string_from_cstr(argv[i]);
+            out_name_explicit = true;
+        } else if strcmp(arg, "--c-out") {
+            i = i + 1;
+            if i >= argc {
+                eprintln("Option --c-out requires an argument");
+                exit(1);
+            }
+            c_out_name = string_from_cstr(argv[i]);
         } else if strcmp(arg, "-I") {
             i = i + 1;
             if i >= argc {
-                print_usage(0);
+                eprintln("Option -I requires an argument");
                 exit(1);
             }
-            dir: string = string{strlen(argv[i]), argv[i]};
-            array_append(search_dirs, dir);
-        } else if arg.length > 0 && arg.ptr[0] == '-' {
-            println("Unknown option: ", arg);
-            print_usage(0);
+            dir: string = string_from_cstr(argv[i]);
+            vec_append(search_dirs, dir);
+        } else if arg.length > 0 && arg[0] == '-' {
+            eprintln(string_concat("Unknown option: ", arg));
+            print_usage();
             exit(1);
         } else {
             if filename.length > 0 {
-                println("Unexpected extra argument: ", arg);
-                print_usage(0);
+                eprintln(string_concat("Unexpected extra argument: ", arg));
+                print_usage();
                 exit(1);
             }
             filename = arg;
+            build_script = is_build_script(filename);
         }
         i = i + 1;
     }
+    cc_extra_flags_text: string = sb_to_string(flags_sb);
     env_ptr: raw_ptr[u8] = getenv("LACE_PATH".ptr);
     if env_ptr != 0 {
-        env_len: i32 = strlen(env_ptr);
-        env_str: string = string{env_len, env_ptr};
+        env_str: string = string_from_cstr(env_ptr);
+        env_len: i32 = env_str.length;
         start: i32 = 0;
         for pos: i32 = 0; pos <= env_len; pos = pos + 1 {
-            if pos == env_len || env_str.ptr[pos] == ':' {
+            if pos == env_len || env_str[pos] == ':' {
                 if pos > start {
-                    env_dir: string = string{pos - start, env_str.ptr + start};
-                    array_append(search_dirs, env_dir);
+                    env_dir: string = string_slice(env_str, start, pos);
+                    vec_append(search_dirs, env_dir);
                 }
                 start = pos + 1;
             }
         }
     }
     if filename.length == 0 {
-        print_usage(0);
+        eprintln("No input file specified");
+        print_usage();
         exit(1);
     }
-    expanded: [+]Token = load_program_tokens(filename, search_dirs);
+    if !file_exists(filename) {
+        eprintln(string_concat("Input file not found: ", filename));
+        exit(1);
+    }
+    if build_script && !emit_c_only && !out_name_explicit {
+        out_name = ".lace-builder";
+    }
+
+    expanded: Vec[Token ]= load_program_tokens(filename, search_dirs);
     ast: Ast = ast_start(expanded);
     start_analysis(&ast);
-    codegen_start(&ast, out_name);
+    status: i32 = codegen_start(&ast, out_name, emit_c_only, c_out_name, cc_extra_flags_text, cc_mode);
+    if status != 0 {
+        exit(status);
+    }
 
-    array_free(search_dirs);
-    array_free(expanded);
+    if build_script && !emit_c_only {
+        // Nested builds should use the same compiler that produced this builder.
+        if process_setenv_trusted("LACE", string_from_cstr(argv[0])) != 0 {
+            eprintln("could not set LACE for the build script");
+            exit(1);
+        }
+        run_name: string = builder_executable_path(out_name);
+        status = process_run_trusted(run_name, builder_args);
+        exit(status);
+    }
+
+    vec_free(search_dirs);
+    vec_free(builder_args);
+    vec_free(expanded);
 }

@@ -1,0 +1,1 @@
+borrow escapes into procedure call

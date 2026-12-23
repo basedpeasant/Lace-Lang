@@ -1,0 +1,6 @@
+main: proc() {
+    a: Vec[i32] = vec_new(i32);
+    b: Vec[i32] = a;
+    vec_free(a);
+    vec_free(b);
+}

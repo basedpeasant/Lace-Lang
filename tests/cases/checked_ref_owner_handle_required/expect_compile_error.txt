@@ -1,0 +1,1 @@
+checked_ref owner must be a safe handle (not a raw pointer)

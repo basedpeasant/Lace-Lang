@@ -1,0 +1,50 @@
+Point: type struct {
+    x: i32
+    y: i32
+}
+
+Bag: type struct {
+    items: []i32
+}
+
+sum_bag: proc(b: Bag) -> i32 {
+    t: i32 = 0
+    for i: u64 = 0; i < b.items.length; i = i + 1 {
+        t = t + b.items[i]
+    }
+    return t
+}
+
+main: proc() {
+    pts: [3]Point = [Point{1, 2}, Point{3, 4}, Point{5, 6}]
+    ps: []Point = pts[1:3]
+    ps[0].y = 40
+    println(ps.length, " ", ps[0].x, " ", pts[1].y, " ", ps[1].y)
+
+    strs: [3]string = ["a", "b", "c"]
+    ss: []string = strs[0:2]
+    println(ss.length, " ", ss[1])
+
+    bytes: Vec[u8] = vec_new(u8)
+    vec_append(bytes, 65)
+    vec_append(bytes, 66)
+    bs: []u8 = bytes[0:2]
+    println(bs[0], " ", bs[1], " ", bs.length)
+    vec_free(bytes)
+
+    empty_v: Vec[i32] = vec_new(i32)
+    es: []i32 = empty_v[0:0]
+    println("empty slice len=", es.length)
+    ev := vec_view(empty_v, 0, vec_size(empty_v))
+    println("empty view len=", vec_view_size(ev), " valid=", vec_view_is_valid(ev))
+    vec_free(empty_v)
+
+    nums: [5]i32 = [1, 2, 3, 4, 5]
+    bag := Bag{ nums[1:4] }
+    println("bag sum=", sum_bag(bag))
+    bag.items[0] = 20
+    println("nums[1]=", nums[1])
+
+    sub2: []i32 = slice(bag.items, 1, 3)
+    println("sub2: ", sub2[0], " ", sub2[1], " len=", sub2.length)
+}

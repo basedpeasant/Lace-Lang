@@ -1,0 +1,6 @@
+S: type struct { a: Arena }
+
+main: proc() {
+    s: *S = new S;
+    release(s);
+}

@@ -1,0 +1,4 @@
+bad_g: @unchecked proc[T](x: T) -> T {
+    return x
+}
+main: proc() {}

@@ -1,0 +1,743 @@
+// Definite handle-release analysis.
+//
+// Tracks simple aliasing of safe pointer handles (*T) through straight-line
+// assignments, branches, and loops. The goal is conservative: report a
+// compile-time error only when a handle is definitely already released (for
+// example `release(p); release(p)`). Uncertain cases remain runtime-checked.
+
+H_UNKNOWN: i32 = 0;
+H_LIVE: i32 = 1;
+H_NIL: i32 = 2;
+H_BORROW: i32 = 3;
+H_RELEASED: i32 = 4;
+H_MAYBE: i32 = 5;
+
+Handle_Info: type struct {
+    id: i32,
+    state: i32,
+    release_token: raw_ptr[Token],
+    release_name: raw_ptr[Token]
+}
+
+Handle_Binding: type struct {
+    token: raw_ptr[Token],
+    handle: i32
+}
+
+Handle_State: type struct {
+    bindings: Vec[Handle_Binding],
+    handles: Vec[Handle_Info],
+    next_id: i32,
+    reachable: bool
+}
+
+Handle_Pair: type struct {
+    id_a: i32,
+    id_b: i32,
+    merged: i32
+}
+
+h_state_new: proc() -> Handle_State {
+    st: Handle_State = Handle_State{ vec_new(Handle_Binding), vec_new(Handle_Info), 1, true };
+    return st;
+}
+
+h_state_clone: @unchecked proc(st: raw_ptr[Handle_State]) -> Handle_State {
+    ret: Handle_State = Handle_State{ vec_new(Handle_Binding), vec_new(Handle_Info), st.next_id, st.reachable };
+    for i: i32 = 0; i < vec_size(st.bindings); i = i + 1 {
+        b: Handle_Binding = st.bindings[i];
+        vec_append(ret.bindings, b);
+    }
+    for i: i32 = 0; i < vec_size(st.handles); i = i + 1 {
+        h: Handle_Info = st.handles[i];
+        vec_append(ret.handles, h);
+    }
+    return ret;
+}
+
+h_copy_into: @unchecked proc(dst: raw_ptr[Handle_State], src: raw_ptr[Handle_State]) {
+    dst.bindings = vec_new(Handle_Binding);
+    for i: i32 = 0; i < vec_size(src.bindings); i = i + 1 {
+        vec_append(dst.bindings, src.bindings[i]);
+    }
+    dst.handles = vec_new(Handle_Info);
+    for i: i32 = 0; i < vec_size(src.handles); i = i + 1 {
+        vec_append(dst.handles, src.handles[i]);
+    }
+    dst.next_id = src.next_id;
+    dst.reachable = src.reachable;
+}
+
+h_find_binding: @unchecked proc(st: raw_ptr[Handle_State], token: raw_ptr[Token]) -> i32 {
+    if token == 0 {
+        return 0 - 1;
+    }
+    for i: i32 = 0; i < vec_size(st.bindings); i = i + 1 {
+        if st.bindings[i].token == token {
+            return i;
+        }
+    }
+    return 0 - 1;
+}
+
+h_find_handle: @unchecked proc(st: raw_ptr[Handle_State], id: i32) -> i32 {
+    for i: i32 = 0; i < vec_size(st.handles); i = i + 1 {
+        if st.handles[i].id == id {
+            return i;
+        }
+    }
+    return 0 - 1;
+}
+
+h_new_handle: @unchecked proc(st: raw_ptr[Handle_State], state: i32, rel_tok: raw_ptr[Token], rel_name: raw_ptr[Token]) -> i32 {
+    id: i32 = st.next_id;
+    st.next_id = st.next_id + 1;
+    info: Handle_Info = Handle_Info{ id, state, rel_tok, rel_name };
+    vec_append(st.handles, info);
+    return id;
+}
+
+h_set_handle: @unchecked proc(st: raw_ptr[Handle_State], id: i32, state: i32, rel_tok: raw_ptr[Token], rel_name: raw_ptr[Token]) {
+    idx: i32 = h_find_handle(st, id);
+    if idx >= 0 {
+        st.handles[idx].state = state;
+        st.handles[idx].release_token = rel_tok;
+        st.handles[idx].release_name = rel_name;
+    }
+}
+
+h_bind: @unchecked proc(st: raw_ptr[Handle_State], token: raw_ptr[Token], handle: i32) {
+    idx: i32 = h_find_binding(st, token);
+    if idx >= 0 {
+        st.bindings[idx].handle = handle;
+    } else {
+        b: Handle_Binding = Handle_Binding{ token, handle };
+        vec_append(st.bindings, b);
+    }
+}
+
+h_binding_handle: @unchecked proc(st: raw_ptr[Handle_State], token: raw_ptr[Token]) -> i32 {
+    idx: i32 = h_find_binding(st, token);
+    if idx < 0 {
+        return 0 - 1;
+    }
+    return st.bindings[idx].handle;
+}
+
+h_handle_state: @unchecked proc(st: raw_ptr[Handle_State], id: i32) -> i32 {
+    idx: i32 = h_find_handle(st, id);
+    if idx < 0 {
+        return H_UNKNOWN;
+    }
+    return st.handles[idx].state;
+}
+
+h_handle_info: @unchecked proc(st: raw_ptr[Handle_State], id: i32) -> raw_ptr[Handle_Info] {
+    idx: i32 = h_find_handle(st, id);
+    if idx < 0 {
+        return 0;
+    }
+    return &st.handles[idx];
+}
+
+h_join_state: proc(a: i32, b: i32) -> i32 {
+    if a == b {
+        return a;
+    }
+    return H_MAYBE;
+}
+
+h_merge_state: @unchecked proc(a: Handle_State, b: Handle_State) -> Handle_State {
+    if !a.reachable {
+        ret_b: Handle_State = h_state_clone(&b);
+        return ret_b;
+    }
+    if !b.reachable {
+        ret_a: Handle_State = h_state_clone(&a);
+        return ret_a;
+    }
+    ret: Handle_State = h_state_new();
+    pairs: Vec[Handle_Pair ]= vec_new(Handle_Pair);
+    for i: i32 = 0; i < vec_size(a.bindings); i = i + 1 {
+        ba: Handle_Binding = a.bindings[i];
+        for j: i32 = 0; j < vec_size(b.bindings); j = j + 1 {
+            bb: Handle_Binding = b.bindings[j];
+            if ba.token == bb.token {
+                merged_id: i32 = 0 - 1;
+                for k: i32 = 0; k < vec_size(pairs); k = k + 1 {
+                    p: Handle_Pair = pairs[k];
+                    if p.id_a == ba.handle && p.id_b == bb.handle {
+                        merged_id = p.merged;
+                    }
+                }
+                if merged_id < 0 {
+                    info_a: raw_ptr[Handle_Info] = h_handle_info(&a, ba.handle);
+                    info_b: raw_ptr[Handle_Info] = h_handle_info(&b, bb.handle);
+                    state_a: i32 = H_UNKNOWN;
+                    state_b: i32 = H_UNKNOWN;
+                    if info_a != 0 {
+                        state_a = info_a[0].state;
+                    }
+                    if info_b != 0 {
+                        state_b = info_b[0].state;
+                    }
+                    merged_state: i32 = h_join_state(state_a, state_b);
+                    rel_tok: raw_ptr[Token] = 0;
+                    rel_name: raw_ptr[Token] = 0;
+                    if merged_state == H_RELEASED {
+                        if info_a != 0 && info_a[0].release_token != 0 {
+                            rel_tok = info_a[0].release_token;
+                            rel_name = info_a[0].release_name;
+                        } else if info_b != 0 {
+                            rel_tok = info_b[0].release_token;
+                            rel_name = info_b[0].release_name;
+                        }
+                    }
+                    merged_id = h_new_handle(&ret, merged_state, rel_tok, rel_name);
+                    new_pair: Handle_Pair = Handle_Pair{ ba.handle, bb.handle, merged_id };
+                    vec_append(pairs, new_pair);
+                }
+                h_bind(&ret, ba.token, merged_id);
+            }
+        }
+    }
+    return ret;
+}
+
+h_flow_expr: @unchecked proc(s: raw_ptr[State], expr: raw_ptr[Expression], st: raw_ptr[Handle_State]);
+h_flow_block: @unchecked proc(s: raw_ptr[State], block: raw_ptr[Block_Node], st: raw_ptr[Handle_State]);
+h_flow_statement: @unchecked proc(s: raw_ptr[State], statement: raw_ptr[Statement], st: raw_ptr[Handle_State]);
+
+h_expr_alloc_state: @unchecked proc(s: raw_ptr[State], expr: raw_ptr[Expression], st: raw_ptr[Handle_State]) -> i32 {
+    if expr == 0 {
+        return H_UNKNOWN;
+    }
+    match e := expr[0] {
+        Unary_Node => {
+            if e.op == OP_NEW {
+                return H_LIVE;
+            }
+            if e.op == OP_REFERENCE {
+                if e.ref_raw {
+                    return H_UNKNOWN;
+                }
+                return H_BORROW;
+            }
+            if e.op == OP_NEG && e.base != 0 {
+                match b := e.base[0] {
+                    Number_Node => {
+                        if b.val == 0 {
+                            return H_NIL;
+                        }
+                    },
+                    Binary_Node => {},
+                    Variable_Node => {},
+                    Call_Node => {},
+                    String_Literal => {},
+                    Unary_Node => {},
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+            }
+        },
+        Number_Node => {
+            if e.val == 0 {
+                return H_NIL;
+            }
+        },
+        Variable_Node => {
+            tok: raw_ptr[Token] = e.resolved;
+            if tok == 0 {
+                tok = e.symbol;
+            }
+            id: i32 = h_binding_handle(st, tok);
+            if id >= 0 {
+                return h_handle_state(st, id);
+            }
+        },
+        String_Literal => {},
+        Binary_Node => {},
+        Call_Node => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return H_UNKNOWN;
+}
+
+h_handle_from_var_expr: @unchecked proc(expr: raw_ptr[Expression], st: raw_ptr[Handle_State]) -> i32 {
+    if expr == 0 {
+        return 0 - 1;
+    }
+    match e := expr[0] {
+        Variable_Node => {
+            tok: raw_ptr[Token] = e.resolved;
+            if tok == 0 {
+                tok = e.symbol;
+            }
+            return h_binding_handle(st, tok);
+        },
+        Unary_Node => {},
+        Binary_Node => {},
+        Number_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return 0 - 1;
+}
+
+h_var_token: @unchecked proc(expr: raw_ptr[Expression]) -> raw_ptr[Token] {
+    if expr == 0 {
+        return 0;
+    }
+    match e := expr[0] {
+        Variable_Node => {
+            if e.resolved != 0 {
+                return e.resolved;
+            }
+            return e.symbol;
+        },
+        Unary_Node => {},
+        Binary_Node => {},
+        Number_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return 0;
+}
+
+h_var_symbol_token: @unchecked proc(expr: raw_ptr[Expression]) -> raw_ptr[Token] {
+    if expr == 0 {
+        return 0;
+    }
+    match e := expr[0] {
+        Variable_Node => { return e.symbol; },
+        Unary_Node => {},
+        Binary_Node => {},
+        Number_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return 0;
+}
+
+h_var_name: @unchecked proc(expr: raw_ptr[Expression]) -> string {
+    if expr == 0 {
+        return "";
+    }
+    match e := expr[0] {
+        Variable_Node => {
+            if e.symbol != 0 {
+                return e.symbol.tok;
+            }
+        },
+        Unary_Node => {},
+        Binary_Node => {},
+        Number_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return "";
+}
+
+h_assign_var: @unchecked proc(s: raw_ptr[State], lhs: raw_ptr[Expression], rhs: raw_ptr[Expression], st: raw_ptr[Handle_State]) {
+    tok: raw_ptr[Token] = h_var_token(lhs);
+    if tok == 0 {
+        return;
+    }
+    if h_find_binding(st, tok) < 0 {
+        return;
+    }
+    // Copying a tracked variable aliases its existing abstract handle.
+    if rhs != 0 {
+        match re := rhs[0] {
+            Variable_Node => {
+                rtok: raw_ptr[Token] = re.resolved;
+                if rtok == 0 {
+                    rtok = re.symbol;
+                }
+                rhs_id: i32 = h_binding_handle(st, rtok);
+                if rhs_id >= 0 {
+                    h_bind(st, tok, rhs_id);
+                    return;
+                }
+            },
+            Unary_Node => {},
+            Binary_Node => {},
+            Number_Node => {},
+            Call_Node => {},
+            String_Literal => {},
+            Struct_Init_Node => {},
+            Array_Literal => {}
+        }
+    }
+    state: i32 = h_expr_alloc_state(s, rhs, st);
+    new_id: i32 = h_new_handle(st, state, 0, 0);
+    h_bind(st, tok, new_id);
+}
+
+h_assign_lhs: @unchecked proc(s: raw_ptr[State], lhs: raw_ptr[Expression], rhs: raw_ptr[Expression], st: raw_ptr[Handle_State]) {
+    if lhs == 0 {
+        return;
+    }
+    match l := lhs[0] {
+        Variable_Node => {
+            h_assign_var(s, lhs, rhs, st);
+        },
+        Binary_Node => {
+            h_flow_expr(s, lhs, st);
+        },
+        Unary_Node => {
+            h_flow_expr(s, lhs, st);
+        },
+        Number_Node => {},
+        Call_Node => {
+            h_flow_expr(s, lhs, st);
+        },
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+}
+
+h_handle_release_call: @unchecked proc(s: raw_ptr[State], e: raw_ptr[Call_Node], st: raw_ptr[Handle_State]) {
+    if vec_size(e.args) != 1 {
+        return;
+    }
+    arg: raw_ptr[Expression] = &e.args[0];
+    tok: raw_ptr[Token] = h_var_token(arg);
+    if tok == 0 {
+        h_flow_expr(s, arg, st);
+        return;
+    }
+    id: i32 = h_binding_handle(st, tok);
+    if id < 0 {
+        h_flow_expr(s, arg, st);
+        return;
+    }
+    info: raw_ptr[Handle_Info] = h_handle_info(st, id);
+    expr_tok: raw_ptr[Token] = h_var_symbol_token(arg);
+    if expr_tok == 0 {
+        expr_tok = tok;
+    }
+    if info != 0 && info[0].state == H_RELEASED {
+        name: string = h_var_name(arg);
+        sb: String_Builder = sb_new();
+        sb_push_str(sb, "cannot release variable '");
+        sb_push_str(sb, name);
+        sb_push_str(sb, "': handle was already released");
+        msg: string = sb_to_string(sb);
+        sb_free(sb);
+        prev_tok: raw_ptr[Token] = info[0].release_token;
+        if prev_tok != 0 {
+            compile_error_with_note(expr_tok, msg, prev_tok, "handle was previously released here");
+        }
+        compile_error(expr_tok, msg, #FILE, #LINE);
+    }
+    h_set_handle(st, id, H_RELEASED, expr_tok, expr_tok);
+}
+
+h_flow_expr: @unchecked proc(s: raw_ptr[State], expr: raw_ptr[Expression], st: raw_ptr[Handle_State]) {
+    if expr == 0 || !st.reachable {
+        return;
+    }
+    match e := expr[0] {
+        Binary_Node => {
+            if e.op == OP_ASSIGN {
+                h_flow_expr(s, e.rhs, st);
+                h_assign_lhs(s, e.lhs, e.rhs, st);
+                return;
+            }
+            h_flow_expr(s, e.lhs, st);
+            h_flow_expr(s, e.rhs, st);
+        },
+        Number_Node => {},
+        Variable_Node => {},
+        Call_Node => {
+            if strcmp(e.name.tok, "release") {
+                h_handle_release_call(s, e, st);
+                return;
+            }
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
+                h_flow_expr(s, &e.args[i], st);
+            }
+        },
+        String_Literal => {},
+        Unary_Node => {
+            if e.op == OP_NEW {
+                return;
+            }
+            if e.base != 0 {
+                h_flow_expr(s, e.base, st);
+            }
+            if e.expr != 0 {
+                h_flow_expr(s, e.expr, st);
+            }
+        },
+        Struct_Init_Node => {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
+                h_flow_expr(s, &e.exprs[i], st);
+            }
+        },
+        Array_Literal => {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
+                h_flow_expr(s, &e.elements[i], st);
+            }
+        }
+    }
+}
+
+h_flow_var_decl: @unchecked proc(s: raw_ptr[State], v: raw_ptr[Variable_Decl_Node], st: raw_ptr[Handle_State]) {
+    handle_var: bool = is_safe_pointer_type(&v.var_type);
+    if v.rhs != 0 {
+        h_flow_expr(s, v.rhs, st);
+    }
+    if !handle_var {
+        return;
+    }
+    // Declared safe-pointer local. Alias initializer variables; otherwise make
+    // a fresh abstract handle carrying the inferred starting state.
+    if v.rhs != 0 {
+        match re := v.rhs[0] {
+            Variable_Node => {
+                rtok: raw_ptr[Token] = re.resolved;
+                if rtok == 0 {
+                    rtok = re.symbol;
+                }
+                rhs_id: i32 = h_binding_handle(st, rtok);
+                if rhs_id >= 0 {
+                    h_bind(st, v.symbol, rhs_id);
+                    return;
+                }
+            },
+            Unary_Node => {},
+            Binary_Node => {},
+            Number_Node => {},
+            Call_Node => {},
+            String_Literal => {},
+            Struct_Init_Node => {},
+            Array_Literal => {}
+        }
+    }
+    init_state: i32 = H_UNKNOWN;
+    if v.rhs == 0 {
+        init_state = H_NIL;
+    } else {
+        init_state = h_expr_alloc_state(s, v.rhs, st);
+    }
+    new_id: i32 = h_new_handle(st, init_state, 0, 0);
+    h_bind(st, v.symbol, new_id);
+}
+
+h_flow_if_chain: @unchecked proc(s: raw_ptr[State], node: raw_ptr[If_Node], st: raw_ptr[Handle_State]) {
+    if node.is_else && node.condition == 0 {
+        h_flow_block(s, &node.block, st);
+        return;
+    }
+    if node.condition != 0 {
+        h_flow_expr(s, node.condition, st);
+    }
+    then_state: Handle_State = h_state_clone(st);
+    h_flow_block(s, &node.block, &then_state);
+    else_state: Handle_State = h_state_clone(st);
+    if node.next != 0 {
+        h_flow_if_chain(s, node.next, &else_state);
+    }
+    merged: Handle_State = h_merge_state(then_state, else_state);
+    h_copy_into(st, &merged);
+}
+
+h_flow_for_node: @unchecked proc(s: raw_ptr[State], f: raw_ptr[For_Node], st: raw_ptr[Handle_State]) {
+    if f.init != 0 {
+        h_flow_statement(s, f.init, st);
+    }
+    if f.condition != 0 {
+        h_flow_expr(s, f.condition, st);
+    }
+    after_state: Handle_State = h_state_clone(st);
+    body_state: Handle_State = h_state_clone(st);
+    h_flow_block(s, &f.block, &body_state);
+    if f.post != 0 && body_state.reachable {
+        h_flow_expr(s, f.post, &body_state);
+    }
+    h_copy_into(st, &after_state);
+}
+
+h_flow_match_node: @unchecked proc(s: raw_ptr[State], m: raw_ptr[Match_Node], st: raw_ptr[Handle_State]) {
+    if m.subject != 0 && m.subject.rhs != 0 {
+        h_flow_expr(s, m.subject.rhs, st);
+    }
+    merged: Handle_State = Handle_State{ vec_new(Handle_Binding), vec_new(Handle_Info), 1, false };
+    for i: i32 = 0; i < vec_size(m.blocks); i = i + 1 {
+        arm_state: Handle_State = h_state_clone(st);
+        h_flow_block(s, &m.blocks[i], &arm_state);
+        merged = h_merge_state(merged, arm_state);
+    }
+    if vec_size(m.blocks) == 0 {
+        merged = h_state_clone(st);
+    }
+    h_copy_into(st, &merged);
+}
+
+h_flow_statement: @unchecked proc(s: raw_ptr[State], statement: raw_ptr[Statement], st: raw_ptr[Handle_State]) {
+    if !st.reachable {
+        return;
+    }
+    match stmt := statement {
+        Expression_Statement => {
+            es: raw_ptr[Expression_Statement] = stmt;
+            match inner := es {
+                Expression => {
+                    h_flow_expr(s, inner, st);
+                },
+                Expression_Statement_With_Block => {
+                    wb: raw_ptr[Expression_Statement_With_Block] = inner;
+                    match concrete := wb {
+                        If_Node => {
+                            node: raw_ptr[If_Node] = concrete;
+                            h_flow_if_chain(s, node, st);
+                        },
+                        For_Node => {
+                            node: raw_ptr[For_Node] = concrete;
+                            h_flow_for_node(s, node, st);
+                        },
+                        Match_Node => {
+                            node: raw_ptr[Match_Node] = concrete;
+                            h_flow_match_node(s, node, st);
+                        }
+                    }
+                }
+            }
+        },
+        Decl_Node => {
+            dchoice: raw_ptr[Decl_Node] = stmt;
+            match d := dchoice {
+                Variable_Decl_Node => {
+                    vtype: Type = d.var_type;
+                    match pt := vtype {
+                        Type_Proc => {},
+                        Type_Builtin => { h_flow_var_decl(s, d, st); },
+                        Type_Pointer => { h_flow_var_decl(s, d, st); },
+                        Type_Array => { h_flow_var_decl(s, d, st); },
+                        Type_Dynamic_Array => { h_flow_var_decl(s, d, st); },
+                        Type_Choice => { h_flow_var_decl(s, d, st); },
+                        Type_Custom_Decl => {},
+                        Type_Custom => { h_flow_var_decl(s, d, st); },
+                        Type_Unknown => { h_flow_var_decl(s, d, st); }
+                    }
+                }
+            }
+        },
+        Return_Node => {
+            if stmt.expr != 0 {
+                h_flow_expr(s, stmt.expr, st);
+            }
+            st.reachable = false;
+        },
+        Continue_Node => {
+            st.reachable = false;
+        },
+        Break_Node => {
+            st.reachable = false;
+        },
+        Reserve_Statement => {},
+        Unchecked_Block_Node => {
+            h_flow_block(s, &stmt.block, st);
+        },
+        Arena_Block_Node => {
+            h_flow_block(s, &stmt.block, st);
+        },
+        Pool_Block_Node => {
+            h_flow_block(s, &stmt.block, st);
+        },
+        With_Arena_Node => {
+            if stmt.expression != 0 {
+                h_flow_expr(s, stmt.expression, st);
+            }
+            h_flow_block(s, &stmt.block, st);
+        }
+    }
+}
+
+h_flow_block: @unchecked proc(s: raw_ptr[State], block: raw_ptr[Block_Node], st: raw_ptr[Handle_State]) {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
+        if st.reachable {
+            h_flow_statement(s, &block.statements[i], st);
+        }
+    }
+}
+
+h_analyze_proc: @unchecked proc(s: raw_ptr[State], decl: raw_ptr[Variable_Decl_Node]) {
+    vtype: Type = decl.var_type;
+    match pt := vtype {
+        Type_Proc => {
+            if pt.block == 0 {
+                return;
+            }
+            st: Handle_State = h_state_new();
+            for i: i32 = 0; i < vec_size(pt.args); i = i + 1 {
+                arg: raw_ptr[Variable_Decl_Node] = &pt.args[i];
+                if is_safe_pointer_type(&arg.var_type) {
+                    id: i32 = h_new_handle(&st, H_UNKNOWN, 0, 0);
+                    h_bind(&st, arg.symbol, id);
+                }
+            }
+            h_flow_block(s, pt.block, &st);
+        },
+        Type_Pointer => {},
+        Type_Builtin => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+}
+
+start_handle_analysis: @unchecked proc(ast: raw_ptr[Ast]) {
+    s: State = State{ 0, ast, vec_new(Token), vec_new(int), vec_new(int), 0 };
+    rb: raw_ptr[Block_Node] = &ast.root_block;
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
+        stmt: raw_ptr[Statement] = &rb.statements[i];
+        match st := stmt {
+            Decl_Node => {
+                dchoice: raw_ptr[Decl_Node] = st;
+                match d := dchoice {
+                    Variable_Decl_Node => {
+                        vt: Type = d.var_type;
+                        match pt := vt {
+                            Type_Proc => {
+                                h_analyze_proc(&s, d);
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Array => {},
+                            Type_Dynamic_Array => {},
+                            Type_Choice => {},
+                            Type_Custom => {},
+                            Type_Custom_Decl => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                }
+            },
+            Expression_Statement => {},
+            Return_Node => {},
+            Continue_Node => {},
+            Break_Node => {},
+            Reserve_Statement => {},
+            Unchecked_Block_Node => {},
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
+        }
+    }
+}

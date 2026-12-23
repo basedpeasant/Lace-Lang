@@ -1,0 +1,8 @@
+
+main.lace:4:
+Runtime error: cannot release an arena while it is active
+2 |     a: Arena = arena_new();
+3 |     with arena a {
+4 |         release(a);
+5 |     }
+6 | }

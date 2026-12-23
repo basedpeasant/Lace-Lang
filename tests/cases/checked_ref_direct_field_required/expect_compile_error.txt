@@ -1,0 +1,1 @@
+checked_ref field must be a direct field of the same owner variable

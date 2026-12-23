@@ -1,13 +1,13 @@
 Vec2: type struct {
-    x: i32,
+    x: i32
     y: i32
 }
 
 main: proc() {
-    vecs: [+]Vec2;
-    tmp: Vec2 = Vec2{ 34, 35 };
-    array_append(vecs, tmp);
-    first: Vec2 = vecs[0];
-    println("x: ", first.x, ", y: ", first.y);
-    array_free(vecs);
+    vecs: [+]Vec2
+    tmp: Vec2 = Vec2{ 34, 35 }
+    array_append(vecs, tmp)
+    first: Vec2 = vecs[0]
+    println("x: ", first.x, ", y: ", first.y)
+    array_free(vecs)
 }

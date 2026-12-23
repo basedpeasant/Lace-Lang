@@ -1,1 +1,8 @@
-runtime panic: cannot release arena object at main.lace:5
+
+main.lace:5:
+Runtime error: cannot release an arena-allocated object directly; release the owning arena instead
+3 |     arena scratch {
+4 |         p: *Node = new Node;
+5 |         release(p);
+6 |     }
+7 | }

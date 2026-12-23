@@ -1,0 +1,15 @@
+import "arena_util.lace";
+
+main: proc() {
+    a: Arena = arena_util.make_arena();
+    with arena a {
+        p: *arena_util.Node = arena_util.make_node(11);
+        println(p.value);
+    }
+    release(a);
+    nodes: Pool[arena_util.Node] {
+        n: *arena_util.Node = new arena_util.Node;
+        n.value = 12;
+        println(n.value);
+    }
+}

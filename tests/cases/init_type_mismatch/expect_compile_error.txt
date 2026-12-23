@@ -1,0 +1,1 @@
+cannot initialize variable 'a' of type 'Vec2' with value of type '*Vec2'

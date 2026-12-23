@@ -1,0 +1,4 @@
+main: proc() {
+    s: string = "a";
+    p: raw_ptr[u8] = s.ptr;
+}

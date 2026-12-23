@@ -1,0 +1,494 @@
+// Hash map with string keys and generic values: open addressing with linear
+// probing, tombstone deletion, and automatic resizing.
+//
+// Each Hash_Map owns private copies of its keys (string_copy) and releases them
+// on remove/clear/free, so keys may be temporary strings freed right after
+// map_put. Values are stored by value and may be integers, strings, or custom
+// structs. Maps are passed to operations as *Hash_Map[V] because resizing
+// replaces the backing table.
+
+SLOT_EMPTY: i32 = 0
+SLOT_OCCUPIED: i32 = 1
+SLOT_TOMBSTONE: i32 = 2
+
+MAP_MIN_CAPACITY: i32 = 8
+
+Entry: type struct[V] {
+    key: string
+    value: V
+    state: i32
+}
+
+Hash_Map: type struct[V] {
+    entries: Vec[Entry[V]]
+    count: i32
+    tombstones: i32
+}
+
+// FNV-1a 32-bit hash; masking after each multiply keeps u64 arithmetic in range.
+hash_string: proc(key: string) -> u64 {
+    hash: u64 = 2166136261
+    i: i32 = 0
+    for i < key.length {
+        hash = (hash ^ cast(u64)key[i]) * 16777619
+        hash = hash & 0xFFFFFFFF
+        i = i + 1
+    }
+    return hash
+}
+
+map_normalize_capacity: proc(requested: i32) -> i32 {
+    cap: i32 = MAP_MIN_CAPACITY
+    for cap < requested {
+        cap = cap * 2
+    }
+    return cap
+}
+
+map_capacity: proc[V](m: *Hash_Map[V]) -> i32 {
+    entries: Vec[Entry[V]] = m.entries
+    return cast(i32)vec_size(entries)
+}
+
+map_len: proc[V](m: *Hash_Map[V]) -> i32 {
+    return m.count
+}
+
+map_is_empty: proc[V](m: *Hash_Map[V]) -> bool {
+    return m.count == 0
+}
+
+map_init: proc[V](m: *Hash_Map[V], capacity: i32) {
+    cap: i32 = map_normalize_capacity(capacity)
+    entries: Vec[Entry[V]] = vec_new(Entry[V])
+    i: i32 = 0
+    for i < cap {
+        e: Entry[V]
+        e.key = ""
+        e.state = SLOT_EMPTY
+        vec_append(entries, e)
+        i = i + 1
+    }
+    m.entries = entries
+    m.count = 0
+    m.tombstones = 0
+}
+
+// Returns the slot index of an occupied entry with the given key, or -1.
+// Tombstones must be skipped (not treated as end of chain) during probing.
+map_find: proc[V](m: *Hash_Map[V], key: string) -> i32 {
+    cap: i32 = map_capacity(m)
+    if cap == 0 {
+        return 0 - 1
+    }
+    entries: Vec[Entry[V]] = m.entries
+    idx: i32 = cast(i32)(hash_string(key) % cast(u64)cap)
+    probe: i32 = 0
+    for probe < cap {
+        e: Entry[V] = entries[idx]
+        if e.state == SLOT_EMPTY {
+            return 0 - 1
+        }
+        if e.state == SLOT_OCCUPIED && string_equal(e.key, key) {
+            return idx
+        }
+        idx = (idx + 1) % cap
+        probe = probe + 1
+    }
+    return 0 - 1
+}
+
+map_has: proc[V](m: *Hash_Map[V], key: string) -> bool {
+    return map_find(m, key) >= 0
+}
+
+map_try_get: proc[V](m: *Hash_Map[V], key: string, out: *V) -> bool {
+    idx: i32 = map_find(m, key)
+    if idx < 0 {
+        return false
+    }
+    entries: Vec[Entry[V]] = m.entries
+    e: Entry[V] = entries[idx]
+    out.* = e.value
+    return true
+}
+
+// Returns the value for key, or a zero/default V when the key is absent.
+// Use map_has or map_try_get to distinguish a stored default value from a
+// missing key.
+map_get: proc[V](m: *Hash_Map[V], key: string) -> V {
+    out: V
+    idx: i32 = map_find(m, key)
+    if idx >= 0 {
+        entries: Vec[Entry[V]] = m.entries
+        e: Entry[V] = entries[idx]
+        out = e.value
+    }
+    return out
+}
+
+// Rebuilds the table at a new power-of-two capacity, moving entries and their
+// owned keys into fresh slots (dropping tombstones).
+map_rehash: proc[V](m: *Hash_Map[V], requested: i32) {
+    cap: i32 = map_normalize_capacity(requested)
+    old_entries: Vec[Entry[V]] = m.entries
+    old_cap: i32 = cast(i32)vec_size(old_entries)
+    new_entries: Vec[Entry[V]] = vec_new(Entry[V])
+    i: i32 = 0
+    for i < cap {
+        e: Entry[V]
+        e.key = ""
+        e.state = SLOT_EMPTY
+        vec_append(new_entries, e)
+        i = i + 1
+    }
+    i = 0
+    for i < old_cap {
+        e: Entry[V] = old_entries[i]
+        if e.state == SLOT_OCCUPIED {
+            idx: i32 = cast(i32)(hash_string(e.key) % cast(u64)cap)
+            placed: bool = false
+            for !placed {
+                slot: Entry[V] = new_entries[idx]
+                if slot.state != SLOT_OCCUPIED {
+                    new_entries[idx] = e
+                    placed = true
+                } else {
+                    idx = (idx + 1) % cap
+                }
+            }
+        }
+        i = i + 1
+    }
+    vec_free(old_entries)
+    m.entries = new_entries
+    m.tombstones = 0
+}
+
+// Keeps the combined live + tombstone load factor below 70%. Doubles capacity
+// when live entries dominate; rehashes in place to purge tombstones otherwise.
+map_ensure_room: proc[V](m: *Hash_Map[V]) {
+    cap: i32 = map_capacity(m)
+    if (m.count + m.tombstones + 1) * 10 >= cap * 7 {
+        next_cap: i32 = cap * 2
+        if (m.count + 1) * 10 < cap * 5 {
+            next_cap = cap
+        }
+        map_rehash(m, next_cap)
+    }
+}
+
+map_put: proc[V](m: *Hash_Map[V], key: string, value: V) {
+    cap: i32 = map_capacity(m)
+    if cap == 0 {
+        map_init(m, MAP_MIN_CAPACITY)
+        cap = map_capacity(m)
+    }
+    existing: i32 = map_find(m, key)
+    if existing >= 0 {
+        entries: Vec[Entry[V]] = m.entries
+        e: Entry[V] = entries[existing]
+        e.value = value
+        entries[existing] = e
+        return
+    }
+
+    map_ensure_room(m)
+    cap = map_capacity(m)
+    entries: Vec[Entry[V]] = m.entries
+    idx: i32 = cast(i32)(hash_string(key) % cast(u64)cap)
+    probe: i32 = 0
+    for probe < cap {
+        e: Entry[V] = entries[idx]
+        if e.state != SLOT_OCCUPIED {
+            if e.state == SLOT_TOMBSTONE {
+                m.tombstones = m.tombstones - 1
+            }
+            ne: Entry[V]
+            ne.key = string_copy(key)
+            ne.value = value
+            ne.state = SLOT_OCCUPIED
+            entries[idx] = ne
+            m.count = m.count + 1
+            return
+        }
+        idx = (idx + 1) % cap
+        probe = probe + 1
+    }
+}
+
+// Removes key and returns whether it was present. The slot becomes a tombstone
+// so probe chains of neighboring keys remain intact.
+map_remove: proc[V](m: *Hash_Map[V], key: string) -> bool {
+    idx: i32 = map_find(m, key)
+    if idx < 0 {
+        return false
+    }
+    entries: Vec[Entry[V]] = m.entries
+    e: Entry[V] = entries[idx]
+    string_free(e.key)
+    zero: V
+    e.key = ""
+    e.value = zero
+    e.state = SLOT_TOMBSTONE
+    entries[idx] = e
+    m.count = m.count - 1
+    m.tombstones = m.tombstones + 1
+    return true
+}
+
+// Returns a new Vec containing the current keys in bucket order. The strings
+// themselves are still owned by the map (do not string_free them); the caller
+// only releases the vector with vec_free once done iterating.
+map_keys: proc[V](m: *Hash_Map[V]) -> Vec[string] {
+    keys: Vec[string] = vec_new(string)
+    entries: Vec[Entry[V]] = m.entries
+    n: i32 = map_capacity(m)
+    i: i32 = 0
+    for i < n {
+        e: Entry[V] = entries[i]
+        if e.state == SLOT_OCCUPIED {
+            vec_append(keys, e.key)
+        }
+        i = i + 1
+    }
+    return keys
+}
+
+// Removes all entries and frees their keys while keeping the table storage.
+map_clear: proc[V](m: *Hash_Map[V]) {
+    cap: i32 = map_capacity(m)
+    if cap == 0 {
+        return
+    }
+    entries: Vec[Entry[V]] = m.entries
+    i: i32 = 0
+    for i < cap {
+        e: Entry[V]
+        e.key = ""
+        e.state = SLOT_EMPTY
+        old: Entry[V] = entries[i]
+        if old.state == SLOT_OCCUPIED {
+            string_free(old.key)
+        }
+        entries[i] = e
+        i = i + 1
+    }
+    m.count = 0
+    m.tombstones = 0
+}
+
+// Releases all owned keys and the table storage; call once, like vec_free.
+map_free: proc[V](m: *Hash_Map[V]) {
+    entries: Vec[Entry[V]] = m.entries
+    n: i32 = map_capacity(m)
+    i: i32 = 0
+    for i < n {
+        e: Entry[V] = entries[i]
+        if e.state == SLOT_OCCUPIED {
+            string_free(e.key)
+        }
+        i = i + 1
+    }
+    vec_free(entries)
+    m.count = 0
+    m.tombstones = 0
+}
+
+is_word_byte: proc(c: u8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+lowercase_copy: proc(s: string) -> string {
+    sb: String_Builder = sb_new()
+    defer sb_free(sb)
+    i: i32 = 0
+    for i < s.length {
+        c: u8 = s[i]
+        if c >= 'A' && c <= 'Z' {
+            c = cast(u8)(cast(i32)c + 32)
+        }
+        sb_push(sb, c)
+        i = i + 1
+    }
+    return sb_to_string(sb)
+}
+
+// Splits text into lowercase ASCII words and counts them with Hash_Map[i32].
+count_words: proc(text: string, counts: *Hash_Map[i32]) {
+    i: i32 = 0
+    n: i32 = text.length
+    for i < n {
+        for i < n && !is_word_byte(text[i]) {
+            i = i + 1
+        }
+        start: i32 = i
+        for i < n && is_word_byte(text[i]) {
+            i = i + 1
+        }
+        if i > start {
+            raw: string = string_slice(text, start, i)
+            word: string = lowercase_copy(raw)
+            string_free(raw)
+            one: i32 = 1
+            map_put(counts, word, map_get(counts, word) + one)
+            string_free(word)
+        }
+    }
+}
+
+make_key: proc(prefix: string, n: i32) -> string {
+    sb: String_Builder = sb_new()
+    defer sb_free(sb)
+    sb_push_str(sb, prefix)
+    sb_push_int(sb, cast(i64)n)
+    return sb_to_string(sb)
+}
+
+Point: type struct {
+    x: i32
+    y: i32
+}
+
+demo_word_count: proc() {
+    println("== Word frequency (Hash_Map[i32]) ==")
+    text: string = "The quick brown fox jumps over the lazy dog. The fox runs, and the dog barks! Fox? Fox."
+    counts: *Hash_Map[i32] = new Hash_Map[i32]
+    map_init(counts, 8)
+
+    count_words(text, counts)
+
+    keys: Vec[string] = map_keys(counts)
+    println("distinct words: ", map_len(counts), " empty=", map_is_empty(counts))
+    i: i32 = 0
+    for i < cast(i32)vec_size(keys) {
+        word: string = keys[i]
+        println("  ", word, " -> ", map_get(counts, word))
+        i = i + 1
+    }
+    println("count of 'fox'=", map_get(counts, "fox"), " missing 'cat'=", map_get(counts, "cat"))
+
+    vec_free(keys)
+    map_free(counts)
+    release(counts)
+}
+
+demo_key_value_store: proc() {
+    println("== String dictionary (Hash_Map[string]) ==")
+    config: *Hash_Map[string] = new Hash_Map[string]
+    map_init(config, 4)
+
+    map_put(config, "host", "localhost")
+    map_put(config, "mode", "debug")
+    map_put(config, "note", "")
+    map_put(config, "mode", "release")
+
+    mode: string = ""
+    found: bool = map_try_get(config, "mode", &mode)
+    println("mode=", mode, " (found=", found, ", entries=", map_len(config), ")")
+
+    note: string = "unset"
+    println("empty note found=", map_try_get(config, "note", &note), " value='", note, "'")
+    note = "untouched"
+    println("missing 'port' found=", map_try_get(config, "port", &note), " out='", note, "'")
+    println("removed host=", map_remove(config, "host"), " again=", map_remove(config, "host"))
+    println("has host=", map_has(config, "host"), " has mode=", map_has(config, "mode"))
+
+    map_free(config)
+    release(config)
+
+    // Stress growth and tombstone probe chains: insert 500 keys, delete every
+    // other one (leaving tombstones in the middle of clusters), then verify.
+    big: *Hash_Map[i32] = new Hash_Map[i32]
+    map_init(big, 4)
+
+    n: i32 = 0
+    for n < 500 {
+        k: string = make_key("item-", n)
+        val: i32 = n * 3
+        map_put(big, k, val)
+        string_free(k)
+        n = n + 1
+    }
+
+    all_ok: bool = true
+    n = 0
+    for n < 500 {
+        if (n % 2) == 0 {
+            k: string = make_key("item-", n)
+            removed: bool = map_remove(big, k)
+            if !removed {
+                all_ok = false
+            }
+            string_free(k)
+        }
+        n = n + 1
+    }
+
+    n = 0
+    for n < 500 {
+        k: string = make_key("item-", n)
+        got: i32 = map_get(big, k)
+        if (n % 2) == 0 {
+            if got != 0 || map_has(big, k) {
+                all_ok = false
+            }
+        } else {
+            if got != n * 3 || !map_has(big, k) {
+                all_ok = false
+            }
+        }
+        string_free(k)
+        n = n + 1
+    }
+    println("after 500 puts and 250 removes: len=", map_len(big), " cap=", map_capacity(big), " probe chains intact=", all_ok)
+
+    // Insert more keys to reuse tombstones, then clear and reuse the table.
+    n = 0
+    for n < 100 {
+        k: string = make_key("extra-", n)
+        val: i32 = n + 1000
+        map_put(big, k, val)
+        string_free(k)
+        n = n + 1
+    }
+    println("after 100 tombstone-reusing inserts: len=", map_len(big), " extra-42=", map_get(big, "extra-42"))
+
+    map_clear(big)
+    println("after clear: len=", map_len(big), " is_empty=", map_is_empty(big))
+    fresh: i32 = 99
+    map_put(big, "fresh", fresh)
+    println("after reinsert: len=", map_len(big), " fresh=", map_get(big, "fresh"), " old key present=", map_has(big, "item-1"))
+
+    map_free(big)
+    release(big)
+}
+
+demo_struct_values: proc() {
+    println("== Struct values (Hash_Map[Point]) ==")
+    positions: *Hash_Map[Point] = new Hash_Map[Point]
+    map_init(positions, 4)
+
+    origin: Point = Point{ 0, 0 }
+    start: Point = Point{ 10, 20 }
+    exit: Point = Point{ -3, 7 }
+    map_put(positions, "origin", origin)
+    map_put(positions, "start", start)
+    map_put(positions, "exit", exit)
+
+    out: Point
+    if map_try_get(positions, "start", &out) {
+        println("start = (", out.x, ", ", out.y, ")")
+    }
+    nowhere: Point = map_get(positions, "nowhere")
+    println("missing lookup returns default struct: (", nowhere.x, ", ", nowhere.y, ")")
+
+    map_free(positions)
+    release(positions)
+}
+
+main: proc() {
+    demo_word_count()
+    demo_key_value_store()
+    demo_struct_values()
+}

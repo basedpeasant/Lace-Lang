@@ -1,0 +1,9 @@
+main: proc() {
+    keep: Vec[i32];
+    arena scratch {
+        v: Vec[i32] = vec_new(i32);
+        vec_append(v, 42);
+        keep = v;
+    }
+    println(keep[0]);
+}

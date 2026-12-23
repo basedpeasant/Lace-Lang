@@ -1,0 +1,3 @@
+main: proc() {
+    c: u8 = 'ab'
+}

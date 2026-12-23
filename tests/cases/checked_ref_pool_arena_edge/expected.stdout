@@ -1,0 +1,7 @@
+alias read: 123
+borrow-backed cref valid=false try=false
+pool after release valid=false
+pool after slot reuse valid=false
+pool inside ok=true after pool exit valid=false
+arena view inside: true 5
+arena view after exit valid=false

@@ -1,0 +1,25 @@
+import builder
+import process
+
+main: proc() {
+    compiler := builder.executable(".build/lace", "src/main.lace")
+    if builder.has_arg("--release") {
+        builder.add_c_flag(&compiler, "-O3")
+        builder.add_c_flag(&compiler, "-g0")
+    } else {
+        builder.add_c_flag(&compiler, "-O0")
+        builder.add_c_flag(&compiler, "-g3")
+    }
+    builder.set_verbose(&compiler, builder.has_arg("--verbose"))
+
+    status := builder.build(compiler)
+    if status == 0 && builder.has_arg("--test") {
+        args: Vec[string ]= vec_new(string)
+        vec_append(args, "tests/run.py")
+        vec_append(args, "--compiler")
+        vec_append(args, ".build/lace")
+        status = process.run("python3", args)
+        vec_free(args)
+    }
+    process.exit(status)
+}

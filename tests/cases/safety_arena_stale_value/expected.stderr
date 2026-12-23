@@ -1,0 +1,8 @@
+
+main.lace:4:
+Runtime error: arena has already been released
+2 |     a: Arena = arena_new();
+3 |     release(a);
+4 |     with arena a {
+5 |         println("unreachable");
+6 |     }

@@ -1,0 +1,48 @@
+Point: type struct {
+    x: i32
+    y: i32
+}
+
+sum_slice: proc(values: []i32) -> i32 {
+    total: i32 = 0
+    for i: u64 = 0; i < values.length; i = i + 1 {
+        total = total + values[i]
+    }
+    return total
+}
+
+main: proc() {
+    // Non-escaping []T slices over fixed arrays and Vec[T]
+    numbers: [5]i32 = [10, 20, 30, 40, 50]
+    middle: []i32 = numbers[1:4]
+    middle[0] = 21
+    println("array slice sum=", sum_slice(middle), " numbers[1]=", numbers[1])
+    println("head len=", numbers[:2].length, " tail len=", numbers[3:].length)
+
+    values: Vec[i32] = vec_new(i32)
+    vec_append(values, 7)
+    vec_append(values, 8)
+    vec_append(values, 9)
+    vslice: []i32 = values[1:]
+    println("vec slice: ", vslice[0], " ", vslice[1])
+    values[0] = vslice[0] - 1
+
+    // Opt-in runtime-checked interior reference into a handle
+    p: *Point = new Point
+    p.x = 5
+    p.y = 6
+    xr := checked_ref(p, p.x)
+    p.x = 50
+    println("checked ref sees live field: ", checked_ref_get(xr))
+    release(p)
+    out: i32 = 0
+    println("after release valid=", checked_ref_is_valid(xr), " try_get=", checked_ref_try_get(xr, &out))
+
+    // Vec_View resolves through the live Vec descriptor and uses positions
+    view := vec_view(values, 0, 2)
+    vec_append(values, 10)
+    vec_append(values, 11)
+    println("view after append: ", vec_view_size(view), " -> ", vec_view_get(view, 0), ", ", vec_view_get(view, 1))
+    vec_free(values)
+    println("view after vec_free valid=", vec_view_is_valid(view))
+}

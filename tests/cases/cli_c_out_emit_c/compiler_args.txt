@@ -1,0 +1,1 @@
+--emit-c --c-out custom_name.c main.lace

@@ -1,0 +1,236 @@
+// runtime.lace — the small trusted FFI/OS kernel beneath the safe prelude.
+//
+// Public safe code calls `prelude.lace`, which is written in ordinary Lace and
+// uses only the declarations here for libc/OS access, allocation, panic, and
+// the built-in string layout. No descriptor tables or collection logic should
+// live here; those belong in the prelude.
+
+// Builtin string/bootstrap layout. Safe user code cannot read ptr or directly
+// construct string values outside unchecked.
+string: type struct {
+    length: u32,
+    ptr: raw_ptr[u8],
+    id: u64,
+    generation: u64
+}
+
+O_RDONLY: i32 = 0;
+O_WRONLY: i32 = 1;
+O_CREAT: i32 = 64;
+O_TRUNC: i32 = 512;
+
+// --- Trusted OS/FFI declarations ---
+// Safe callers cannot invoke @extern procedures directly. The @unchecked
+// wrappers below only move bytes across this boundary.
+open: @extern proc(path: raw_ptr[u8], flags: i32, mode: u32) -> i32;
+read: @extern proc(fd: i32, buf: void_ptr, count: u32) -> i32;
+write: @extern proc(fd: i32, buf: raw_ptr[u8], count: i32) -> i32;
+close: @extern proc(fd: i32) -> i32;
+calloc: @extern proc(n: u64, size: u64) -> void_ptr;
+malloc: @extern proc(size: u64) -> void_ptr;
+realloc: @extern proc(ptr: void_ptr, size: u64) -> void_ptr;
+free: @extern proc(ptr: void_ptr);
+memset: @extern proc(ptr: void_ptr, c: i32, n: u64) -> void_ptr;
+memcpy: @extern proc(dest: void_ptr, src: void_ptr, n: u32) -> void_ptr;
+memmove: @extern proc(dest: void_ptr, src: void_ptr, n: u32) -> void_ptr;
+strlen: @extern proc(s: raw_ptr[u8]) -> i32;
+fork: @extern proc() -> i32;
+execvp: @extern proc(file: raw_ptr[u8], argv: raw_ptr[raw_ptr[u8]]) -> i32;
+wait3: @extern proc(wstatus: raw_ptr[i32], options: i32, rusage: void_ptr) -> i32;
+wait4: @extern proc(pid: i32, wstatus: raw_ptr[i32], options: i32, rusage: void_ptr) -> i32;
+abort: @extern proc();
+exit: @extern proc(code: i32);
+_exit: @extern proc(code: i32);
+getenv: @extern proc(name: raw_ptr[u8]) -> raw_ptr[u8];
+setenv: @extern proc(name: raw_ptr[u8], value: raw_ptr[u8], overwrite: i32) -> i32;
+__lace_diagnostic_string: @extern proc(kind: string, msg: string, file: string, line: u32);
+
+// Filled in by the generated C main wrapper. Older bootstrap stages leave
+// these zero-initialized, which safely makes the process argument list empty.
+__lace_process_argc: i32 = 0;
+__lace_process_argv: raw_ptr[raw_ptr[u8]] = 0;
+
+// Legacy low-level process bridge used by the compiler's @unchecked driver.
+run_process: @unchecked proc(name: string, args: raw_ptr[raw_ptr[u8]]) -> i32 {
+    pid: i32 = fork();
+    if pid == 0 {
+        execvp(name.ptr, args);
+        _exit(127);
+    }
+    if pid < 0 {
+        return -1;
+    }
+    status: i32;
+    waited: i32 = wait4(pid, &status, 0, 0);
+    if waited < 0 {
+        return -1;
+    }
+    if (status & 127) == 0 {
+        return (status >> 8) & 255;
+    }
+    return 128 + (status & 127);
+}
+
+// Run a program with an argv-style argument vector. The program is inserted as
+// argv[0]; callers pass only the arguments following it. stdout/stderr are
+// inherited and the returned status is a normalized exit code (or 128+signal).
+process_run_trusted: @unchecked proc(program: string, args: Vec[string]) -> i32 {
+    count: i32 = vec_size(args);
+    c_program: raw_ptr[u8] = cstring_from_string_trusted(program);
+    c_args: raw_ptr[raw_ptr[u8]] = calloc(cast(u64)count + 2, sizeof(void_ptr));
+    if c_args == 0 {
+        free(c_program);
+        panic("could not allocate process arguments", #FILE, #LINE);
+    }
+    c_args[0] = c_program;
+    for i: i32 = 0; i < count; i = i + 1 {
+        c_args[i + 1] = cstring_from_string_trusted(args[i]);
+    }
+    c_args[count + 1] = 0;
+
+    pid: i32 = fork();
+    if pid == 0 {
+        execvp(c_program, c_args);
+        _exit(127);
+    }
+    if pid < 0 {
+        for i: i32 = 0; i < count; i = i + 1 {
+            free(c_args[i + 1]);
+        }
+        free(c_program);
+        free(c_args);
+        return -1;
+    }
+
+    status: i32;
+    waited: i32 = wait4(pid, &status, 0, 0);
+    for i: i32 = 0; i < count; i = i + 1 {
+        free(c_args[i + 1]);
+    }
+    free(c_program);
+    free(c_args);
+    if waited < 0 {
+        return -1;
+    }
+    if (status & 127) == 0 {
+        return (status >> 8) & 255;
+    }
+    return 128 + (status & 127);
+}
+
+process_args_trusted: @unchecked proc() -> Vec[string ]{
+    args: Vec[string ]= vec_new(string);
+    for i: i32 = 0; i < __lace_process_argc; i = i + 1 {
+        vec_append(args, string_from_cstr(__lace_process_argv[i]));
+    }
+    return args;
+}
+
+process_getenv_trusted: @unchecked proc(name: string) -> string {
+    c_name: raw_ptr[u8] = cstring_from_string_trusted(name);
+    value: raw_ptr[u8] = getenv(c_name);
+    free(c_name);
+    if value == 0 {
+        return "";
+    }
+    return string_from_cstr(value);
+}
+
+process_setenv_trusted: @unchecked proc(name: string, value: string) -> i32 {
+    c_name: raw_ptr[u8] = cstring_from_string_trusted(name);
+    c_value: raw_ptr[u8] = cstring_from_string_trusted(value);
+    result: i32 = setenv(c_name, c_value, 1);
+    free(c_name);
+    free(c_value);
+    return result;
+}
+
+process_exit_trusted: @unchecked proc(code: i32) {
+    _exit(code);
+}
+
+runtime_die: @unchecked proc(kind: string, msg: string, file: string, line: u32) {
+    __lace_diagnostic_string(kind, msg, file, line);
+    exit(101);
+}
+
+panic: proc(msg: string, file: string, line: u32) {
+    runtime_die("", msg, file, line);
+}
+
+assert: proc(condition: bool, msg: string, file: string, line: u32) {
+    if !condition {
+        runtime_die("assertion failed", msg, file, line);
+    }
+}
+
+todo: proc(msg: string, file: string, line: u32) {
+    runtime_die("TODO", msg, file, line);
+}
+
+unreachable: proc(msg: string, file: string, line: u32) {
+    runtime_die("UNREACHABLE", msg, file, line);
+}
+
+// --- Trusted C-string/file syscall bridge ---
+
+// Copy a Lace string into a NUL-terminated C buffer for libc calls. Callers
+// own the returned allocation and must free it through the trusted bridge.
+cstring_from_string_trusted: @unchecked proc(s: string) -> raw_ptr[u8] {
+    n: i32 = s.length;
+    buf: raw_ptr[u8] = calloc(cast(u64)n + 1, sizeof(u8));
+    if buf == 0 {
+        panic("could not allocate C string", #FILE, #LINE);
+    }
+    for i: i32 = 0; i < n; i = i + 1 {
+        buf[i] = s.ptr[i];
+    }
+    buf[n] = 0;
+    return buf;
+}
+
+string_from_cstr: @unchecked proc(ptr: raw_ptr[u8]) -> string {
+    if ptr == 0 {
+        return "";
+    }
+    len: i32 = strlen(ptr);
+    bytes: Vec[u8] = vec_new(u8);
+    for i: i32 = 0; i < len; i = i + 1 {
+        vec_append(bytes, ptr[i]);
+    }
+    ret: string = string_from_bytes(bytes);
+    vec_free(bytes);
+    return ret;
+}
+
+write_string_trusted: @unchecked proc(fd: i32, s: string) -> i32 {
+    if s.length == 0 {
+        return 0;
+    }
+    return write(fd, s.ptr, cast(i32)s.length);
+}
+
+write_char_trusted: @unchecked proc(fd: i32, c: u8) -> i32 {
+    buf: [1]u8 = [c];
+    return write(fd, buf, 1);
+}
+
+close_file_trusted: @unchecked proc(fd: i32) {
+    close(fd);
+}
+
+// Returns the fd, or a negative errno value on failure.
+open_file_or_negative: @unchecked proc(path: string, flags: i32, mode: u32) -> i32 {
+    cpath: raw_ptr[u8] = cstring_from_string_trusted(path);
+    fd: i32 = open(cpath, flags, mode);
+    free(cpath);
+    return fd;
+}
+
+open_file_trusted: proc(path: string, flags: i32, mode: u32) -> i32 {
+    fd: i32 = open_file_or_negative(path, flags, mode);
+    if fd < 0 {
+        panic("could not open file", #FILE, #LINE);
+    }
+    return fd;
+}

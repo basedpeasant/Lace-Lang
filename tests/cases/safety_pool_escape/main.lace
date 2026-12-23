@@ -1,0 +1,11 @@
+Node: type struct { value: i32 }
+
+main: proc() {
+    keep: *Node;
+    nodes: Pool[Node] {
+        keep = new Node;
+        keep.value = 5;
+        println(keep.value);
+    }
+    println(keep.value);
+}

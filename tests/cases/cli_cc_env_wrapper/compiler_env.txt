@@ -1,0 +1,2 @@
+CC=sh ./wrapcc.sh
+CFLAGS=-O1

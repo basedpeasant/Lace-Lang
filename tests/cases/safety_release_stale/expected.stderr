@@ -1,1 +1,7 @@
-runtime panic: stale handle at main.lace:7
+
+main.lace:7:
+Runtime error: cannot access handle: it has been released or is stale
+5 |     q: *Node = p;
+6 |     release(p);
+7 |     println(q.value);
+8 | }

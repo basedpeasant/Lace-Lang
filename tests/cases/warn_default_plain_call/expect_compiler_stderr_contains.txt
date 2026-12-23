@@ -1,0 +1,3 @@
+Compile warning: result of call 'plain_value' is not used
+use '_ = ...' to discard it explicitly
+^

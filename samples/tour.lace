@@ -1,0 +1,123 @@
+// tour.lace — canonical Lace syntax and idioms for writing user programs.
+// This file is compiled and run by tests/run.py (tests/cases/tour_sample),
+// so its syntax and output stay in sync with the language.
+
+// Procedures: name: proc(params) -> ReturnType { ... }
+// Variables: explicit name: Type = value, or inferred name := value.
+square: proc(n: i32) -> i32 {
+    return n * n
+}
+
+sum_to: proc(n: i32) -> i32 {
+    total: i32 = 0
+    for i: i32 = 1; i <= n; i += 1 {
+        total = total + i
+    }
+    return total
+}
+
+// Structs use PascalCase names and positional struct literals.
+Point: type struct {
+    x: i32
+    y: i32
+}
+
+// Generic procedures and structs use square-bracket type arguments.
+Box: type struct[T] {
+    value: T
+}
+
+make_box: proc[T](v: T) -> Box[T] {
+    return Box[T]{ v }
+}
+
+// Fat slices []T view fixed arrays, Vec[T], or other slices without copying.
+sum_slice: proc(values: []i32) -> i32 {
+    total: i32 = 0
+    for i: u64 = 0; i < values.length; i = i + 1 {
+        total = total + values[i]
+    }
+    return total
+}
+
+// Choice (tagged union) types list variant struct types; match is exhaustive.
+Circle: type struct {
+    radius: i32
+}
+Rect: type struct {
+    w: i32
+    h: i32
+}
+Shape: type choice {
+    Circle,
+    Rect
+}
+
+shape_score: proc(s: Shape) -> i32 {
+    match v := s {
+        Circle => {
+            return v.radius * 2
+        },
+        Rect => {
+            return v.w * v.h
+        }
+    }
+    return 0
+}
+
+// Procedures returning a non-void value warn when called as a bare statement
+// and their result is ignored; write '_ = ...' to discard the result on purpose.
+checked_double: proc(v: i32) -> i32 {
+    return v * 2
+}
+
+main: proc() {
+    // Basic bindings, loops, and typed printing (no format strings).
+    p: Point = Point{ 3, 4 }
+    println("point=", p.x, ",", p.y, " sq=", square(p.x), " sum10=", sum_to(10))
+
+    // Generic structs need explicit type arguments; generic procedures infer them.
+    b := make_box(42)
+    sb: Box[string] = Box[string]{ "boxed" }
+    println("boxes=", b.value, " ", sb.value)
+
+    // Fixed arrays and non-escaping slices use [..] literals and start:end slices.
+    numbers: [5]i32 = [10, 20, 30, 40, 50]
+    mid: []i32 = numbers[1:4]
+    println("slice sum=", sum_slice(mid), " head=", numbers[:2].length)
+
+    // Vec[T] copies share one descriptor. Free heap vectors explicitly; inside
+    // an arena block vectors are owned and reclaimed by the arena automatically.
+    values: Vec[i32] = vec_new(i32)
+    defer vec_free(values) // defer runs on block exit; do not reassign 'values' before then
+    vec_append(values, 7)
+    vec_append(values, 8)
+    vslice: []i32 = values[0:2]
+    println("vec slice0=", vslice[0], " len=", vslice.length)
+
+    arena scratch {
+        owned_vec: Vec[i32] = vec_new(i32)
+        vec_append(owned_vec, 99)
+        local_pt: Point = Point{ 7, 8 }
+        // Non-escaping borrow of a local lowered to a plain pointer; nil uses 0.
+        r: *Point = &local_pt
+        nil_p: *Point = 0
+        println("arena vec0=", owned_vec[0], " borrow.x=", r.x, " nil_eq0=", nil_p == 0)
+    } // arena releases 'q' and 'owned_vec'; escaped handles would be stale
+
+    // Explicit release for heap handles outside arena/pool scopes.
+    hp: *Point = new Point
+    hp.y = 11
+    println("heap y=", hp.y)
+    release(hp)
+
+    // Choice values wrap one variant struct in the choice type literal.
+    c: Shape = Shape{ Circle{ 6 } }
+    rct: Shape = Shape{ Rect{ 3, 4 } }
+    println("shapes=", shape_score(c), " ", shape_score(rct))
+
+    // Result used once, and explicitly discarded with '_ = ...' (no warning).
+    doubled: i32 = checked_double(21)
+    _ = checked_double(0)
+    println("doubled=", doubled)
+}

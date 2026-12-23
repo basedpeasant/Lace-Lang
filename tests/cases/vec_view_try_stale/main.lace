@@ -1,0 +1,10 @@
+main: proc() {
+    v: Vec[i32] = vec_new(i32)
+    vec_append(v, 8)
+    view := vec_view(v, 0, 1)
+    out: i32 = 99
+    println(vec_view_try_get(view, 0, &out), " ", out)
+    vec_free(v)
+    println(vec_view_try_get(view, 0, &out), " ", out)
+    println(vec_view_is_valid(view))
+}

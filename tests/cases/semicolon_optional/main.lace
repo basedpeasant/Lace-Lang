@@ -1,0 +1,100 @@
+import "helper.lace"
+
+Vec2: type struct {
+    x: i32
+    y: i32
+}
+
+A: type struct {
+    value: i32
+}
+
+B: type struct {
+    value: i32
+}
+
+Choice: type choice {
+    A
+    B
+}
+
+Pair: type struct[
+    T,
+    U,
+] {
+    first: T
+    second: U
+}
+
+combine: proc[
+    T,
+](
+    value: T,
+) -> T {
+    return value
+}
+
+seven: proc() -> i32 {
+    return 7
+}
+
+three: proc() -> i32 { return 3 }
+
+noop: proc() {
+    return
+}
+
+main: proc() {
+    v: Vec2 = Vec2{
+        34,
+        35,
+    }
+    sum := v.x +
+        v.y // a comment after a statement
+    println("sum=", sum)
+    println("seven=", seven())
+    println("three=", three())
+    println(
+        "twice=",
+        helper.twice(4),
+    )
+    noop()
+
+    pair: Pair[
+        i32,
+        i32,
+    ] = Pair[i32, i32]{ 4, 5 }
+    println("pair=", pair.first + pair.second)
+    println("combine=", combine(6))
+
+    number: i32 = 11
+    pointer: *i32 = &number
+    copy := pointer.*
+    println("deref=", copy)
+
+    values: [3]i32 = [
+        10,
+        20,
+        30,
+    ]
+    println("array=", values[2])
+
+    a: A = A{ 7 }
+    c: Choice = Choice{ a }
+    match n := c {
+        A => {
+            println("A")
+        }
+        B => {
+            println("B")
+        }
+    }
+
+    for i: i32 = 0; i < 2; i = i + 1 {
+        if i == 0 {
+            continue
+        } else {
+            println("i=", i)
+        }
+    }
+}

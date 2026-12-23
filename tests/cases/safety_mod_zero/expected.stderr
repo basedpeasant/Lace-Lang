@@ -1,1 +1,7 @@
-runtime panic: division by zero at main.lace:4
+
+main.lace:4:
+Runtime error: cannot take remainder with a zero divisor
+2 |     a: i32 = 10;
+3 |     b: i32 = 0;
+4 |     println(a % b);
+5 | }

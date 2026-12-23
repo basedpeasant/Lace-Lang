@@ -1,0 +1,7 @@
+
+main.lace:10:
+Runtime error: pool has already been released
+ 8 |         println(keep.value);
+ 9 |     }
+10 |     println(keep.value);
+11 | }

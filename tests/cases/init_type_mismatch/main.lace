@@ -1,0 +1,9 @@
+Vec2: type struct {
+    x: i32,
+    y: i32,
+}
+
+main: proc() {
+    a: Vec2 = new Vec2;
+    println(a.x);
+}

@@ -1,0 +1,19 @@
+Node: type struct { value: i32, next: *Node }
+
+make_node: proc(v: i32) -> *Node {
+    p: *Node = new Node;
+    p.value = v;
+    return p;
+}
+
+main: proc() {
+    nodes: Pool[Node] {
+        a: *Node = make_node(1);
+        b: *Node = make_node(2);
+        println(a.value, " ", b.value);
+        release(a);
+        c: *Node = make_node(3);
+        println(c.value, " ", b.value);
+    }
+    println("done");
+}

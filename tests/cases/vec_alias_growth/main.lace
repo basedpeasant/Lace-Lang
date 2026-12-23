@@ -1,0 +1,10 @@
+main: proc() {
+    a: Vec[i32] = vec_new(i32);
+    vec_append(a, 1);
+    b: Vec[i32] = a;
+    for i: i32 = 2; i <= 30; i = i + 1 {
+        vec_append(a, i);
+    }
+    println(vec_size(b), " ", b[0], " ", b[29]);
+    vec_free(b);
+}

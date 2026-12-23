@@ -1,0 +1,6 @@
+Node: type struct { value: i32 }
+main: proc() {
+    p: *Node = new Node
+    r := checked_ref(p, p.value)
+    println(r._target)
+}

@@ -9,6 +9,6 @@ Block: type struct {
 	ptr: void_ptr
 }
 
-main: @unchecked proc() {
+main: proc() {
 	
 }

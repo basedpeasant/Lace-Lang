@@ -1,0 +1,6 @@
+main: proc() {
+    x: i32 = 5
+    match v := x {
+        A => {}
+    }
+}

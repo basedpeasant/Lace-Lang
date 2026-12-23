@@ -1,0 +1,9 @@
+main: proc() {
+    v: Vec[u8] = vec_new(u8);
+    s: string = string_from_bytes(v);
+    vec_free(v);
+    out: Vec[u8] = string_to_bytes(s);
+    println(s.length, " ", vec_size(out));
+    vec_free(out);
+    string_free(s);
+}

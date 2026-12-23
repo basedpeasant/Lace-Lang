@@ -1,0 +1,6 @@
+main: proc() {
+    v := vec_new(i32);
+    vec_append(v, 7);
+    println(vec_size(v), " ", v[0]);
+    vec_free(v);
+}

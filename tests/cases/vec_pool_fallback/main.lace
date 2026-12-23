@@ -1,0 +1,13 @@
+Node: type struct { value: i32 }
+
+main: proc() {
+    keep: Vec[i32];
+    nodes: Pool[Node] {
+        keep = vec_new(i32);
+        vec_append(keep, 9);
+        n: *Node = new Node;
+        n.value = 1;
+    }
+    println(vec_size(keep), " ", keep[0]);
+    vec_free(keep);
+}

@@ -1,0 +1,16 @@
+Node: type struct { value: i32 }
+Edge: type struct { value: i32 }
+
+main: proc() {
+    keep_edge: *Edge;
+    nodes: Pool[Node] {
+        n: *Node = new Node;
+        n.value = 1;
+        e: *Edge = new Edge;
+        e.value = 2;
+        keep_edge = e;
+        println(n.value, " ", e.value);
+    }
+    println(keep_edge.value);
+    release(keep_edge);
+}

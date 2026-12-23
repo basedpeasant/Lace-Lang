@@ -1,0 +1,7 @@
+S: type struct { a: Arena, x: i32 }
+
+main: proc() {
+    s: S = S{ arena_new(), 3 };
+    println(s.x);
+    release(s.a);
+}

@@ -1,0 +1,1 @@
+__lace_vec_handle fat_slice_xyz

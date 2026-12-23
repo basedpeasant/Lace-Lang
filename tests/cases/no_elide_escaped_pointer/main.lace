@@ -1,0 +1,12 @@
+Node: type struct { value: i32 }
+
+show: proc(p: *Node) {
+    println(p.value);
+}
+
+main: proc() {
+    escaped_handle_xyz: *Node = new Node;
+    escaped_handle_xyz.value = 3;
+    show(escaped_handle_xyz);
+    println(escaped_handle_xyz.value);
+}

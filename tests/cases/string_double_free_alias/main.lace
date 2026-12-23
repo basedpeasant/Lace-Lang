@@ -1,0 +1,7 @@
+main: proc() {
+    b: Vec[u8] = vec_new(u8);
+    s: string = string_from_bytes(b);
+    alias: string = s;
+    string_free(s);
+    string_free(alias);
+}

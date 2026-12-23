@@ -1,0 +1,6 @@
+main: proc() {
+    s: string = "abc";
+    string_free(s);
+    empty: string = "";
+    println(s.length, " ", s[0], " ", s[2], " ", empty.length);
+}

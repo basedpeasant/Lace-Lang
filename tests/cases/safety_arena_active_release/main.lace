@@ -1,0 +1,6 @@
+main: proc() {
+    a: Arena = arena_new();
+    with arena a {
+        release(a);
+    }
+}

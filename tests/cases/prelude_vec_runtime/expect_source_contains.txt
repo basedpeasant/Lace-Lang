@@ -1,0 +1,5 @@
+lace_vec_new_raw
+lace_vec_append_raw
+lace_vec_addr_raw
+lace_vec_size_raw
+Vec_Desc

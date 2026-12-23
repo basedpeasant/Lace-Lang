@@ -1,0 +1,5 @@
+__Lace_Vec
+__lace_vec_append_impl
+__lace_vec_push_free
+__lace_array_append
+#define vec_append

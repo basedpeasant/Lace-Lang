@@ -1,0 +1,10 @@
+Node: type struct { value: i32 }
+
+make_nodes: proc() -> Vec[Node] {
+    v: Vec[Node] = vec_new(Node);
+    return v;
+}
+
+add_node: proc(v: Vec[Node], x: Node) {
+    vec_append(v, x);
+}

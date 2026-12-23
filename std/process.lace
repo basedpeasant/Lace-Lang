@@ -1,0 +1,29 @@
+// Process execution and environment access. The trusted implementations live
+// in the core runtime; this module provides the ordinary safe API.
+
+// Run a program with arguments following argv[0]. The child's stdout and
+// stderr are inherited. Returns its exit code, 128+signal, 127 when exec fails,
+// or -1 when the process could not be created or waited for.
+run: proc(program: string, args: Vec[string]) -> i32 {
+    return process_run_trusted(program, args)
+}
+
+// Return a copy of the current process argument vector, including argv[0].
+args: proc() -> Vec[string ]{
+    return process_args_trusted()
+}
+
+// Return an environment value, or the empty string when it is not set.
+get_env: proc(name: string) -> string {
+    return process_getenv_trusted(name)
+}
+
+// Set an environment variable for the current process and future children.
+set_env: proc(name: string, value: string) -> i32 {
+    return process_setenv_trusted(name, value)
+}
+
+// Terminate the current process with the supplied exit status.
+exit: proc(code: i32) {
+    process_exit_trusted(code)
+}

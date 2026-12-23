@@ -1,1 +1,7 @@
-runtime panic: null pointer dereference at main.lace:4
+
+main.lace:4:
+Runtime error: cannot dereference a nil pointer
+2 | main: proc() {
+3 |     p: *V = 0;
+4 |     println(p.x);
+5 | }

@@ -1,0 +1,1 @@
+__lace_scope_enter()

@@ -1,1 +1,7 @@
-runtime panic: index out of bounds at main.lace:5
+
+main.lace:5:
+Runtime error: index 1 is out of bounds (length 1)
+3 |     array_append(a, 7);
+4 |     i: i32 = 1;
+5 |     println(a[i]);
+6 | }

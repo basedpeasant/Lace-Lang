@@ -1,0 +1,7 @@
+Left: type struct { value: i32 }
+Right: type struct { value: i32 }
+Either: type choice { Left, Right }
+main: proc() {
+    e: Either = Either{ 42 }
+    println(e)
+}

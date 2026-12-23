@@ -1,0 +1,5 @@
+Node: type struct { value: i32 }
+main: proc() {
+    r: Checked_Ref[i32] = Checked_Ref[i32]{ 0, 0 }
+    println(checked_ref_is_valid(r))
+}

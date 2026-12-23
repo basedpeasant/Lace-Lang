@@ -1,0 +1,14 @@
+pick: proc(flag: bool) -> i32 {
+    a: Arena;
+    if flag {
+        a = arena_new();
+    } else {
+        return 0;
+    }
+    release(a);
+    return 1;
+}
+
+main: proc() {
+    println(pick(true));
+}

@@ -1,0 +1,7 @@
+Node: type struct { value: i32 }
+
+main: proc() {
+    fresh_handle_xyz: *Node = new Node;
+    fresh_handle_xyz.value = 7;
+    println(fresh_handle_xyz.value);
+}

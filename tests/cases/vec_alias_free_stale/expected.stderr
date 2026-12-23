@@ -1,0 +1,7 @@
+
+main.lace:6:
+Runtime error: cannot access vector: it has already been released or is stale
+4 |     b: Vec[i32] = a;
+5 |     vec_free(a);
+6 |     println(b[0]);
+7 | }

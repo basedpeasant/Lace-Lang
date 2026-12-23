@@ -1,0 +1,13 @@
+plain_value: proc(v: i32) -> i32 {
+    return v + 1
+}
+do_nothing: proc() {
+}
+main: proc() {
+    _ = plain_value(1)
+    r := plain_value(2)
+    s := string_copy("hi")
+    _ = string_copy("dropped on purpose")
+    do_nothing()
+    println("r=", r, " s=", s, " slen=", s.length)
+}

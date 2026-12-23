@@ -1,0 +1,2 @@
+__lace_make_borrow((void*)&(
+__lace_scope_enter()

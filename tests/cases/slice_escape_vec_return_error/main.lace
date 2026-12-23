@@ -1,0 +1,9 @@
+bad: proc() -> []i32 {
+    v: Vec[i32] = vec_new(i32)
+    vec_append(v, 5)
+    return v[:]
+}
+main: proc() {
+    s: []i32 = bad()
+    println(s[0])
+}

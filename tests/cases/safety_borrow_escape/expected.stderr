@@ -1,1 +1,0 @@
-runtime panic: stale borrow (scope expired) at main.lace:7

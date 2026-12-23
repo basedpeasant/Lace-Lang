@@ -1,0 +1,2 @@
+__lace_slice fat_slice_xyz
+__lace_slice_addr

@@ -1,0 +1,9 @@
+add_one_plain_xyz: proc(arg_ptr_xyz: *i32) {
+    arg_ptr_xyz.* = arg_ptr_xyz.* + 1;
+}
+
+main: proc() {
+    value: i32 = 5;
+    add_one_plain_xyz(&value);
+    println(value);
+}

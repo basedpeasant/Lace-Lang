@@ -1,0 +1,7 @@
+main: proc() {
+    a: Arena = arena_new();
+    release(a);
+    with arena a {
+        println("unreachable");
+    }
+}

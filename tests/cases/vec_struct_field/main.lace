@@ -1,0 +1,10 @@
+Holder: type struct { items: Vec[i32], n: i32 }
+
+main: proc() {
+    h: Holder;
+    println(vec_size(h.items));
+    vec_append(h.items, 5);
+    vec_append(h.items, 6);
+    println(vec_size(h.items), " ", h.items[0], " ", h.items[1], " ", h.n);
+    vec_free(h.items);
+}

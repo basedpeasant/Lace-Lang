@@ -1,0 +1,2 @@
+int* arg_ptr_xyz
+add_one_plain_xyz(&(value))

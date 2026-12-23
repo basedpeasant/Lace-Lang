@@ -5,3 +5,6 @@
 __pycache__/
 *.pyc
 /lace
+/.build/
+/.lace-builder
+/.lace-builder.c

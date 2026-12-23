@@ -1,0 +1,44 @@
+Node: type struct {
+    value: i32
+    extra: i32
+}
+
+main: proc() {
+    p: *Node = new Node
+    p.value = 1
+    r := checked_ref(p, p.value)
+    p.value = 123
+    println("alias read: ", checked_ref_get(r))
+    release(p)
+
+    stack_node: Node = Node{ 55, 0 }
+    pb: *Node = &stack_node
+    rb := checked_ref(pb, pb.value)
+    tmp_out: i32 = 0
+    println("borrow-backed cref valid=", checked_ref_is_valid(rb), " try=", checked_ref_try_get(rb, &tmp_out))
+
+    rp: Checked_Ref[i32]
+    pool_ok: bool = false
+    pools: Pool[Node] {
+        pp: *Node = new Node
+        pp.value = 9
+        rp = checked_ref(pp, pp.value)
+        pool_ok = checked_ref_is_valid(rp) && checked_ref_get(rp) == 9
+        release(pp)
+        println("pool after release valid=", checked_ref_is_valid(rp))
+        pp2: *Node = new Node
+        pp2.value = 77
+        println("pool after slot reuse valid=", checked_ref_is_valid(rp))
+    }
+    println("pool inside ok=", pool_ok, " after pool exit valid=", checked_ref_is_valid(rp))
+
+    av: Vec_View[i32]
+    arena a2 {
+        v: Vec[i32] = vec_new(i32)
+        vec_append(v, 4)
+        vec_append(v, 5)
+        av = vec_view(v, 0, 2)
+        println("arena view inside: ", vec_view_is_valid(av), " ", vec_view_get(av, 1))
+    }
+    println("arena view after exit valid=", vec_view_is_valid(av))
+}

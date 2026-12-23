@@ -1,35 +1,35 @@
-
 isatty: @extern proc(fd: i32) -> i32;
-getenv: @extern proc(name: raw_ptr[u8]) -> raw_ptr[u8];
 
 // Registry of every source file that gets read, keyed by the filename that
-// its tokens are stamped with. Populated from main.ce and expand_includes so
-// that report_error_at can look up the problem line instead of re-reading the
-// file from disk on every error.
-MAX_SOURCE_FILES: i32 = 64;
-source_filenames: [64]string;
-source_contents: [64]string;
-source_files_count: i32 = 0;
+// its tokens are stamped with. Grows dynamically so large import graphs are
+// never capped by a fixed source-file count.
+source_filenames: Vec[string];
+source_contents: Vec[string];
+reported_warning_keys: Vec[string];
+ERROR_CONTEXT: i32 = 2;
 
-register_source: @unchecked proc(filename: string, src: string) {
-    assert(source_files_count < MAX_SOURCE_FILES, "too many source files", #FILE, #LINE);
-    source_filenames[source_files_count] = filename;
-    source_contents[source_files_count] = src;
-    source_files_count = source_files_count + 1;
+register_source: proc(filename: string, src: string) {
+    for i: i32 = 0; i < vec_size(source_filenames); i = i + 1 {
+        if strcmp(source_filenames[i], filename) {
+            source_contents[i] = src;
+            return;
+        }
+    }
+    vec_append(source_filenames, filename);
+    vec_append(source_contents, src);
 }
 
-get_src: @unchecked proc(filename: string) -> string {
-    for i: i32 = 0; i < source_files_count; i = i + 1 {
+get_src: proc(filename: string) -> string {
+    for i: i32 = 0; i < vec_size(source_filenames); i = i + 1 {
         if strcmp(source_filenames[i], filename) {
             return source_contents[i];
         }
     }
-    ret: string = string{ 0, 0 };
-    return ret;
+    return "";
 }
 
 color_enabled: @unchecked proc() -> bool {
-    tty: i32 = isatty(1);
+    tty: i32 = isatty(2);
     if tty == 0 {
         return false;
     }
@@ -40,54 +40,72 @@ color_enabled: @unchecked proc() -> bool {
     return true;
 }
 
-sb_push_range: @unchecked proc(sb: raw_ptr[String_Builder], src: string, from: i32, to: i32) {
+sb_push_range: proc(sb: String_Builder, src: string, from: i32, to: i32) {
     for i: i32 = from; i < to; i = i + 1 {
         if i >= src.length {
             break;
         }
-        sb_push(sb, src.ptr[i]);
+        if i < 0 {
+            continue;
+        }
+        sb_push(sb, src[i]);
     }
 }
 
-// Find the byte range [start, end) of the line (index is 1-based btw).
-// Returns an empty string if the line does not exist.
-get_line: @unchecked proc(src: string, line_number: i32) -> string {
+substring_copy: proc(src: string, from: i32, to: i32) -> string {
+    sb: String_Builder = sb_new();
+    sb_push_range(sb, src, from, to);
+    ret: string = sb_to_string(sb);
+    sb_free(sb);
+    return ret;
+}
+
+// Find the byte range [start, end) of the line (line_number is 1-based).
+get_line: proc(src: string, line_number: i32) -> string {
     current: i32 = 1;
     start: i32 = 0;
     src_len: i32 = src.length;
     for i: i32 = 0; i < src_len; i = i + 1 {
-        c: u8 = src.ptr[i];
+        c: u8 = src[i];
         if c == '\n' {
             if current == line_number {
                 end: i32 = i;
-                // strip a trailing '\r'
-                if end > start && src.ptr[end - 1] == '\r' {
+                if end > start && src[end - 1] == '\r' {
                     end = end - 1;
                 }
-                ret: string = string{ end - start, src.ptr + start };
-                return ret;
+                return substring_copy(src, start, end);
             }
             current = current + 1;
             start = i + 1;
         }
     }
-    // last line may not end with a newline
-    if current == line_number && src_len > start {
+    if current == line_number && (src_len > 0 || line_number == 1) {
         end: i32 = src_len;
-        if end > start && src.ptr[end - 1] == '\r' {
+        if end > start && src[end - 1] == '\r' {
             end = end - 1;
         }
-        ret: string = string{ end - start, src.ptr + start };
-        return ret;
+        return substring_copy(src, start, end);
     }
-    ret: string = string{ 0, 0 };
-    return ret;
+    return "";
 }
 
-// Number of context lines shown above and below the error line.
-ERROR_CONTEXT: i32 = 2;
+source_line_count: proc(src: string) -> i32 {
+    if src.length == 0 {
+        return 0;
+    }
+    n: i32 = 0;
+    for i: i32 = 0; i < src.length; i = i + 1 {
+        if src[i] == '\n' {
+            n = n + 1;
+        }
+    }
+    if src[src.length - 1] != '\n' {
+        n = n + 1;
+    }
+    return n;
+}
 
-count_digits: @unchecked proc(n: i32) -> i32 {
+count_digits: proc(n: i32) -> i32 {
     if n == 0 {
         return 1;
     }
@@ -100,138 +118,244 @@ count_digits: @unchecked proc(n: i32) -> i32 {
     return count;
 }
 
-// Report an error at an explicit location. `col` and `length` are the
-// 0-based byte offset and width of the problem token in the line. Prints the
-// location header plus the line with the offending bit highlighted
-// in red. Does not exit.
-report_error_at: @unchecked proc(file: string, line_no: i32, col: i32, length: i32, msg: string) {
+sb_push_spaces: proc(sb: String_Builder, count: i32) {
+    for k: i32 = 0; k < count; k = k + 1 {
+        sb_push(sb, ' ');
+    }
+}
+
+// Emit a source diagnostic to stderr with context lines and a caret underline
+// on every line (not just TTYs). Does not exit.
+report_diagnostic_at: proc(file: string, line_no: i32, col: i32, length: i32, label: string, msg: string, color_kind: i32) {
     on: bool = color_enabled();
+    color_seq: string = "[01;31m";
+    if color_kind == 2 {
+        color_seq = "[01;33m";
+    } else if color_kind == 3 {
+        color_seq = "[01;36m";
+    }
+
     src: string = get_src(file);
+    total_lines: i32 = source_line_count(src);
 
     start: i32 = col;
     if start < 0 {
         start = 0;
     }
     end: i32 = col + length;
-
-    sb: String_Builder;
-
-    // header: "\n<file>:<line>:<col>:\n"
-    sb_push(&sb, '\n');
-    sb_push_str(&sb, file);
-    sb_push(&sb, ':');
-    sb_push_int(&sb, line_no);
-    sb_push(&sb, ':');
-    sb_push_int(&sb, col + 1);
-    sb_push(&sb, ':');
-    sb_push(&sb, '\n');
-
-    // "Error: <msg>" in bold red
-    if on {
-        sb_push(&sb, 27);
-        sb_push_str(&sb, "[01;31m");
-    }
-    sb_push_str(&sb, "Error: ");
-    sb_push_str(&sb, msg);
-    if on {
-        sb_push(&sb, 27);
-        sb_push_str(&sb, "[0m");
-    }
-    sb_push(&sb, '\n');
-
-    // context window: show ERROR_CONTEXT lines above and below the error line
-    error_line: string = get_line(src, line_no);
-    if error_line.ptr == 0 {
-        out: string = sb_to_string(&sb);
-        print(out);
-        sb_free(&sb);
-        return;
-    }
-
-    error_line_len: i32 = error_line.length;
-    if end > error_line_len {
-        end = error_line_len;
-    }
-    if start > error_line_len {
-        start = error_line_len;
-    }
-    if start > end {
+    if end < start {
         end = start;
     }
 
-    first_line: i32 = line_no - ERROR_CONTEXT;
-    if first_line < 1 {
-        first_line = 1;
+    sb: String_Builder = sb_new();
+
+    // Location header: "<file>:<line>:<col+1>:"
+    sb_push(sb, '\n');
+    sb_push_str(sb, file);
+    sb_push(sb, ':');
+    sb_push_int(sb, line_no);
+    sb_push(sb, ':');
+    sb_push_int(sb, start + 1);
+    sb_push(sb, ':');
+
+    // Diagnostic label line.
+    sb_push(sb, '\n');
+    if on {
+        sb_push(sb, 27);
+        sb_push_str(sb, color_seq);
     }
-    last_line: i32 = line_no + ERROR_CONTEXT;
-    gutter_width: i32 = count_digits(last_line);
-
-    n: i32 = first_line;
-    for n <= last_line {
-        ctx_line: string = get_line(src, n);
-        if ctx_line.ptr == 0 {
-            break;
-        }
-
-        digits: i32 = count_digits(n);
-        pad: i32 = gutter_width - digits;
-        j: i32 = 0;
-        for j < pad {
-            sb_push(&sb, ' ');
-            j = j + 1;
-        }
-        if on {
-            if n == line_no {
-                sb_push(&sb, 27);
-                sb_push_str(&sb, "[01;31m");
-            }
-        }
-        sb_push_int(&sb, n);
-        if on {
-            if n == line_no {
-                sb_push(&sb, 27);
-                sb_push_str(&sb, "[0m");
-            }
-        }
-        sb_push_str(&sb, " | ");
-
-        if n == line_no {
-            ctx_len: i32 = ctx_line.length;
-            sb_push_range(&sb, ctx_line, 0, start);
-            if on {
-                sb_push(&sb, 27);
-                sb_push_str(&sb, "[31m");
-            }
-            sb_push_range(&sb, ctx_line, start, end);
-            if on {
-                sb_push(&sb, 27);
-                sb_push_str(&sb, "[0m");
-            }
-            sb_push_range(&sb, ctx_line, end, ctx_len);
-        } else {
-            ctx_len2: i32 = ctx_line.length;
-            sb_push_range(&sb, ctx_line, 0, ctx_len2);
-        }
-        sb_push(&sb, '\n');
-        n = n + 1;
+    sb_push_str(sb, label);
+    sb_push_str(sb, ": ");
+    sb_push_str(sb, msg);
+    if on {
+        sb_push(sb, 27);
+        sb_push_str(sb, "[0m");
     }
 
-    out: string = sb_to_string(&sb);
-    print(out);
-    sb_free(&sb);
+    if total_lines > 0 && line_no >= 1 && line_no <= total_lines {
+        error_line: string = get_line(src, line_no);
+        error_line_len: i32 = error_line.length;
+        if start > error_line_len {
+            start = error_line_len;
+        }
+        if end > error_line_len {
+            end = error_line_len;
+        }
+        caret_w: i32 = end - start;
+        if caret_w < 1 {
+            caret_w = 1;
+        }
+        if caret_w > 80 {
+            caret_w = 80;
+        }
+
+        first_line: i32 = line_no - ERROR_CONTEXT;
+        if first_line < 1 {
+            first_line = 1;
+        }
+        last_line: i32 = line_no + ERROR_CONTEXT;
+        if last_line > total_lines {
+            last_line = total_lines;
+        }
+        gutter_width: i32 = count_digits(last_line);
+
+        for n: i32 = first_line; n <= last_line; n = n + 1 {
+            ctx_line: string = get_line(src, n);
+            digits: i32 = count_digits(n);
+            pad: i32 = gutter_width - digits;
+            sb_push(sb, '\n');
+            sb_push_spaces(sb, pad);
+            sb_push_int(sb, n);
+            sb_push_str(sb, " | ");
+            if n == line_no {
+                if on {
+                    sb_push(sb, 27);
+                    sb_push_str(sb, color_seq);
+                    sb_push_range(sb, ctx_line, 0, start);
+                    sb_push_range(sb, ctx_line, start, end);
+                    sb_push(sb, 27);
+                    sb_push_str(sb, "[0m");
+                } else {
+                    sb_push_range(sb, ctx_line, 0, error_line_len);
+                }
+                // Caret underline line, emitted in TTY and piped output alike.
+                sb_push(sb, '\n');
+                sb_push_spaces(sb, gutter_width);
+                sb_push_str(sb, " | ");
+                sb_push_spaces(sb, start);
+                if on {
+                    sb_push(sb, 27);
+                    sb_push_str(sb, color_seq);
+                }
+                for k: i32 = 0; k < caret_w; k = k + 1 {
+                    sb_push(sb, '^');
+                }
+                if on {
+                    sb_push(sb, 27);
+                    sb_push_str(sb, "[0m");
+                }
+            } else {
+                sb_push_range(sb, ctx_line, 0, ctx_line.length);
+            }
+            string_free(ctx_line);
+        }
+        string_free(error_line);
+    }
+
+    out: string = sb_to_string(sb);
+    if out.length > 0 && out[out.length - 1] == '\n' {
+        trimmed: string = string_slice(out, 0, out.length - 1);
+        eprintln(trimmed);
+        string_free(trimmed);
+    } else {
+        eprintln(out);
+    }
+    string_free(out);
+    sb_free(sb);
+}
+
+report_error_at: proc(file: string, line_no: i32, col: i32, length: i32, msg: string) {
+    report_diagnostic_at(file, line_no, col, length, "Compile error", msg, 1);
+}
+
+report_warning_at: proc(file: string, line_no: i32, col: i32, length: i32, msg: string) {
+    key_sb: String_Builder = sb_new();
+    sb_push_str(key_sb, file);
+    sb_push_str(key_sb, ":");
+    sb_push_int(key_sb, line_no);
+    sb_push_str(key_sb, ":");
+    sb_push_int(key_sb, col);
+    sb_push_str(key_sb, ":");
+    sb_push_str(key_sb, msg);
+    key: string = sb_to_string(key_sb);
+    sb_free(key_sb);
+    for i: i32 = 0; i < vec_size(reported_warning_keys); i = i + 1 {
+        if strcmp(reported_warning_keys[i], key) {
+            string_free(key);
+            return;
+        }
+    }
+    vec_append(reported_warning_keys, key);
+    report_diagnostic_at(file, line_no, col, length, "Compile warning", msg, 2);
+}
+
+report_note_at: proc(file: string, line_no: i32, col: i32, length: i32, msg: string) {
+    report_diagnostic_at(file, line_no, col, length, "Note", msg, 3);
 }
 
 report_error: @unchecked proc(token: raw_ptr[Token], msg: string) {
+    if token == 0 {
+        report_error_at("<input>", 1, 0, 1, msg);
+        return;
+    }
     token_str: string = token.tok;
     report_error_at(token.filename, token.y, token.x, token_str.length, msg);
 }
 
-// Report a fatal error for a token and stop compilation
+// Report a non-fatal warning at a token location (stderr).
+report_warning: @unchecked proc(token: raw_ptr[Token], msg: string) {
+    if token == 0 {
+        report_warning_at("<input>", 1, 0, 1, msg);
+        return;
+    }
+    token_str: string = token.tok;
+    report_warning_at(token.filename, token.y, token.x, token_str.length, msg);
+}
+
+// Report a fatal user error for a token and exit 1 (never 101, which is reserved
+// for compiled-program runtime panics).
 compile_error: @unchecked proc(token: raw_ptr[Token], msg: string, file: string, line: i32) {
-    if DEBUG_MODE {
-        println(file, ":", line, ": compiler_error: ", msg);
+    if token == 0 {
+        compile_error_at("<input>", 1, 0, 1, msg);
+        return;
+    }
+    token_str: string = token.tok;
+    report_diagnostic_at(token.filename, token.y, token.x, token_str.length, "Compile error", msg, 1);
+    exit(1);
+}
+
+// Report a fatal user error by explicit source coordinates and exit 1. Safe
+// to call from non-@unchecked compiler code (tokenize, modules, main).
+compile_error_at: @unchecked proc(filename: string, line_no: i32, col: i32, length: i32, msg: string) {
+    report_diagnostic_at(filename, line_no, col, length, "Compile error", msg, 1);
+    exit(1);
+}
+
+// Report a fatal user error with a secondary note span and exit 1.
+compile_error_with_note: @unchecked proc(token: raw_ptr[Token], msg: string, note_tok: raw_ptr[Token], note_msg: string) {
+    if token == 0 {
+        compile_error_at("<input>", 1, 0, 1, msg);
+        return;
     }
     token_str: string = token.tok;
     report_error_at(token.filename, token.y, token.x, token_str.length, msg);
+    if note_tok != 0 {
+        note_str: string = note_tok.tok;
+        report_note_at(note_tok.filename, note_tok.y, note_tok.x, note_str.length, note_msg);
+    }
     exit(1);
+}
+
+// Report an internal compiler bug and exit 70 (distinct from user error 1 and
+// runtime panic 101). Same signature as runtime `panic`/`todo`/`unreachable`.
+compiler_bug: @unchecked proc(msg: string, file: string, line: u32) {
+    sb: String_Builder = sb_new();
+    sb_push_str(sb, "Internal compiler error: ");
+    sb_push_str(sb, msg);
+    sb_push_str(sb, " (at compiler source ");
+    sb_push_str(sb, file);
+    sb_push(sb, ':');
+    sb_push_u64(sb, cast(u64)line);
+    sb_push_str(sb, ")");
+    s: string = sb_to_string(sb);
+    sb_free(sb);
+    eprintln(s);
+    exit(70);
+}
+
+// Same signature as runtime `assert`; exits 70 on compiler invariant failure.
+compiler_bug_assert: @unchecked proc(condition: bool, msg: string, file: string, line: u32) {
+    if !condition {
+        compiler_bug(msg, file, line);
+    }
 }

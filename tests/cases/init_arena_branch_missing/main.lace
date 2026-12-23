@@ -1,0 +1,7 @@
+main: proc() {
+    a: Arena;
+    if true {
+        a = arena_new();
+    }
+    release(a);
+}

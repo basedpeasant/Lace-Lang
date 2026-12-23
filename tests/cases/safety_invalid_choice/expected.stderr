@@ -1,1 +1,8 @@
-runtime panic: invalid choice tag at main.lace:6
+
+main.lace:6:
+Runtime error: choice value is uninitialized or has an invalid tag
+4 | main: proc() {
+5 |     c: C;
+6 |     match v := c {
+7 |         A => { println(v.x); },
+8 |         B => { println(v.y); }

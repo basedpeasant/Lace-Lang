@@ -1,0 +1,30 @@
+Node: type struct {
+    value: i32
+    extra: i32
+}
+
+Holder: type struct {
+    item: Checked_Ref[i32]
+}
+
+make_ref: proc(p: *Node) -> Checked_Ref[i32] {
+    return checked_ref(p, p.value)
+}
+
+read_ref: proc(r: Checked_Ref[i32]) -> i32 {
+    return checked_ref_get(r)
+}
+
+main: proc() {
+    p: *Node = new Node
+    p.value = 42
+    r := make_ref(p)
+    println(checked_ref_is_valid(r), " ", read_ref(r))
+    out: i32 = -1
+    println(checked_ref_try_get(r, &out), " ", out)
+    h: Holder = Holder{ r }
+    h2: Holder = h
+    println(checked_ref_get(h2.item))
+    release(p)
+    println(checked_ref_is_valid(h2.item), " ", checked_ref_try_get(h2.item, &out), " ", out)
+}

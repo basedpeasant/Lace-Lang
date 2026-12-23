@@ -6,7 +6,10 @@ Scope_Frame: type struct {
 
 Arena_Frame: type struct {
     arena_id: i32,
-    scope_depth: i32
+    scope_depth: i32,
+    id_var: string,
+    owned: bool,
+    kind: i32
 }
 
 Access_Step: type struct {
@@ -15,7 +18,9 @@ Access_Step: type struct {
     checked: bool,
     token: raw_ptr[Token],
     pointee: raw_ptr[Type],
-    raw: bool
+    raw: bool,
+    proven_kind: i32,
+    string_kind: i32
 }
 
 Defer_Frame: type struct {
@@ -25,27 +30,173 @@ Defer_Frame: type struct {
 }
 
 Generator: type struct {
-    output: raw_ptr[String_Builder],
+    output: String_Builder,
     current_scope: u32,
-    scopes: [+]Scope,
-    procs: [+]Proc_Header_Node,
-    strings: [+]String_Literal,
-    types: [+]Type,
+    scopes: Vec[Scope],
+    procs: Vec[Proc_Header_Node],
+    strings: Vec[String_Literal],
+    types: Vec[Type],
     indentation_level: i32,
     main_declaration: string, // NOTE: this is for when different args are provided for argc/argv
     in_variadic_proc: bool,
     variadic_param_name: string,
-    defer_stack: [+]Defer_Frame,
+    defer_stack: Vec[Defer_Frame],
     next_defer_block_id: i32,
     pending_loop_block: bool,
     out_c_name: string,
     out_bin_name: string,
     in_unchecked: bool,
-    scope_stack: [+]Scope_Frame,
-    arena_stack: [+]Arena_Frame,
+    scope_stack: Vec[Scope_Frame],
+    arena_stack: Vec[Arena_Frame],
     next_arena_id: i32,
+    pending_block_decl: string,
     has_return_type: bool,
-    return_type: Type
+    return_type: Type,
+    prelude_prefix: string
+}
+
+named_decl_type_name: @unchecked proc(t: Type) -> string {
+    match tt := t {
+        Type_Custom_Decl => { return tt.name.tok },
+        Type_Choice => { return tt.name.tok },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return ""
+}
+
+is_named_decl_type: @unchecked proc(t: Type) -> bool {
+    match tt := t {
+        Type_Custom_Decl => { return !tt.is_generic },
+        Type_Choice => { return true },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return false
+}
+
+type_list_has_name: @unchecked proc(items: Vec[string], name: string) -> bool {
+    for i: i32 = 0; i < vec_size(items); i = i + 1 {
+        if strcmp(items[i], name) {
+            return true
+        }
+    }
+    return false
+}
+
+field_type_emitted: @unchecked proc(g: raw_ptr[Generator], ft: raw_ptr[Type], emitted: raw_ptr[Vec[string]]) -> bool {
+    if ft == 0 {
+        return true
+    }
+    nt: raw_ptr[Type] = normalize_variadic_type(ft)
+    if nt == 0 {
+        return true
+    }
+    match tt := nt {
+        Type_Custom => {
+            dep_name: raw_ptr[Token] = tt.name
+            name_s: string = dep_name.tok
+            for i: i32 = 0; i < vec_size(g.types); i = i + 1 {
+                cand: Type = g.types[i]
+                if is_named_decl_type(cand) && strcmp(named_decl_type_name(cand), name_s) {
+                    return type_list_has_name(emitted[0], name_s)
+                }
+            }
+            return true
+        },
+        Type_Array => {
+            return field_type_emitted(g, tt.array_type, emitted)
+        },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Unknown => {}
+    }
+    return true
+}
+
+type_deps_ready: @unchecked proc(g: raw_ptr[Generator], t: Type, emitted: raw_ptr[Vec[string]]) -> bool {
+    match tt := t {
+        Type_Custom_Decl => {
+            for i: i32 = 0; i < vec_size(tt.fields); i = i + 1 {
+                f: Field = tt.fields[i]
+                if !field_type_emitted(g, &f.type_name, emitted) {
+                    return false
+                }
+            }
+        },
+        Type_Choice => {
+            for i: i32 = 0; i < vec_size(tt.fields); i = i + 1 {
+                f: Field = tt.fields[i]
+                if !field_type_emitted(g, &f.type_name, emitted) {
+                    return false
+                }
+            }
+        },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return true
+}
+
+ordered_named_types: @unchecked proc(g: raw_ptr[Generator]) -> Vec[Type] {
+    ordered: Vec[Type] = vec_new(Type)
+    emitted: Vec[string] = vec_new(string)
+    total: i32 = 0
+    for i: i32 = 0; i < vec_size(g.types); i = i + 1 {
+        if is_named_decl_type(g.types[i]) {
+            total = total + 1
+        }
+    }
+    for pass: i32 = 0; pass < total + 2 && vec_size(ordered) < total; pass = pass + 1 {
+        progress: bool = false
+        for i: i32 = 0; i < vec_size(g.types); i = i + 1 {
+            t: Type = g.types[i]
+            if !is_named_decl_type(t) {
+                continue
+            }
+            nm: string = named_decl_type_name(t)
+            if type_list_has_name(emitted, nm) {
+                continue
+            }
+            if type_deps_ready(g, t, &emitted) {
+                vec_append(ordered, t)
+                vec_append(emitted, nm)
+                progress = true
+            }
+        }
+        if !progress {
+            break
+        }
+    }
+    // Fallback for cycles/deferred dependencies: keep any remaining declarations.
+    for i: i32 = 0; i < vec_size(g.types); i = i + 1 {
+        t2: Type = g.types[i]
+        if is_named_decl_type(t2) {
+            if !type_list_has_name(emitted, named_decl_type_name(t2)) {
+                vec_append(ordered, t2)
+            }
+        }
+    }
+    return ordered
 }
 
 generate_types: @unchecked proc(g: raw_ptr[Generator]) {
@@ -55,27 +206,28 @@ generate_types: @unchecked proc(g: raw_ptr[Generator]) {
     // TODO: We need to also make it such that it generates types in order so that
     //       declaration order for types doesn't matter
     //       i.e. need to map out dependencies of types ig
-    for i: i32 = 0; i < array_size(g.types); i = i + 1 {
-        new_type: Type = g.types[i];
+    ordered_defs: Vec[Type] = ordered_named_types(g)
+    for i: i32 = 0; i < vec_size(ordered_defs); i = i + 1 {
+        new_type: Type = ordered_defs[i];
         match t := new_type {
             Type_Builtin => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             },
             Type_Pointer => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             },
             Type_Proc => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             },
             Type_Array => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             },
             Type_Dynamic_Array => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             },
             Type_Choice => {
-                if array_size(t.attributes) > 0 {
-                    todo("Need to think more about how attributes work for choice types", #FILE, #LINE);
+                if vec_size(t.attributes) > 0 {
+                    compiler_bug("Need to think more about how attributes work for choice types", #FILE, #LINE);
                 }
                 sb_push_str(g.output, "typedef struct ");
                 struct_name: raw_ptr[Token] = t.name;
@@ -90,8 +242,8 @@ generate_types: @unchecked proc(g: raw_ptr[Generator]) {
                     continue;
                 }
                 // TODO: attributes
-                if array_size(t.attributes) > 0 {
-                    todo("Need to think more about how attributes work for structs", #FILE, #LINE);
+                if vec_size(t.attributes) > 0 {
+                    compiler_bug("Need to think more about how attributes work for structs", #FILE, #LINE);
                 }
                 sb_push_str(g.output, "typedef struct ");
                 struct_name: raw_ptr[Token] = t.name;
@@ -102,35 +254,35 @@ generate_types: @unchecked proc(g: raw_ptr[Generator]) {
                 sb_push_str(g.output, ";\n");
             },
             Type_Custom => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             },
             Type_Unknown => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             }
         }
     }
 
-    for i: i32 = 0; i < array_size(g.types); i = i + 1 {
-        new_type: Type = g.types[i];
+    for i: i32 = 0; i < vec_size(ordered_defs); i = i + 1 {
+        new_type: Type = ordered_defs[i];
         match t := new_type {
             Type_Builtin => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             },
             Type_Pointer => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             },
             Type_Proc => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             },
             Type_Array => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             },
             Type_Dynamic_Array => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             },
             Type_Choice => {
-                if array_size(t.attributes) > 0 {
-                    todo("Need to think more about how attributes work for structs", #FILE, #LINE);
+                if vec_size(t.attributes) > 0 {
+                    compiler_bug("Need to think more about how attributes work for structs", #FILE, #LINE);
                 }
                 sb_push_str(g.output, "struct ");
                 choice_name: raw_ptr[Token] = t.name;
@@ -143,7 +295,7 @@ generate_types: @unchecked proc(g: raw_ptr[Generator]) {
                 output_indentations(g);
                 sb_push_str(g.output, "union {\n");
                 g.indentation_level = g.indentation_level + 1;
-                for i: i32 = 0; i < array_size(t.fields); i = i + 1 {
+                for i: i32 = 0; i < vec_size(t.fields); i = i + 1 {
                     output_indentations(g);
                     field: Field = t.fields[i];
                     c_type: string = get_c_type(field.type_name, false);
@@ -164,8 +316,8 @@ generate_types: @unchecked proc(g: raw_ptr[Generator]) {
                     continue;
                 }
                 // TODO: attributes
-                if array_size(t.attributes) > 0 {
-                    todo("Need to think more about how attributes work for structs", #FILE, #LINE);
+                if vec_size(t.attributes) > 0 {
+                    compiler_bug("Need to think more about how attributes work for structs", #FILE, #LINE);
                 }
                 sb_push_str(g.output, "struct ");
                 struct_name: raw_ptr[Token] = t.name;
@@ -173,7 +325,7 @@ generate_types: @unchecked proc(g: raw_ptr[Generator]) {
                 sb_push_str(g.output, struct_name_str);
                 sb_push_str(g.output, " {\n");
                 g.indentation_level = g.indentation_level + 1;
-                for i: i32 = 0; i < array_size(t.fields); i = i + 1 {
+                for i: i32 = 0; i < vec_size(t.fields); i = i + 1 {
                     output_indentations(g);
                     field: Field = t.fields[i];
                     c_type: string = get_c_type(field.type_name, false);
@@ -187,10 +339,10 @@ generate_types: @unchecked proc(g: raw_ptr[Generator]) {
                 sb_push_str(g.output, "};\n");
             },
             Type_Custom => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             },
             Type_Unknown => {
-                unreachable("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
+                compiler_bug("unexpected type in code generation, only custom types and choice types should be here", #FILE, #LINE);
             }
         }
     }
@@ -209,6 +361,12 @@ write_start: @unchecked proc(g: raw_ptr[Generator]) {
     sb_push_str(g.output, "    unsigned long long data;\n");
     sb_push_str(g.output, "    unsigned long long meta;\n");
     sb_push_str(g.output, "} __lace_access;\n");
+    sb_push_str(g.output, "typedef unsigned long long __lace_arena_handle;\n");
+    sb_push_str(g.output, "typedef struct { unsigned long id; unsigned long generation; } __lace_vec_handle;\n");
+    sb_push_str(g.output, "typedef struct { void* data; unsigned long long length; } __lace_slice;\n");
+    sb_push_str(g.output, "typedef char i8; typedef short i16; typedef int i32; typedef long i64;\n");
+    sb_push_str(g.output, "typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef unsigned long u64;\n");
+    sb_push_str(g.output, "typedef void* void_ptr;\n");
     sb_push_str(g.output, "void _start();\n");
     // TODO: remove once you can make your own structs
     // sb_push_str(g.output, "#define breakpoint(dummy) __asm__(\"int3\")");
@@ -217,18 +375,18 @@ write_start: @unchecked proc(g: raw_ptr[Generator]) {
     generate_types(g);
 
     // generating the headers
-    for i: i32 = 0; i < array_size(g.procs); i = i + 1 {
+    for i: i32 = 0; i < vec_size(g.procs); i = i + 1 {
         procedure: raw_ptr[Proc_Header_Node] = &g.procs[i];
         if procedure.is_generic {
             continue;
         }
         procedure_name: raw_ptr[Token] = procedure.name;
         if strcmp(procedure_name.tok, "main") {
-            sb_sig: String_Builder;
-            sb_call: String_Builder;
-            arg_count: i32 = array_size(procedure.args);
-            sb_push_str(&sb_sig, "void _lace_main(");
-            sb_push_str(&sb_call, "\t_lace_main(");
+            sb_sig: String_Builder = sb_new();
+            sb_call: String_Builder = sb_new();
+            arg_count: i32 = vec_size(procedure.args);
+            sb_push_str(sb_sig, "void _lace_main(");
+            sb_push_str(sb_call, "\t_lace_main(");
             for j: i32 = 0; j < arg_count; j = j + 1 {
                 main_arg: raw_ptr[Variable_Decl_Node] = &procedure.args[j];
                 main_arg_sym: raw_ptr[Token] = main_arg.symbol;
@@ -236,21 +394,21 @@ write_start: @unchecked proc(g: raw_ptr[Generator]) {
                 if strcmp(main_arg_sym.tok, "argv") {
                     main_arg_type = "char**";
                 }
-                sb_push_str(&sb_sig, main_arg_type);
-                sb_push(&sb_sig, ' ');
-                sb_push_str(&sb_sig, main_arg_sym.tok);
-                sb_push_str(&sb_call, main_arg_sym.tok);
+                sb_push_str(sb_sig, main_arg_type);
+                sb_push(sb_sig, ' ');
+                sb_push_str(sb_sig, main_arg_sym.tok);
+                sb_push_str(sb_call, main_arg_sym.tok);
                 if j != arg_count - 1 {
-                    sb_push_str(&sb_sig, ", ");
-                    sb_push_str(&sb_call, ", ");
+                    sb_push_str(sb_sig, ", ");
+                    sb_push_str(sb_call, ", ");
                 }
             }
-            sb_push(&sb_sig, ')');
-            sb_push_str(&sb_call, ");\n");
-            g.main_declaration = sb_to_string(&sb_sig);
+            sb_push(sb_sig, ')');
+            sb_push_str(sb_call, ");\n");
+            g.main_declaration = sb_to_string(sb_sig);
             sb_push_str(g.output, g.main_declaration);
             sb_push_str(g.output, ";\n");
-            cel_main_call = sb_to_string(&sb_call);
+            cel_main_call = sb_to_string(sb_call);
             continue;
         }
         attr_string: string = attributes_to_string(procedure.attributes);
@@ -266,15 +424,15 @@ write_start: @unchecked proc(g: raw_ptr[Generator]) {
         sb_push_str(g.output, procedure_name.tok);
         sb_push(g.output, '(');
         // TODO: args
-        for i: i32 = 0; i < array_size(procedure.args); i = i + 1 {
+        for i: i32 = 0; i < vec_size(procedure.args); i = i + 1 {
             arg: raw_ptr[Variable_Decl_Node] = &procedure.args[i];
             walk_variable_decl(g, arg);
-            if i != array_size(procedure.args) - 1 {
+            if i != vec_size(procedure.args) - 1 {
                 sb_push_str(g.output, ", ");
             }
         }
         if procedure.is_variadic {
-            if array_size(procedure.args) > 0 {
+            if vec_size(procedure.args) > 0 {
                 sb_push_str(g.output, ", ");
             }
             v_choice: raw_ptr[Token] = procedure.variadic_choice_name;
@@ -289,7 +447,7 @@ write_start: @unchecked proc(g: raw_ptr[Generator]) {
     }
 
     // generate all the string_literals
-    for i: i32 = 0; i < array_size(g.strings); i = i + 1 {
+    for i: i32 = 0; i < vec_size(g.strings); i = i + 1 {
         sb_push_str(g.output, "static string ");
         index: string = itostr(i);
         sb_push(g.output, 's');
@@ -300,38 +458,119 @@ write_start: @unchecked proc(g: raw_ptr[Generator]) {
         length_str: string = itostr(str.length);
         sb_push_str(g.output, length_str);
         sb_push_str(g.output, ", (char[");
-        sb_push_str(g.output, length_str);
+        array_size: string = itostr(str.length + 1);
+        sb_push_str(g.output, array_size);
         sb_push_str(g.output, "]){");
         for j: i32 = 0; j < str.length; j = j + 1 {
-            ch: u8 = str.ptr[j];
+            ch: u8 = str[j];
             sb_push_int(g.output, ch);
-            if j < str.length - 1 {
-                sb_push_str(g.output, ", ");
-            }
+            sb_push_str(g.output, ", ");
         }
-        sb_push_str(g.output, "}};\n");
+        sb_push_str(g.output, "0}};\n");
     }
+
+    // Process argument globals are defined with the runtime declarations below.
+    sb_push_str(g.output, "extern int ");
+    sb_push_str(g.output, prelude_symbol(g, "__lace_process_argc"));
+    sb_push_str(g.output, ";\nextern unsigned char** ");
+    sb_push_str(g.output, prelude_symbol(g, "__lace_process_argv"));
+    sb_push_str(g.output, ";\n");
 
     // write the c main
     sb_push_str(g.output, "int main(int argc, char** argv) {\n");
+    sb_push_str(g.output, "\t");
+    sb_push_str(g.output, prelude_symbol(g, "__lace_process_argc"));
+    sb_push_str(g.output, " = argc;\n\t");
+    sb_push_str(g.output, prelude_symbol(g, "__lace_process_argv"));
+    sb_push_str(g.output, " = (unsigned char**)argv;\n");
     sb_push_str(g.output, cel_main_call);
     sb_push_str(g.output, "}\n\n");
     write_runtime(g);
 }
 
-compile: @unchecked proc(out_c: string, out_bin: string) {
-    args_len: i32 = 7;
-    args: [8]raw_ptr[u8] = [ 
-        "cc".ptr, 
-        "-std=c99".ptr,
-        "-fno-builtin".ptr,
-        "-ggdb".ptr,
-        out_c.ptr, 
-        "-o".ptr,
-        out_bin.ptr,
-        0
-    ];
-    res: i32 = run_process("cc", args);
+split_cc_words: proc(text: string) -> Vec[string] {
+    words: Vec[string] = vec_new(string);
+    sb: String_Builder = sb_new();
+    for i: i32 = 0; i < text.length; i = i + 1 {
+        ch: u8 = text[i];
+        if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+            if vec_size(sb.bytes) > 0 {
+                w: string = sb_to_string(sb);
+                vec_append(words, w);
+                sb_clear(sb);
+            }
+        } else {
+            sb_push(sb, ch);
+        }
+    }
+    if vec_size(sb.bytes) > 0 {
+        w2: string = sb_to_string(sb);
+        vec_append(words, w2);
+    }
+    sb_free(sb);
+    return words;
+}
+
+compile: @unchecked proc(out_c: string, out_bin: string, extra_flags: string, mode: i32) -> i32 {
+    cc_env: string = process_getenv_trusted("CC");
+    if cc_env.length == 0 {
+        cc_env = "cc";
+    }
+    cc_words: Vec[string] = split_cc_words(cc_env);
+    prog: string = "cc";
+    cc_args: Vec[string] = vec_new(string);
+    if vec_size(cc_words) > 0 {
+        prog = cc_words[0];
+        for i: i32 = 1; i < vec_size(cc_words); i = i + 1 {
+            vec_append(cc_args, cc_words[i]);
+        }
+    }
+    vec_append(cc_args, "-std=c99");
+    vec_append(cc_args, "-fno-builtin");
+    if mode == 0 {
+        vec_append(cc_args, "-O0");
+        vec_append(cc_args, "-g3");
+    } else if mode == 3 {
+        vec_append(cc_args, "-O3");
+        vec_append(cc_args, "-g0");
+    } else {
+        vec_append(cc_args, "-O2");
+        vec_append(cc_args, "-g");
+    }
+    cflags_env: string = process_getenv_trusted("CFLAGS");
+    if cflags_env.length > 0 {
+        cflags_words: Vec[string] = split_cc_words(cflags_env);
+        for i: i32 = 0; i < vec_size(cflags_words); i = i + 1 {
+            vec_append(cc_args, cflags_words[i]);
+        }
+    }
+    if extra_flags.length > 0 {
+        extra_words: Vec[string] = split_cc_words(extra_flags);
+        for i: i32 = 0; i < vec_size(extra_words); i = i + 1 {
+            vec_append(cc_args, extra_words[i]);
+        }
+    }
+    vec_append(cc_args, out_c);
+    vec_append(cc_args, "-o");
+    vec_append(cc_args, out_bin);
+    return process_run_trusted(prog, cc_args);
+}
+
+expr_is_discard_call: @unchecked proc(e: raw_ptr[Expression]) -> bool {
+    if e == 0 {
+        return false;
+    }
+    match ce := e {
+        Call_Node => { return ce.explicit_discard; },
+        Binary_Node => {},
+        Number_Node => {},
+        Variable_Node => {},
+        String_Literal => {},
+        Unary_Node => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return false;
 }
 
 output_indentations: @unchecked proc(g: raw_ptr[Generator]) {
@@ -341,7 +580,7 @@ output_indentations: @unchecked proc(g: raw_ptr[Generator]) {
 }
 
 // Map an Attribute kind to its C representation.
-get_attribute_string: @unchecked proc(attribute: raw_ptr[Attribute]) -> string {
+get_attribute_string: proc(attribute: Attribute) -> string {
     if attribute.kind == ATTRIBUTE_EXTERN {
         return "extern";
     } else if attribute.kind == ATTRIBUTE_STATIC {
@@ -350,27 +589,28 @@ get_attribute_string: @unchecked proc(attribute: raw_ptr[Attribute]) -> string {
         return "const";
     } else if attribute.kind == ATTRIBUTE_UNCHECKED {
         return "";
+
     } else {
-        unreachable("Unknown attribute supplied here (this should have failed earlier)", #FILE, #LINE);
+        compiler_bug("Unknown attribute supplied here (this should have failed earlier)", #FILE, #LINE);
     }
 }
 
 // Concatenate the C representation of every attribute in `attributes`
 // (e.g. "extern ", "static ", "const ") so it can be prepended to a type.
-attributes_to_string: @unchecked proc(attributes: [+]Attribute) -> string {
-    sb: String_Builder;
-    if attributes != 0 {
-        for i: i32 = 0; i < array_size(attributes); i = i + 1 {
+attributes_to_string: proc(attributes: Vec[Attribute]) -> string {
+    sb: String_Builder = sb_new();
+    if vec_size(attributes) > 0 {
+        for i: i32 = 0; i < vec_size(attributes); i = i + 1 {
             attribute: Attribute = attributes[i];
-            attribute_string: string = get_attribute_string(&attribute);
+            attribute_string: string = get_attribute_string(attribute);
             if attribute_string.length > 0 {
-                sb_push_str(&sb, attribute_string);
-                sb_push(&sb, ' ');
+                sb_push_str(sb, attribute_string);
+                sb_push(sb, ' ');
             }
         }
     }
-    ret: string = sb_to_string(&sb);
-    sb_free(&sb);
+    ret: string = sb_to_string(sb);
+    sb_free(sb);
     return ret;
 }
 
@@ -389,22 +629,168 @@ write_runtime: @unchecked proc(g: raw_ptr[Generator]) {
     sb_push_str(g.output, "    while (v > 0) { buf[n] = (char)('0' + (v % 10)); v = v / 10; n = n + 1; }\n");
     sb_push_str(g.output, "    while (n > 0) { n = n - 1; (void)write(2, (unsigned char*)&buf[n], 1); }\n");
     sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "extern int isatty(int fd);\n");
+    sb_push_str(g.output, "extern unsigned char* getenv(unsigned char* name);\n");
+    sb_push_str(g.output, "static unsigned long __lace_cstr_len(const char* s) {\n");
+    sb_push_str(g.output, "    unsigned long n = 0;\n");
+    sb_push_str(g.output, "    while (s[n] != 0) { n = n + 1; }\n");
+    sb_push_str(g.output, "    return n;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static int __lace_diag_color(void) {\n");
+    sb_push_str(g.output, "    if (!isatty(2)) { return 0; }\n");
+    sb_push_str(g.output, "    unsigned char* env = getenv((unsigned char*)\"NO_COLOR\");\n");
+    sb_push_str(g.output, "    if (env != 0) { return 0; }\n");
+    sb_push_str(g.output, "    return 1;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static unsigned long __lace_uint_digits(unsigned long v) {\n");
+    sb_push_str(g.output, "    unsigned long n = 1;\n");
+    sb_push_str(g.output, "    while (v >= 10) { v = v / 10; n = n + 1; }\n");
+    sb_push_str(g.output, "    return n;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_puts_err_n(const unsigned char* s, unsigned long n) {\n");
+    sb_push_str(g.output, "    if (n > 0 && s != 0) { (void)write(2, (unsigned char*)s, (int)n); }\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_put_uint_err(unsigned long v) {\n");
+    sb_push_str(g.output, "    char buf[24];\n");
+    sb_push_str(g.output, "    unsigned long n = 0;\n");
+    sb_push_str(g.output, "    if (v == 0) { __lace_puts_err_n((const unsigned char*)\"0\", 1); return; }\n");
+    sb_push_str(g.output, "    while (v > 0) { buf[n] = (char)('0' + (v % 10)); v = v / 10; n = n + 1; }\n");
+    sb_push_str(g.output, "    while (n > 0) { n = n - 1; __lace_puts_err_n((const unsigned char*)&buf[n], 1); }\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_print_source_context(const unsigned char* file, unsigned long file_len, unsigned long line) {\n");
+    sb_push_str(g.output, "    if (file == 0 || file_len == 0 || line == 0) { return; }\n");
+    sb_push_str(g.output, "    unsigned char* path = (unsigned char*)malloc(file_len + 1);\n");
+    sb_push_str(g.output, "    if (path == 0) { return; }\n");
+    sb_push_str(g.output, "    memcpy(path, (void*)file, (unsigned int)file_len);\n");
+    sb_push_str(g.output, "    path[file_len] = 0;\n");
+    sb_push_str(g.output, "    int fd = open(path, 0, 0);\n");
+    sb_push_str(g.output, "    free(path);\n");
+    sb_push_str(g.output, "    if (fd < 0) { return; }\n");
+    sb_push_str(g.output, "    unsigned long cap = 4096;\n");
+    sb_push_str(g.output, "    unsigned long len = 0;\n");
+    sb_push_str(g.output, "    unsigned char* buf = (unsigned char*)malloc(cap);\n");
+    sb_push_str(g.output, "    if (buf == 0) { (void)close(fd); return; }\n");
+    sb_push_str(g.output, "    for (;;) {\n");
+    sb_push_str(g.output, "        if (len >= cap) {\n");
+    sb_push_str(g.output, "            unsigned long ncap = cap * 2;\n");
+    sb_push_str(g.output, "            if (ncap > 1048576) { break; }\n");
+    sb_push_str(g.output, "            unsigned char* nbuf = (unsigned char*)realloc(buf, ncap);\n");
+    sb_push_str(g.output, "            if (nbuf == 0) { break; }\n");
+    sb_push_str(g.output, "            buf = nbuf;\n");
+    sb_push_str(g.output, "            cap = ncap;\n");
+    sb_push_str(g.output, "        }\n");
+    sb_push_str(g.output, "        int n = read(fd, buf + len, (unsigned int)(cap - len));\n");
+    sb_push_str(g.output, "        if (n <= 0) { break; }\n");
+    sb_push_str(g.output, "        len = len + (unsigned long)n;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    (void)close(fd);\n");
+    sb_push_str(g.output, "    unsigned long first = 1;\n");
+    sb_push_str(g.output, "    if (line > 2) { first = line - 2; }\n");
+    sb_push_str(g.output, "    unsigned long last = line + 2;\n");
+    sb_push_str(g.output, "    unsigned long gutter = __lace_uint_digits(last);\n");
+    sb_push_str(g.output, "    int color = __lace_diag_color();\n");
+    sb_push_str(g.output, "    unsigned long cur = 1;\n");
+    sb_push_str(g.output, "    unsigned long pos = 0;\n");
+    sb_push_str(g.output, "    while (pos < len) {\n");
+    sb_push_str(g.output, "        unsigned long start = pos;\n");
+    sb_push_str(g.output, "        while (pos < len && buf[pos] != '\\n') { pos = pos + 1; }\n");
+    sb_push_str(g.output, "        unsigned long end = pos;\n");
+    sb_push_str(g.output, "        if (end > start && buf[end - 1] == '\\r') { end = end - 1; }\n");
+    sb_push_str(g.output, "        if (cur >= first && cur <= last) {\n");
+    sb_push_str(g.output, "            unsigned long d = __lace_uint_digits(cur);\n");
+    sb_push_str(g.output, "            unsigned long pad = gutter - d;\n");
+    sb_push_str(g.output, "            for (unsigned long pi = 0; pi < pad; pi = pi + 1) { __lace_puts_err_n((const unsigned char*)\" \", 1); }\n");
+    sb_push_str(g.output, "            if (color && cur == line) { __lace_puts_err_n((const unsigned char*)\"\\x1b[01;31m\", 8); }\n");
+    sb_push_str(g.output, "            __lace_put_uint_err(cur);\n");
+    sb_push_str(g.output, "            if (color && cur == line) { __lace_puts_err_n((const unsigned char*)\"\\x1b[0m\", 4); }\n");
+    sb_push_str(g.output, "            __lace_puts_err_n((const unsigned char*)\" | \", 3);\n");
+    sb_push_str(g.output, "            if (color && cur == line) { __lace_puts_err_n((const unsigned char*)\"\\x1b[31m\", 5); }\n");
+    sb_push_str(g.output, "            __lace_puts_err_n(buf + start, end - start);\n");
+    sb_push_str(g.output, "            if (color && cur == line) { __lace_puts_err_n((const unsigned char*)\"\\x1b[0m\", 4); }\n");
+    sb_push_str(g.output, "            __lace_puts_err_n((const unsigned char*)\"\\n\", 1);\n");
+    sb_push_str(g.output, "        }\n");
+    sb_push_str(g.output, "        if (pos < len && buf[pos] == '\\n') { pos = pos + 1; }\n");
+    sb_push_str(g.output, "        cur = cur + 1;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    free(buf);\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_diagnostic_bytes(const unsigned char* kind, unsigned long kind_len, const unsigned char* msg, unsigned long msg_len, const unsigned char* file, unsigned long file_len, unsigned long line) {\n");
+    sb_push_str(g.output, "    int color = __lace_diag_color();\n");
+    sb_push_str(g.output, "    __lace_puts_err_n((const unsigned char*)\"\\n\", 1);\n");
+    sb_push_str(g.output, "    if (file == 0 || file_len == 0) { __lace_puts_err_n((const unsigned char*)\"<runtime>\", 9); } else { __lace_puts_err_n(file, file_len); }\n");
+    sb_push_str(g.output, "    __lace_puts_err_n((const unsigned char*)\":\", 1);\n");
+    sb_push_str(g.output, "    __lace_put_uint_err(line);\n");
+    sb_push_str(g.output, "    __lace_puts_err_n((const unsigned char*)\":\\n\", 2);\n");
+    sb_push_str(g.output, "    if (color) { __lace_puts_err_n((const unsigned char*)\"\\x1b[01;31m\", 8); }\n");
+    sb_push_str(g.output, "    __lace_puts_err_n((const unsigned char*)\"Runtime error: \", 15);\n");
+    sb_push_str(g.output, "    if (kind != 0 && kind_len > 0) { __lace_puts_err_n(kind, kind_len); }\n");
+    sb_push_str(g.output, "    if (kind != 0 && kind_len > 0 && msg != 0 && msg_len > 0) { __lace_puts_err_n((const unsigned char*)\": \", 2); }\n");
+    sb_push_str(g.output, "    if (msg != 0 && msg_len > 0) { __lace_puts_err_n(msg, msg_len); }\n");
+    sb_push_str(g.output, "    if (color) { __lace_puts_err_n((const unsigned char*)\"\\x1b[0m\", 4); }\n");
+    sb_push_str(g.output, "    __lace_puts_err_n((const unsigned char*)\"\\n\", 1);\n");
+    sb_push_str(g.output, "    __lace_print_source_context(file, file_len, line);\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "void __lace_diagnostic_string(string kind, string msg, string file, unsigned int line) {\n");
+    sb_push_str(g.output, "    __lace_diagnostic_bytes((const unsigned char*)kind.ptr, (unsigned long)kind.length, (const unsigned char*)msg.ptr, (unsigned long)msg.length, (const unsigned char*)file.ptr, (unsigned long)file.length, (unsigned long)line);\n");
+    sb_push_str(g.output, "}\n");
     sb_push_str(g.output, "static void __lace_panic(const char* kind, const char* file, int line) __attribute__((noreturn));\n");
     sb_push_str(g.output, "static void __lace_panic(const char* kind, const char* file, int line) {\n");
-    sb_push_str(g.output, "    __lace_puts_err(\"runtime panic: \");\n");
-    sb_push_str(g.output, "    __lace_puts_err(kind);\n");
-    sb_push_str(g.output, "    __lace_puts_err(\" at \");\n");
-    sb_push_str(g.output, "    __lace_puts_err(file);\n");
-    sb_push_str(g.output, "    __lace_puts_err(\":\");\n");
-    sb_push_str(g.output, "    __lace_put_int_err(line);\n");
-    sb_push_str(g.output, "    __lace_puts_err(\"\\n\");\n");
+    sb_push_str(g.output, "    unsigned long kind_len = kind != 0 ? __lace_cstr_len(kind) : 0;\n");
+    sb_push_str(g.output, "    unsigned long file_len = file != 0 ? __lace_cstr_len(file) : 0;\n");
+    sb_push_str(g.output, "    unsigned long l = 0;\n");
+    sb_push_str(g.output, "    if (line > 0) { l = (unsigned long)line; }\n");
+    sb_push_str(g.output, "    __lace_diagnostic_bytes((const unsigned char*)kind, kind_len, (const unsigned char*)0, 0, (const unsigned char*)file, file_len, l);\n");
     sb_push_str(g.output, "    exit(101);\n");
     sb_push_str(g.output, "    __builtin_unreachable();\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static unsigned long __lace_buf_uint(char* out, unsigned long long v) {\n");
+    sb_push_str(g.output, "    char tmp[24];\n");
+    sb_push_str(g.output, "    unsigned long n = 0;\n");
+    sb_push_str(g.output, "    if (v == 0) { out[0] = '0'; return 1; }\n");
+    sb_push_str(g.output, "    while (v > 0) { tmp[n] = (char)('0' + (v % 10)); v = v / 10; n = n + 1; }\n");
+    sb_push_str(g.output, "    for (unsigned long i = 0; i < n; i = i + 1) { out[i] = tmp[n - 1 - i]; }\n");
+    sb_push_str(g.output, "    return n;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_panic_index(unsigned long long idx, unsigned long long len, const char* file, int line) __attribute__((noreturn));\n");
+    sb_push_str(g.output, "static void __lace_panic_index(unsigned long long idx, unsigned long long len, const char* file, int line) {\n");
+    sb_push_str(g.output, "    char buf[96];\n");
+    sb_push_str(g.output, "    unsigned long pos = 0;\n");
+    sb_push_str(g.output, "    const char* part = \"index \";\n");
+    sb_push_str(g.output, "    while (*part != 0) { buf[pos] = *part; pos = pos + 1; part = part + 1; }\n");
+    sb_push_str(g.output, "    pos = pos + __lace_buf_uint(buf + pos, idx);\n");
+    sb_push_str(g.output, "    part = \" is out of bounds (length \";\n");
+    sb_push_str(g.output, "    while (*part != 0) { buf[pos] = *part; pos = pos + 1; part = part + 1; }\n");
+    sb_push_str(g.output, "    pos = pos + __lace_buf_uint(buf + pos, len);\n");
+    sb_push_str(g.output, "    buf[pos] = ')'; pos = pos + 1;\n");
+    sb_push_str(g.output, "    unsigned long file_len = file != 0 ? __lace_cstr_len(file) : 0;\n");
+    sb_push_str(g.output, "    unsigned long l = 0;\n");
+    sb_push_str(g.output, "    if (line > 0) { l = (unsigned long)line; }\n");
+    sb_push_str(g.output, "    __lace_diagnostic_bytes((const unsigned char*)buf, pos, (const unsigned char*)0, 0, (const unsigned char*)file, file_len, l);\n");
+    sb_push_str(g.output, "    exit(101);\n");
+    sb_push_str(g.output, "    __builtin_unreachable();\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static __lace_slice __lace_slice_make(void* data, unsigned long long total_len, long long start, long long end, unsigned long long elem_size, const char* file, int line) {\n");
+    sb_push_str(g.output, "    if (start < 0 || end < start || (unsigned long long)end > total_len) { __lace_panic(\"slice range out of bounds\", file, line); }\n");
+    sb_push_str(g.output, "    __lace_slice s; s.length = (unsigned long long)(end - start);\n");
+    sb_push_str(g.output, "    if (s.length > 0 && data == 0) { __lace_panic(\"cannot create slice from invalid storage\", file, line); }\n");
+    sb_push_str(g.output, "    s.data = data == 0 ? (void*)0 : (void*)((unsigned char*)data + (unsigned long long)start * elem_size);\n");
+    sb_push_str(g.output, "    return s;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void* __lace_slice_addr(__lace_slice s, unsigned long long index, unsigned long long elem_size, const char* file, int line) {\n");
+    sb_push_str(g.output, "    if (index >= s.length) { __lace_panic_index(index, s.length, file, line); }\n");
+    sb_push_str(g.output, "    if (s.data == 0) { __lace_panic(\"cannot index an invalid slice\", file, line); }\n");
+    sb_push_str(g.output, "    return (void*)((unsigned char*)s.data + index * elem_size);\n");
     sb_push_str(g.output, "}\n");
     sb_push_str(g.output, "#define __LACE_KIND_BORROW 1ULL\n");
     sb_push_str(g.output, "#define __LACE_KIND_HEAP 2ULL\n");
     sb_push_str(g.output, "#define __LACE_KIND_ARENA 3ULL\n");
     sb_push_str(g.output, "#define __LACE_KIND_RAW 4ULL\n");
+    sb_push_str(g.output, "#define __LACE_KIND_POOL 5ULL\n");
+    sb_push_str(g.output, "static int __lace_streq(const char* a, const char* b) {\n");
+    sb_push_str(g.output, "    unsigned long i = 0;\n");
+    sb_push_str(g.output, "    while (a[i] != 0 && b[i] != 0 && a[i] == b[i]) { i = i + 1; }\n");
+    sb_push_str(g.output, "    return a[i] == b[i];\n");
+    sb_push_str(g.output, "}\n");
     sb_push_str(g.output, "static unsigned long long __lace_scope_counter = 0;\n");
     sb_push_str(g.output, "static unsigned char* __lace_scope_active = 0;\n");
     sb_push_str(g.output, "static unsigned long long __lace_scope_cap = 0;\n");
@@ -414,7 +800,7 @@ write_runtime: @unchecked proc(g: raw_ptr[Generator]) {
     sb_push_str(g.output, "        unsigned long long newcap = __lace_scope_cap == 0 ? 64 : __lace_scope_cap * 2;\n");
     sb_push_str(g.output, "        if (newcap <= id) { newcap = id + 16; }\n");
     sb_push_str(g.output, "        unsigned char* p = (unsigned char*)realloc(__lace_scope_active, (unsigned long)newcap);\n");
-    sb_push_str(g.output, "        if (p == 0) { __lace_panic(\"allocation failed\", \"<runtime>\", 0); }\n");
+    sb_push_str(g.output, "        if (p == 0) { __lace_panic(\"memory allocation failed\", \"<runtime>\", 0); }\n");
     sb_push_str(g.output, "        memset(p + __lace_scope_cap, 0, (unsigned long)(newcap - __lace_scope_cap));\n");
     sb_push_str(g.output, "        __lace_scope_active = p;\n");
     sb_push_str(g.output, "        __lace_scope_cap = newcap;\n");
@@ -434,6 +820,7 @@ write_runtime: @unchecked proc(g: raw_ptr[Generator]) {
     sb_push_str(g.output, "    unsigned long long generation;\n");
     sb_push_str(g.output, "    unsigned long long owner;\n");
     sb_push_str(g.output, "    unsigned long long next_free;\n");
+    sb_push_str(g.output, "    unsigned char active;\n");
     sb_push_str(g.output, "} __Lace_Slot;\n");
     sb_push_str(g.output, "static __Lace_Slot* __lace_slots = 0;\n");
     sb_push_str(g.output, "static unsigned long long __lace_slot_count = 0;\n");
@@ -444,103 +831,489 @@ write_runtime: @unchecked proc(g: raw_ptr[Generator]) {
     sb_push_str(g.output, "    unsigned long long count;\n");
     sb_push_str(g.output, "    unsigned long long cap;\n");
     sb_push_str(g.output, "    unsigned char active;\n");
+    sb_push_str(g.output, "    unsigned long long depth;\n");
+    sb_push_str(g.output, "    unsigned long long* vecs;\n");
+    sb_push_str(g.output, "    unsigned long long vec_count;\n");
+    sb_push_str(g.output, "    unsigned long long vec_cap;\n");
+    sb_push_str(g.output, "    unsigned long long* strs;\n");
+    sb_push_str(g.output, "    unsigned long long str_count;\n");
+    sb_push_str(g.output, "    unsigned long long str_cap;\n");
     sb_push_str(g.output, "} __Lace_Arena;\n");
     sb_push_str(g.output, "static __Lace_Arena* __lace_arenas = 0;\n");
     sb_push_str(g.output, "static unsigned long long __lace_arena_count = 0;\n");
     sb_push_str(g.output, "static unsigned long long __lace_arena_cap = 0;\n");
-    sb_push_str(g.output, "static unsigned long long __lace_current_arena = 0;\n");
-    sb_push_str(g.output, "static unsigned long long __lace_arena_enter(void) {\n");
-    sb_push_str(g.output, "    unsigned long long id = __lace_arena_count + 1;\n");
-    sb_push_str(g.output, "    if (id >= __lace_arena_cap) {\n");
-    sb_push_str(g.output, "        unsigned long long newcap = __lace_arena_cap == 0 ? 16 : __lace_arena_cap * 2;\n");
-    sb_push_str(g.output, "        if (newcap <= id) { newcap = id + 8; }\n");
-    sb_push_str(g.output, "        __Lace_Arena* na = (__Lace_Arena*)realloc(__lace_arenas, (unsigned long)(newcap * sizeof(__Lace_Arena)));\n");
-    sb_push_str(g.output, "        if (na == 0) { __lace_panic(\"allocation failed\", \"<runtime>\", 0); }\n");
-    sb_push_str(g.output, "        memset(na + __lace_arena_cap, 0, (unsigned long)((newcap - __lace_arena_cap) * sizeof(__Lace_Arena)));\n");
-    sb_push_str(g.output, "        __lace_arenas = na;\n");
-    sb_push_str(g.output, "        __lace_arena_cap = newcap;\n");
-    sb_push_str(g.output, "    }\n");
-    sb_push_str(g.output, "    __lace_arena_count = id;\n");
-    sb_push_str(g.output, "    __lace_arenas[id].slots = 0;\n");
-    sb_push_str(g.output, "    __lace_arenas[id].count = 0;\n");
-    sb_push_str(g.output, "    __lace_arenas[id].cap = 0;\n");
-    sb_push_str(g.output, "    __lace_arenas[id].active = 1;\n");
-    sb_push_str(g.output, "    __lace_current_arena = id;\n");
-    sb_push_str(g.output, "    return id;\n");
-    sb_push_str(g.output, "}\n");
-    sb_push_str(g.output, "static void __lace_arena_exit(unsigned long long id, unsigned long long prev) {\n");
-    sb_push_str(g.output, "    if (id == 0 || id > __lace_arena_count || !__lace_arenas[id].active) {\n");
-    sb_push_str(g.output, "        __lace_panic(\"invalid arena release\", \"<runtime>\", 0);\n");
-    sb_push_str(g.output, "    }\n");
-    sb_push_str(g.output, "    __Lace_Arena* a = &__lace_arenas[id];\n");
-    sb_push_str(g.output, "    for (unsigned long long i = 0; i < a->count; i++) {\n");
-    sb_push_str(g.output, "        unsigned long long idx = a->slots[i];\n");
-    sb_push_str(g.output, "        if (idx > 0 && idx <= __lace_slot_count && __lace_slots[idx].owner == id) {\n");
-    sb_push_str(g.output, "            if (__lace_slots[idx].payload != 0) { free(__lace_slots[idx].payload); }\n");
-    sb_push_str(g.output, "            __lace_slots[idx].payload = 0;\n");
-    sb_push_str(g.output, "            __lace_slots[idx].generation = __lace_slots[idx].generation + 1;\n");
-    sb_push_str(g.output, "            __lace_slots[idx].next_free = __lace_free_head;\n");
-    sb_push_str(g.output, "            __lace_free_head = idx;\n");
-    sb_push_str(g.output, "        }\n");
-    sb_push_str(g.output, "    }\n");
-    sb_push_str(g.output, "    free(a->slots);\n");
-    sb_push_str(g.output, "    a->slots = 0;\n");
-    sb_push_str(g.output, "    a->count = 0;\n");
-    sb_push_str(g.output, "    a->cap = 0;\n");
-    sb_push_str(g.output, "    a->active = 0;\n");
-    sb_push_str(g.output, "    __lace_current_arena = prev;\n");
-    sb_push_str(g.output, "}\n");
-    sb_push_str(g.output, "static __lace_access __lace_heap_new(unsigned long long size, const char* file, int line) {\n");
+    sb_push_str(g.output, "typedef struct {\n");
+    sb_push_str(g.output, "    unsigned long long* slots;\n");
+    sb_push_str(g.output, "    unsigned long long count;\n");
+    sb_push_str(g.output, "    unsigned long long cap;\n");
+    sb_push_str(g.output, "    unsigned long long* free_slots;\n");
+    sb_push_str(g.output, "    unsigned long long free_count;\n");
+    sb_push_str(g.output, "    unsigned long long free_cap;\n");
+    sb_push_str(g.output, "    unsigned long long elem_size;\n");
+    sb_push_str(g.output, "    const char* elem_type;\n");
+    sb_push_str(g.output, "    unsigned char active;\n");
+    sb_push_str(g.output, "    unsigned long long depth;\n");
+    sb_push_str(g.output, "} __Lace_Pool;\n");
+    sb_push_str(g.output, "static __Lace_Pool* __lace_pools = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_pool_count = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_pool_cap = 0;\n");
+    sb_push_str(g.output, "typedef struct {\n");
+    sb_push_str(g.output, "    int kind;\n");
+    sb_push_str(g.output, "    unsigned long long id;\n");
+    sb_push_str(g.output, "    const char* type_name;\n");
+    sb_push_str(g.output, "} __Lace_Alloc_Ctx;\n");
+    sb_push_str(g.output, "static __Lace_Alloc_Ctx* __lace_ctx = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_ctx_count = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_ctx_cap = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_slot_take(const char* file, int line) {\n");
     sb_push_str(g.output, "    unsigned long long idx = 0;\n");
     sb_push_str(g.output, "    if (__lace_free_head != 0) {\n");
     sb_push_str(g.output, "        idx = __lace_free_head;\n");
     sb_push_str(g.output, "        __lace_free_head = __lace_slots[idx].next_free;\n");
-    sb_push_str(g.output, "        __lace_slots[idx].next_free = 0;\n");
     sb_push_str(g.output, "    } else {\n");
     sb_push_str(g.output, "        idx = __lace_slot_count + 1;\n");
     sb_push_str(g.output, "        if (idx >= __lace_slot_cap) {\n");
     sb_push_str(g.output, "            unsigned long long newcap = __lace_slot_cap == 0 ? 64 : __lace_slot_cap * 2;\n");
     sb_push_str(g.output, "            if (newcap <= idx) { newcap = idx + 16; }\n");
     sb_push_str(g.output, "            __Lace_Slot* ns = (__Lace_Slot*)realloc(__lace_slots, (unsigned long)(newcap * sizeof(__Lace_Slot)));\n");
-    sb_push_str(g.output, "            if (ns == 0) { __lace_panic(\"allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "            if (ns == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
     sb_push_str(g.output, "            memset(ns + __lace_slot_cap, 0, (unsigned long)((newcap - __lace_slot_cap) * sizeof(__Lace_Slot)));\n");
     sb_push_str(g.output, "            __lace_slots = ns;\n");
     sb_push_str(g.output, "            __lace_slot_cap = newcap;\n");
-    sb_push_str(g.output, "            __lace_slots[idx].generation = 1;\n");
     sb_push_str(g.output, "        }\n");
     sb_push_str(g.output, "        __lace_slot_count = idx;\n");
+    sb_push_str(g.output, "        __lace_slots[idx].generation = 1;\n");
     sb_push_str(g.output, "    }\n");
-    sb_push_str(g.output, "    void* payload = calloc(1, (unsigned long)size);\n");
-    sb_push_str(g.output, "    if (payload == 0) { __lace_panic(\"allocation failed\", file, line); }\n");
-    sb_push_str(g.output, "    __lace_slots[idx].payload = payload;\n");
-    sb_push_str(g.output, "    unsigned long long owner = 0;\n");
-    sb_push_str(g.output, "    unsigned long long kind = __LACE_KIND_HEAP;\n");
-    sb_push_str(g.output, "    if (__lace_current_arena != 0 && __lace_current_arena <= __lace_arena_count && __lace_arenas[__lace_current_arena].active) {\n");
-    sb_push_str(g.output, "        owner = __lace_current_arena;\n");
-    sb_push_str(g.output, "        kind = __LACE_KIND_ARENA;\n");
-    sb_push_str(g.output, "        __Lace_Arena* ar = &__lace_arenas[owner];\n");
-    sb_push_str(g.output, "        if (ar->count >= ar->cap) {\n");
-    sb_push_str(g.output, "            unsigned long long newcap = ar->cap == 0 ? 16 : ar->cap * 2;\n");
-    sb_push_str(g.output, "            if (newcap <= ar->count) { newcap = ar->count + 8; }\n");
-    sb_push_str(g.output, "            unsigned long long* ns = (unsigned long long*)realloc(ar->slots, (unsigned long)(newcap * sizeof(unsigned long long)));\n");
-    sb_push_str(g.output, "            if (ns == 0) { __lace_panic(\"allocation failed\", file, line); }\n");
-    sb_push_str(g.output, "            ar->slots = ns;\n");
-    sb_push_str(g.output, "            ar->cap = newcap;\n");
-    sb_push_str(g.output, "        }\n");
-    sb_push_str(g.output, "        ar->slots[ar->count] = idx;\n");
-    sb_push_str(g.output, "        ar->count = ar->count + 1;\n");
-    sb_push_str(g.output, "    }\n");
-    sb_push_str(g.output, "    __lace_slots[idx].owner = owner;\n");
-    sb_push_str(g.output, "    unsigned long long gen = __lace_slots[idx].generation;\n");
-    sb_push_str(g.output, "    __lace_access h;\n");
-    sb_push_str(g.output, "    h.data = idx;\n");
-    sb_push_str(g.output, "    h.meta = kind | (gen << 3);\n");
-    sb_push_str(g.output, "    return h;\n");
+    sb_push_str(g.output, "    __lace_slots[idx].payload = 0;\n");
+    sb_push_str(g.output, "    __lace_slots[idx].owner = 0;\n");
+    sb_push_str(g.output, "    __lace_slots[idx].next_free = 0;\n");
+    sb_push_str(g.output, "    __lace_slots[idx].active = 0;\n");
+    sb_push_str(g.output, "    return idx;\n");
     sb_push_str(g.output, "}\n");
-    sb_push_str(g.output, "static void* __lace_heap_payload_for_init(__lace_access h) {\n");
+    sb_push_str(g.output, "static void __lace_arena_append_slot(unsigned long long id, unsigned long long idx, const char* file, int line) {\n");
+    sb_push_str(g.output, "    __Lace_Arena* a = &__lace_arenas[id];\n");
+    sb_push_str(g.output, "    if (a->count >= a->cap) {\n");
+    sb_push_str(g.output, "        unsigned long long newcap = a->cap == 0 ? 16 : a->cap * 2;\n");
+    sb_push_str(g.output, "        if (newcap <= a->count) { newcap = a->count + 8; }\n");
+    sb_push_str(g.output, "        unsigned long long* ns = (unsigned long long*)realloc(a->slots, (unsigned long)(newcap * sizeof(unsigned long long)));\n");
+    sb_push_str(g.output, "        if (ns == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "        a->slots = ns;\n");
+    sb_push_str(g.output, "        a->cap = newcap;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    a->slots[a->count] = idx;\n");
+    sb_push_str(g.output, "    a->count = a->count + 1;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_pool_append_slot(unsigned long long id, unsigned long long idx, const char* file, int line) {\n");
+    sb_push_str(g.output, "    __Lace_Pool* p = &__lace_pools[id];\n");
+    sb_push_str(g.output, "    if (p->count >= p->cap) {\n");
+    sb_push_str(g.output, "        unsigned long long newcap = p->cap == 0 ? 16 : p->cap * 2;\n");
+    sb_push_str(g.output, "        if (newcap <= p->count) { newcap = p->count + 8; }\n");
+    sb_push_str(g.output, "        unsigned long long* ns = (unsigned long long*)realloc(p->slots, (unsigned long)(newcap * sizeof(unsigned long long)));\n");
+    sb_push_str(g.output, "        if (ns == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "        p->slots = ns;\n");
+    sb_push_str(g.output, "        p->cap = newcap;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    p->slots[p->count] = idx;\n");
+    sb_push_str(g.output, "    p->count = p->count + 1;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_pool_push_free(unsigned long long id, unsigned long long idx, const char* file, int line) {\n");
+    sb_push_str(g.output, "    __Lace_Pool* p = &__lace_pools[id];\n");
+    sb_push_str(g.output, "    if (p->free_count >= p->free_cap) {\n");
+    sb_push_str(g.output, "        unsigned long long newcap = p->free_cap == 0 ? 16 : p->free_cap * 2;\n");
+    sb_push_str(g.output, "        if (newcap <= p->free_count) { newcap = p->free_count + 8; }\n");
+    sb_push_str(g.output, "        unsigned long long* ns = (unsigned long long*)realloc(p->free_slots, (unsigned long)(newcap * sizeof(unsigned long long)));\n");
+    sb_push_str(g.output, "        if (ns == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "        p->free_slots = ns;\n");
+    sb_push_str(g.output, "        p->free_cap = newcap;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    p->free_slots[p->free_count] = idx;\n");
+    sb_push_str(g.output, "    p->free_count = p->free_count + 1;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static __lace_arena_handle __lace_arena_new(const char* file, int line) {\n");
+    sb_push_str(g.output, "    unsigned long long id = __lace_arena_count + 1;\n");
+    sb_push_str(g.output, "    if (id >= __lace_arena_cap) {\n");
+    sb_push_str(g.output, "        unsigned long long newcap = __lace_arena_cap == 0 ? 16 : __lace_arena_cap * 2;\n");
+    sb_push_str(g.output, "        if (newcap <= id) { newcap = id + 8; }\n");
+    sb_push_str(g.output, "        __Lace_Arena* na = (__Lace_Arena*)realloc(__lace_arenas, (unsigned long)(newcap * sizeof(__Lace_Arena)));\n");
+    sb_push_str(g.output, "        if (na == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "        memset(na + __lace_arena_cap, 0, (unsigned long)((newcap - __lace_arena_cap) * sizeof(__Lace_Arena)));\n");
+    sb_push_str(g.output, "        __lace_arenas = na;\n");
+    sb_push_str(g.output, "        __lace_arena_cap = newcap;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    __lace_arena_count = id;\n");
+    sb_push_str(g.output, "    __Lace_Arena* a = &__lace_arenas[id];\n");
+    sb_push_str(g.output, "    a->slots = 0; a->count = 0; a->cap = 0; a->active = 1; a->depth = 0;\n");
+    sb_push_str(g.output, "    return id;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static unsigned long long __lace_pool_new(unsigned long long elem_size, const char* tag, const char* file, int line) {\n");
+    sb_push_str(g.output, "    unsigned long long id = __lace_pool_count + 1;\n");
+    sb_push_str(g.output, "    if (id >= __lace_pool_cap) {\n");
+    sb_push_str(g.output, "        unsigned long long newcap = __lace_pool_cap == 0 ? 16 : __lace_pool_cap * 2;\n");
+    sb_push_str(g.output, "        if (newcap <= id) { newcap = id + 8; }\n");
+    sb_push_str(g.output, "        __Lace_Pool* np = (__Lace_Pool*)realloc(__lace_pools, (unsigned long)(newcap * sizeof(__Lace_Pool)));\n");
+    sb_push_str(g.output, "        if (np == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "        memset(np + __lace_pool_cap, 0, (unsigned long)((newcap - __lace_pool_cap) * sizeof(__Lace_Pool)));\n");
+    sb_push_str(g.output, "        __lace_pools = np;\n");
+    sb_push_str(g.output, "        __lace_pool_cap = newcap;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    __lace_pool_count = id;\n");
+    sb_push_str(g.output, "    __Lace_Pool* p = &__lace_pools[id];\n");
+    sb_push_str(g.output, "    p->slots = 0; p->count = 0; p->cap = 0;\n");
+    sb_push_str(g.output, "    p->free_slots = 0; p->free_count = 0; p->free_cap = 0;\n");
+    sb_push_str(g.output, "    p->elem_size = elem_size; p->elem_type = tag; p->active = 1; p->depth = 0;\n");
+    sb_push_str(g.output, "    return id;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_ctx_push_arena(unsigned long long id, const char* file, int line) {\n");
+    sb_push_str(g.output, "    if (id == 0 || id > __lace_arena_count || !__lace_arenas[id].active) { __lace_panic(\"arena has already been released\", file, line); }\n");
+    sb_push_str(g.output, "    __lace_arenas[id].depth = __lace_arenas[id].depth + 1;\n");
+    sb_push_str(g.output, "    if (__lace_ctx_count >= __lace_ctx_cap) {\n");
+    sb_push_str(g.output, "        unsigned long long newcap = __lace_ctx_cap == 0 ? 16 : __lace_ctx_cap * 2;\n");
+    sb_push_str(g.output, "        if (newcap <= __lace_ctx_count) { newcap = __lace_ctx_count + 8; }\n");
+    sb_push_str(g.output, "        __Lace_Alloc_Ctx* nc = (__Lace_Alloc_Ctx*)realloc(__lace_ctx, (unsigned long)(newcap * sizeof(__Lace_Alloc_Ctx)));\n");
+    sb_push_str(g.output, "        if (nc == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "        __lace_ctx = nc; __lace_ctx_cap = newcap;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    __lace_ctx[__lace_ctx_count].kind = 1;\n");
+    sb_push_str(g.output, "    __lace_ctx[__lace_ctx_count].id = id;\n");
+    sb_push_str(g.output, "    __lace_ctx[__lace_ctx_count].type_name = 0;\n");
+    sb_push_str(g.output, "    __lace_ctx_count = __lace_ctx_count + 1;\n");
+    sb_push_str(g.output, "    ");
+    sb_push_str(g.output, prelude_symbol(g, "lace_vec_arena_enter"));
+    sb_push_str(g.output, "(id);\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_ctx_push_pool(unsigned long long id, const char* file, int line) {\n");
+    sb_push_str(g.output, "    if (id == 0 || id > __lace_pool_count || !__lace_pools[id].active) { __lace_panic(\"pool has already been released\", file, line); }\n");
+    sb_push_str(g.output, "    __lace_pools[id].depth = __lace_pools[id].depth + 1;\n");
+    sb_push_str(g.output, "    if (__lace_ctx_count >= __lace_ctx_cap) {\n");
+    sb_push_str(g.output, "        unsigned long long newcap = __lace_ctx_cap == 0 ? 16 : __lace_ctx_cap * 2;\n");
+    sb_push_str(g.output, "        if (newcap <= __lace_ctx_count) { newcap = __lace_ctx_count + 8; }\n");
+    sb_push_str(g.output, "        __Lace_Alloc_Ctx* nc = (__Lace_Alloc_Ctx*)realloc(__lace_ctx, (unsigned long)(newcap * sizeof(__Lace_Alloc_Ctx)));\n");
+    sb_push_str(g.output, "        if (nc == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "        __lace_ctx = nc; __lace_ctx_cap = newcap;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    __lace_ctx[__lace_ctx_count].kind = 2;\n");
+    sb_push_str(g.output, "    __lace_ctx[__lace_ctx_count].id = id;\n");
+    sb_push_str(g.output, "    __lace_ctx[__lace_ctx_count].type_name = __lace_pools[id].elem_type;\n");
+    sb_push_str(g.output, "    __lace_ctx_count = __lace_ctx_count + 1;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_ctx_pop(const char* file, int line) {\n");
+    sb_push_str(g.output, "    if (__lace_ctx_count == 0) { __lace_panic(\"internal allocation context underflow\", file, line); }\n");
+    sb_push_str(g.output, "    __lace_ctx_count = __lace_ctx_count - 1;\n");
+    sb_push_str(g.output, "    __Lace_Alloc_Ctx e = __lace_ctx[__lace_ctx_count];\n");
+    sb_push_str(g.output, "    if (e.kind == 1) {\n");
+    sb_push_str(g.output, "        if (e.id <= __lace_arena_count && __lace_arenas[e.id].depth > 0) { __lace_arenas[e.id].depth = __lace_arenas[e.id].depth - 1; }\n");
+    sb_push_str(g.output, "        ");
+    sb_push_str(g.output, prelude_symbol(g, "lace_vec_arena_leave"));
+    sb_push_str(g.output, "();\n");
+    sb_push_str(g.output, "    } else if (e.kind == 2) {\n");
+    sb_push_str(g.output, "        if (e.id <= __lace_pool_count && __lace_pools[e.id].depth > 0) { __lace_pools[e.id].depth = __lace_pools[e.id].depth - 1; }\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static unsigned long long __lace_ctx_owner_arena(void) {\n");
+    sb_push_str(g.output, "    for (long long i = (long long)__lace_ctx_count - 1; i >= 0; i = i - 1) {\n");
+    sb_push_str(g.output, "        __Lace_Alloc_Ctx e = __lace_ctx[i];\n");
+    sb_push_str(g.output, "        if (e.kind == 1) {\n");
+    sb_push_str(g.output, "            if (e.id != 0 && e.id <= __lace_arena_count && __lace_arenas[e.id].active) {\n");
+    sb_push_str(g.output, "                return e.id;\n");
+    sb_push_str(g.output, "            }\n");
+    sb_push_str(g.output, "        }\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    return 0;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static int __lace_ctx_find_alloc(const char* tag, unsigned long long* out_id, int* out_kind) {\n");
+    sb_push_str(g.output, "    for (int i = (int)__lace_ctx_count - 1; i >= 0; i = i - 1) {\n");
+    sb_push_str(g.output, "        __Lace_Alloc_Ctx e = __lace_ctx[i];\n");
+    sb_push_str(g.output, "        if (e.kind == 2) {\n");
+    sb_push_str(g.output, "            if (__lace_streq(e.type_name, tag)) { out_id[0] = e.id; out_kind[0] = 2; return 1; }\n");
+    sb_push_str(g.output, "        } else if (e.kind == 1) {\n");
+    sb_push_str(g.output, "            out_id[0] = e.id; out_kind[0] = 1; return 1;\n");
+    sb_push_str(g.output, "        }\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    return 0;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static __lace_access __lace_arena_obj_alloc(unsigned long long id, unsigned long long size, const char* file, int line) {\n");
+    sb_push_str(g.output, "    if (id == 0 || id > __lace_arena_count || !__lace_arenas[id].active) { __lace_panic(\"arena has already been released\", file, line); }\n");
+    sb_push_str(g.output, "    unsigned long long idx = __lace_slot_take(file, line);\n");
+    sb_push_str(g.output, "    void* payload = calloc(1, (unsigned long)size);\n");
+    sb_push_str(g.output, "    if (payload == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "    __lace_slots[idx].payload = payload;\n");
+    sb_push_str(g.output, "    __lace_slots[idx].owner = id;\n");
+    sb_push_str(g.output, "    __lace_slots[idx].active = 1;\n");
+    sb_push_str(g.output, "    __lace_arena_append_slot(id, idx, file, line);\n");
+    sb_push_str(g.output, "    unsigned long long gen = __lace_slots[idx].generation;\n");
+    sb_push_str(g.output, "    __lace_access h; h.data = idx; h.meta = __LACE_KIND_ARENA | (gen << 3); return h;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static __lace_access __lace_pool_obj_alloc(unsigned long long id, unsigned long long size, const char* file, int line) {\n");
+    sb_push_str(g.output, "    if (id == 0 || id > __lace_pool_count || !__lace_pools[id].active) { __lace_panic(\"pool has already been released\", file, line); }\n");
+    sb_push_str(g.output, "    __Lace_Pool* p = &__lace_pools[id];\n");
+    sb_push_str(g.output, "    unsigned long long idx = 0;\n");
+    sb_push_str(g.output, "    if (p->free_count > 0) {\n");
+    sb_push_str(g.output, "        p->free_count = p->free_count - 1;\n");
+    sb_push_str(g.output, "        idx = p->free_slots[p->free_count];\n");
+    sb_push_str(g.output, "    } else {\n");
+    sb_push_str(g.output, "        idx = __lace_slot_take(file, line);\n");
+    sb_push_str(g.output, "        void* payload = calloc(1, (unsigned long)size);\n");
+    sb_push_str(g.output, "        if (payload == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "        __lace_slots[idx].payload = payload;\n");
+    sb_push_str(g.output, "        __lace_pool_append_slot(id, idx, file, line);\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    __lace_slots[idx].owner = id;\n");
+    sb_push_str(g.output, "    __lace_slots[idx].active = 1;\n");
+    sb_push_str(g.output, "    unsigned long long gen = __lace_slots[idx].generation;\n");
+    sb_push_str(g.output, "    __lace_access h; h.data = idx; h.meta = __LACE_KIND_POOL | (gen << 3); return h;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static __lace_access __lace_heap_obj_alloc(unsigned long long size, const char* file, int line) {\n");
+    sb_push_str(g.output, "    unsigned long long idx = __lace_slot_take(file, line);\n");
+    sb_push_str(g.output, "    void* payload = calloc(1, (unsigned long)size);\n");
+    sb_push_str(g.output, "    if (payload == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "    __lace_slots[idx].payload = payload;\n");
+    sb_push_str(g.output, "    __lace_slots[idx].owner = 0;\n");
+    sb_push_str(g.output, "    __lace_slots[idx].active = 1;\n");
+    sb_push_str(g.output, "    unsigned long long gen = __lace_slots[idx].generation;\n");
+    sb_push_str(g.output, "    __lace_access h; h.data = idx; h.meta = __LACE_KIND_HEAP | (gen << 3); return h;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static __lace_access __lace_alloc_new(unsigned long long size, const char* tag, const char* file, int line) {\n");
+    sb_push_str(g.output, "    unsigned long long id = 0;\n");
+    sb_push_str(g.output, "    int kind = 0;\n");
+    sb_push_str(g.output, "    if (__lace_ctx_find_alloc(tag, &id, &kind)) {\n");
+    sb_push_str(g.output, "        if (kind == 2) { return __lace_pool_obj_alloc(id, size, file, line); }\n");
+    sb_push_str(g.output, "        return __lace_arena_obj_alloc(id, size, file, line);\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    return __lace_heap_obj_alloc(size, file, line);\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void* __lace_alloc_payload_for_init(__lace_access h) {\n");
     sb_push_str(g.output, "    unsigned long long idx = h.data;\n");
     sb_push_str(g.output, "    if (idx == 0 || idx > __lace_slot_count) { return 0; }\n");
     sb_push_str(g.output, "    return __lace_slots[idx].payload;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "typedef struct {\n");
+    sb_push_str(g.output, "    unsigned char* data;\n");
+    sb_push_str(g.output, "    unsigned long long length;\n");
+    sb_push_str(g.output, "    unsigned long long generation;\n");
+    sb_push_str(g.output, "    unsigned long long owner;\n");
+    sb_push_str(g.output, "    unsigned char active;\n");
+    sb_push_str(g.output, "    unsigned long long next_free;\n");
+    sb_push_str(g.output, "} __Lace_StringDesc;\n");
+    sb_push_str(g.output, "static __Lace_StringDesc* __lace_strs = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_str_count = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_str_cap = 0;\n");
+    sb_push_str(g.output, "static unsigned long long __lace_str_free_head = 0;\n");
+    sb_push_str(g.output, "static void __lace_str_push_free(unsigned long long idx) {\n");
+    sb_push_str(g.output, "    __lace_strs[idx].data = 0;\n");
+    sb_push_str(g.output, "    __lace_strs[idx].length = 0;\n");
+    sb_push_str(g.output, "    __lace_strs[idx].owner = 0;\n");
+    sb_push_str(g.output, "    __lace_strs[idx].active = 0;\n");
+    sb_push_str(g.output, "    __lace_strs[idx].next_free = __lace_str_free_head;\n");
+    sb_push_str(g.output, "    __lace_str_free_head = idx;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static unsigned long long __lace_str_take(const char* file, int line) {\n");
+    sb_push_str(g.output, "    unsigned long long idx = 0;\n");
+    sb_push_str(g.output, "    if (__lace_str_free_head != 0) {\n");
+    sb_push_str(g.output, "        idx = __lace_str_free_head;\n");
+    sb_push_str(g.output, "        __lace_str_free_head = __lace_strs[idx].next_free;\n");
+    sb_push_str(g.output, "        __lace_strs[idx].next_free = 0;\n");
+    sb_push_str(g.output, "    } else {\n");
+    sb_push_str(g.output, "        idx = __lace_str_count + 1;\n");
+    sb_push_str(g.output, "        if (idx >= __lace_str_cap) {\n");
+    sb_push_str(g.output, "            unsigned long long newcap = __lace_str_cap == 0 ? 32 : __lace_str_cap * 2;\n");
+    sb_push_str(g.output, "            if (newcap <= idx) { newcap = idx + 16; }\n");
+    sb_push_str(g.output, "            __Lace_StringDesc* ns = (__Lace_StringDesc*)realloc(__lace_strs, (unsigned long)(newcap * sizeof(__Lace_StringDesc)));\n");
+    sb_push_str(g.output, "            if (ns == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "            memset(ns + __lace_str_cap, 0, (unsigned long)((newcap - __lace_str_cap) * sizeof(__Lace_StringDesc)));\n");
+    sb_push_str(g.output, "            __lace_strs = ns;\n");
+    sb_push_str(g.output, "            __lace_str_cap = newcap;\n");
+    sb_push_str(g.output, "        }\n");
+    sb_push_str(g.output, "        __lace_str_count = idx;\n");
+    sb_push_str(g.output, "        __lace_strs[idx].generation = 1;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    __lace_strs[idx].data = 0;\n");
+    sb_push_str(g.output, "    __lace_strs[idx].length = 0;\n");
+    sb_push_str(g.output, "    __lace_strs[idx].owner = 0;\n");
+    sb_push_str(g.output, "    __lace_strs[idx].active = 0;\n");
+    sb_push_str(g.output, "    __lace_strs[idx].next_free = 0;\n");
+    sb_push_str(g.output, "    return idx;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_arena_append_string(unsigned long long id, unsigned long long sid, const char* file, int line) {\n");
+    sb_push_str(g.output, "    __Lace_Arena* a = &__lace_arenas[id];\n");
+    sb_push_str(g.output, "    if (a->str_count >= a->str_cap) {\n");
+    sb_push_str(g.output, "        unsigned long long newcap = a->str_cap == 0 ? 16 : a->str_cap * 2;\n");
+    sb_push_str(g.output, "        if (newcap <= a->str_count) { newcap = a->str_count + 8; }\n");
+    sb_push_str(g.output, "        unsigned long long* ns = (unsigned long long*)realloc(a->strs, (unsigned long)(newcap * sizeof(unsigned long long)));\n");
+    sb_push_str(g.output, "        if (ns == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "        a->strs = ns;\n");
+    sb_push_str(g.output, "        a->str_cap = newcap;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    a->strs[a->str_count] = sid;\n");
+    sb_push_str(g.output, "    a->str_count = a->str_count + 1;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static __Lace_StringDesc* __lace_string_resolve(string s, const char* file, int line) {\n");
+    sb_push_str(g.output, "    if (s.id == 0) { return 0; }\n");
+    sb_push_str(g.output, "    if (s.id > __lace_str_count || s.generation == 0) {\n");
+    sb_push_str(g.output, "        __lace_panic(\"cannot access string: it has already been released or is stale\", file, line);\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    __Lace_StringDesc* d = &__lace_strs[s.id];\n");
+    sb_push_str(g.output, "    if (!d->active || d->generation != s.generation) {\n");
+    sb_push_str(g.output, "        __lace_panic(\"cannot access string: it has already been released or is stale\", file, line);\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    if (d->owner != 0) {\n");
+    sb_push_str(g.output, "        if (d->owner > __lace_arena_count || !__lace_arenas[d->owner].active) {\n");
+    sb_push_str(g.output, "            __lace_panic(\"arena has already been released\", file, line);\n");
+    sb_push_str(g.output, "        }\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    return d;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static unsigned char* __lace_string_data(string s, const char* file, int line) {\n");
+    sb_push_str(g.output, "    __Lace_StringDesc* d = __lace_string_resolve(s, file, line);\n");
+    sb_push_str(g.output, "    if (d == 0) {\n");
+    sb_push_str(g.output, "        if (s.ptr == 0) { return (unsigned char*)\"\"; }\n");
+    sb_push_str(g.output, "        return s.ptr;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    if (d->data == 0) { return (unsigned char*)\"\"; }\n");
+    sb_push_str(g.output, "    return d->data;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static unsigned int __lace_string_length(string s, const char* file, int line) {\n");
+    sb_push_str(g.output, "    __Lace_StringDesc* d = __lace_string_resolve(s, file, line);\n");
+    sb_push_str(g.output, "    if (d == 0) { return s.length; }\n");
+    sb_push_str(g.output, "    return (unsigned int)d->length;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static unsigned char __lace_string_byte(string s, unsigned long long idx, const char* file, int line) {\n");
+    sb_push_str(g.output, "    __Lace_StringDesc* d = __lace_string_resolve(s, file, line);\n");
+    sb_push_str(g.output, "    unsigned long long len = 0;\n");
+    sb_push_str(g.output, "    unsigned char* data = 0;\n");
+    sb_push_str(g.output, "    if (d == 0) {\n");
+    sb_push_str(g.output, "        len = s.length;\n");
+    sb_push_str(g.output, "        data = s.ptr;\n");
+    sb_push_str(g.output, "    } else {\n");
+    sb_push_str(g.output, "        len = d->length;\n");
+    sb_push_str(g.output, "        data = d->data;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    if (idx >= len) { __lace_panic_index(idx, len, file, line); }\n");
+    sb_push_str(g.output, "    if (data == 0) { __lace_panic(\"cannot read an invalid string\", file, line); }\n");
+    sb_push_str(g.output, "    return data[idx];\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static __lace_vec_handle __lace_string_to_vec(string s, const char* file, int line) {\n");
+    sb_push_str(g.output, "    __Lace_StringDesc* d = __lace_string_resolve(s, file, line);\n");
+    sb_push_str(g.output, "    unsigned long long len = 0;\n");
+    sb_push_str(g.output, "    unsigned char* data = 0;\n");
+    sb_push_str(g.output, "    if (d == 0) {\n");
+    sb_push_str(g.output, "        len = s.length;\n");
+    sb_push_str(g.output, "        data = s.ptr;\n");
+    sb_push_str(g.output, "        if (len > 0 && data == 0) { __lace_panic(\"cannot convert an invalid string\", file, line); }\n");
+    sb_push_str(g.output, "    } else {\n");
+    sb_push_str(g.output, "        len = d->length;\n");
+    sb_push_str(g.output, "        data = d->data;\n");
+    sb_push_str(g.output, "        if (len > 0 && data == 0) { __lace_panic(\"cannot convert an invalid string\", file, line); }\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    __lace_vec_handle h = ");
+    sb_push_str(g.output, prelude_symbol(g, "lace_vec_from_bytes_raw"));
+    sb_push_str(g.output, "((unsigned char*)data, (unsigned long)len, (void*)file, line);\n");
+    sb_push_str(g.output, "    return h;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static string __lace_string_from_vec(__lace_vec_handle vh, const char* file, int line) {\n");
+    sb_push_str(g.output, "    unsigned char* src = ");
+    sb_push_str(g.output, prelude_symbol(g, "lace_vec_bytes_ptr_raw"));
+    sb_push_str(g.output, "(vh, (void*)file, line);\n");
+    sb_push_str(g.output, "    unsigned long long len = (unsigned long long)");
+    sb_push_str(g.output, prelude_symbol(g, "lace_vec_size_raw"));
+    sb_push_str(g.output, "(vh, (void*)file, line);\n");
+    sb_push_str(g.output, "    if (len > 4294967295ULL) { __lace_panic(\"string is too long\", file, line); }\n");
+    sb_push_str(g.output, "    unsigned char* bytes = (unsigned char*)malloc((unsigned long)(len + 1));\n");
+    sb_push_str(g.output, "    if (bytes == 0) { __lace_panic(\"memory allocation failed\", file, line); }\n");
+    sb_push_str(g.output, "    if (len > 0) { memcpy(bytes, src, (unsigned long)len); }\n");
+    sb_push_str(g.output, "    bytes[len] = 0;\n");
+    sb_push_str(g.output, "    unsigned long long idx = __lace_str_take(file, line);\n");
+    sb_push_str(g.output, "    __Lace_StringDesc* d = &__lace_strs[idx];\n");
+    sb_push_str(g.output, "    d->data = bytes;\n");
+    sb_push_str(g.output, "    d->length = len;\n");
+    sb_push_str(g.output, "    d->active = 1;\n");
+    sb_push_str(g.output, "    d->owner = __lace_ctx_owner_arena();\n");
+    sb_push_str(g.output, "    if (d->owner != 0) { __lace_arena_append_string(d->owner, idx, file, line); }\n");
+    sb_push_str(g.output, "    string out;\n");
+    sb_push_str(g.output, "    out.length = (unsigned int)len;\n");
+    sb_push_str(g.output, "    out.ptr = bytes;\n");
+    sb_push_str(g.output, "    out.id = idx;\n");
+    sb_push_str(g.output, "    out.generation = d->generation;\n");
+    sb_push_str(g.output, "    return out;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_string_free(string s, const char* file, int line) {\n");
+    sb_push_str(g.output, "    if (s.id == 0) { return; }\n");
+    sb_push_str(g.output, "    if (s.id > __lace_str_count || s.generation == 0) {\n");
+    sb_push_str(g.output, "        __lace_panic(\"cannot free string: it has already been released or is stale\", file, line);\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    __Lace_StringDesc* d = &__lace_strs[s.id];\n");
+    sb_push_str(g.output, "    if (!d->active || d->generation != s.generation) {\n");
+    sb_push_str(g.output, "        __lace_panic(\"cannot free string: it has already been released or is stale\", file, line);\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    if (d->data != 0) { free(d->data); }\n");
+    sb_push_str(g.output, "    d->data = 0;\n");
+    sb_push_str(g.output, "    d->length = 0;\n");
+    sb_push_str(g.output, "    d->active = 0;\n");
+    sb_push_str(g.output, "    d->generation = d->generation + 1;\n");
+    sb_push_str(g.output, "    if (d->owner == 0) { __lace_str_push_free(s.id); }\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_arena_release(unsigned long long id, const char* file, int line) {\n");
+    sb_push_str(g.output, "    if (id == 0 || id > __lace_arena_count) { __lace_panic(\"cannot release an invalid arena value\", file, line); }\n");
+    sb_push_str(g.output, "    __Lace_Arena* a = &__lace_arenas[id];\n");
+    sb_push_str(g.output, "    if (!a->active) { __lace_panic(\"arena has already been released\", file, line); }\n");
+    sb_push_str(g.output, "    if (a->depth > 0) { __lace_panic(\"cannot release an arena while it is active\", file, line); }\n");
+    sb_push_str(g.output, "    for (unsigned long long i = 0; i < a->count; i = i + 1) {\n");
+    sb_push_str(g.output, "        unsigned long long idx = a->slots[i];\n");
+    sb_push_str(g.output, "        if (idx > 0 && idx <= __lace_slot_count && __lace_slots[idx].owner == id) {\n");
+    sb_push_str(g.output, "            if (__lace_slots[idx].payload != 0) { free(__lace_slots[idx].payload); }\n");
+    sb_push_str(g.output, "            __lace_slots[idx].payload = 0;\n");
+    sb_push_str(g.output, "            __lace_slots[idx].owner = 0;\n");
+    sb_push_str(g.output, "            __lace_slots[idx].active = 0;\n");
+    sb_push_str(g.output, "            __lace_slots[idx].generation = __lace_slots[idx].generation + 1;\n");
+    sb_push_str(g.output, "            __lace_slots[idx].next_free = __lace_free_head;\n");
+    sb_push_str(g.output, "            __lace_free_head = idx;\n");
+    sb_push_str(g.output, "        }\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    for (unsigned long long i = 0; i < a->str_count; i = i + 1) {\n");
+    sb_push_str(g.output, "        unsigned long long sid = a->strs[i];\n");
+    sb_push_str(g.output, "        if (sid > 0 && sid <= __lace_str_count && __lace_strs[sid].owner == id) {\n");
+    sb_push_str(g.output, "            if (__lace_strs[sid].data != 0) { free(__lace_strs[sid].data); }\n");
+    sb_push_str(g.output, "            __lace_strs[sid].generation = __lace_strs[sid].generation + 1;\n");
+    sb_push_str(g.output, "            __lace_str_push_free(sid);\n");
+    sb_push_str(g.output, "        }\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    free(a->strs);\n");
+    sb_push_str(g.output, "    a->strs = 0; a->str_count = 0; a->str_cap = 0;\n");
+    sb_push_str(g.output, "    free(a->slots);\n");
+    sb_push_str(g.output, "    a->slots = 0; a->count = 0; a->cap = 0; a->active = 0; a->depth = 0;\n");
+    sb_push_str(g.output, "    ");
+    sb_push_str(g.output, prelude_symbol(g, "lace_vec_arena_released"));
+    sb_push_str(g.output, "(id);\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_pool_release(unsigned long long id, const char* file, int line) {\n");
+    sb_push_str(g.output, "    if (id == 0 || id > __lace_pool_count) { __lace_panic(\"cannot release an invalid pool value\", file, line); }\n");
+    sb_push_str(g.output, "    __Lace_Pool* p = &__lace_pools[id];\n");
+    sb_push_str(g.output, "    if (!p->active) { __lace_panic(\"pool has already been released\", file, line); }\n");
+    sb_push_str(g.output, "    if (p->depth > 0) { __lace_panic(\"cannot release a pool while it is active\", file, line); }\n");
+    sb_push_str(g.output, "    for (unsigned long long i = 0; i < p->count; i = i + 1) {\n");
+    sb_push_str(g.output, "        unsigned long long idx = p->slots[i];\n");
+    sb_push_str(g.output, "        if (idx > 0 && idx <= __lace_slot_count && __lace_slots[idx].owner == id) {\n");
+    sb_push_str(g.output, "            if (__lace_slots[idx].payload != 0) { free(__lace_slots[idx].payload); }\n");
+    sb_push_str(g.output, "            __lace_slots[idx].payload = 0;\n");
+    sb_push_str(g.output, "            __lace_slots[idx].owner = 0;\n");
+    sb_push_str(g.output, "            __lace_slots[idx].active = 0;\n");
+    sb_push_str(g.output, "            __lace_slots[idx].generation = __lace_slots[idx].generation + 1;\n");
+    sb_push_str(g.output, "            __lace_slots[idx].next_free = __lace_free_head;\n");
+    sb_push_str(g.output, "            __lace_free_head = idx;\n");
+    sb_push_str(g.output, "        }\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    free(p->slots); free(p->free_slots);\n");
+    sb_push_str(g.output, "    p->slots = 0; p->count = 0; p->cap = 0;\n");
+    sb_push_str(g.output, "    p->free_slots = 0; p->free_count = 0; p->free_cap = 0;\n");
+    sb_push_str(g.output, "    p->active = 0; p->depth = 0;\n");
+    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "static void __lace_pool_obj_release(unsigned long long pool_id, unsigned long long idx, unsigned long long gen, const char* file, int line) {\n");
+    sb_push_str(g.output, "    if (idx == 0 || idx > __lace_slot_count) { __lace_panic(\"cannot release handle: it has already been released or is stale\", file, line); }\n");
+    sb_push_str(g.output, "    __Lace_Slot* slot = &__lace_slots[idx];\n");
+    sb_push_str(g.output, "    if (!slot->active || slot->payload == 0 || slot->generation != gen) { __lace_panic(\"cannot release handle: it has already been released or is stale\", file, line); }\n");
+    sb_push_str(g.output, "    if (slot->owner != pool_id) { __lace_panic(\"cannot release pooled object: it belongs to a different pool or is stale\", file, line); }\n");
+    sb_push_str(g.output, "    slot->active = 0;\n");
+    sb_push_str(g.output, "    slot->generation = slot->generation + 1;\n");
+    sb_push_str(g.output, "    __lace_pool_push_free(pool_id, idx, file, line);\n");
     sb_push_str(g.output, "}\n");
     sb_push_str(g.output, "static __lace_access __lace_make_borrow(void* addr, unsigned long long scope) {\n");
     sb_push_str(g.output, "    __lace_access h;\n");
@@ -554,122 +1327,78 @@ write_runtime: @unchecked proc(g: raw_ptr[Generator]) {
     sb_push_str(g.output, "    h.meta = __LACE_KIND_RAW;\n");
     sb_push_str(g.output, "    return h;\n");
     sb_push_str(g.output, "}\n");
-    sb_push_str(g.output, "static int __lace_ptr_is_nil(__lace_access h) {\n");
-    sb_push_str(g.output, "    return h.data == 0;\n");
+    sb_push_str(g.output, "static void* __lace_access_raw_addr(__lace_access h);\n");
+    sb_push_str(g.output, "static int __lace_owner_handle_alive(__lace_access h) {\n");
+    sb_push_str(g.output, "    unsigned long long kind = h.meta & 7ULL;\n");
+    sb_push_str(g.output, "    if (h.data == 0) { return 0; }\n");
+    sb_push_str(g.output, "    if (kind != __LACE_KIND_HEAP && kind != __LACE_KIND_ARENA && kind != __LACE_KIND_POOL) { return 0; }\n");
+    sb_push_str(g.output, "    return __lace_access_raw_addr(h) != 0;\n");
     sb_push_str(g.output, "}\n");
-    sb_push_str(g.output, "static int __lace_ptr_eq(__lace_access a, __lace_access b) {\n");
-    sb_push_str(g.output, "    return a.data == b.data && a.meta == b.meta;\n");
-    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "#define __lace_ptr_is_nil(h) (((h).data) == 0)\n");
+    sb_push_str(g.output, "#define __lace_ptr_eq(a, b) (((a).data == (b).data) && ((a).meta == (b).meta))\n");
     sb_push_str(g.output, "static void* __lace_access_raw_addr(__lace_access h) {\n");
     sb_push_str(g.output, "    unsigned long long kind = h.meta & 7ULL;\n");
-    sb_push_str(g.output, "    if (kind == __LACE_KIND_HEAP || kind == __LACE_KIND_ARENA) {\n");
+    sb_push_str(g.output, "    if (kind == __LACE_KIND_HEAP || kind == __LACE_KIND_ARENA || kind == __LACE_KIND_POOL) {\n");
     sb_push_str(g.output, "        unsigned long long idx = h.data;\n");
     sb_push_str(g.output, "        if (idx == 0 || idx > __lace_slot_count) { return 0; }\n");
     sb_push_str(g.output, "        __Lace_Slot* slot = &__lace_slots[idx];\n");
-    sb_push_str(g.output, "        if (kind == __LACE_KIND_ARENA) { unsigned long long ow = slot->owner; if (ow == 0 || ow > __lace_arena_count || !__lace_arenas[ow].active) { return 0; } }\n");
+    sb_push_str(g.output, "        if (kind == __LACE_KIND_ARENA) {\n");
+    sb_push_str(g.output, "            unsigned long long ow = slot->owner;\n");
+    sb_push_str(g.output, "            if (ow == 0 || ow > __lace_arena_count || !__lace_arenas[ow].active) { return 0; }\n");
+    sb_push_str(g.output, "        } else if (kind == __LACE_KIND_POOL) {\n");
+    sb_push_str(g.output, "            unsigned long long ow = slot->owner;\n");
+    sb_push_str(g.output, "            if (ow == 0 || ow > __lace_pool_count || !__lace_pools[ow].active) { return 0; }\n");
+    sb_push_str(g.output, "        }\n");
     sb_push_str(g.output, "        unsigned long long gen = h.meta >> 3;\n");
-    sb_push_str(g.output, "        if (slot->payload == 0 || slot->generation != gen) { return 0; }\n");
+    sb_push_str(g.output, "        if (!slot->active || slot->payload == 0 || slot->generation != gen) { return 0; }\n");
     sb_push_str(g.output, "        return slot->payload;\n");
     sb_push_str(g.output, "    }\n");
     sb_push_str(g.output, "    return (void*)(unsigned long)h.data;\n");
     sb_push_str(g.output, "}\n");
-    sb_push_str(g.output, "static void* __lace_access_deref(__lace_access h, const char* file, int line) {\n");
-    sb_push_str(g.output, "    unsigned long long kind = h.meta & 7ULL;\n");
-    sb_push_str(g.output, "    if (h.data == 0) { __lace_panic(\"null pointer dereference\", file, line); }\n");
-    sb_push_str(g.output, "    if (kind == __LACE_KIND_BORROW) {\n");
-    sb_push_str(g.output, "        unsigned long long scope = h.meta >> 3;\n");
-    sb_push_str(g.output, "        if (!__lace_scope_is_active(scope)) { __lace_panic(\"stale borrow (scope expired)\", file, line); }\n");
-    sb_push_str(g.output, "        return (void*)(unsigned long)h.data;\n");
-    sb_push_str(g.output, "    }\n");
-    sb_push_str(g.output, "    if (kind == __LACE_KIND_HEAP || kind == __LACE_KIND_ARENA) {\n");
-    sb_push_str(g.output, "        unsigned long long idx = h.data;\n");
-    sb_push_str(g.output, "        if (idx == 0 || idx > __lace_slot_count) { __lace_panic(\"stale handle\", file, line); }\n");
-    sb_push_str(g.output, "        __Lace_Slot* slot = &__lace_slots[idx];\n");
-    sb_push_str(g.output, "        if (kind == __LACE_KIND_ARENA) {\n");
-    sb_push_str(g.output, "            unsigned long long ow = slot->owner;\n");
-    sb_push_str(g.output, "            if (ow == 0 || ow > __lace_arena_count || !__lace_arenas[ow].active) { __lace_panic(\"arena released\", file, line); }\n");
-    sb_push_str(g.output, "        }\n");
-    sb_push_str(g.output, "        unsigned long long gen = h.meta >> 3;\n");
-    sb_push_str(g.output, "        if (slot->payload == 0 || slot->generation != gen) { __lace_panic(\"stale handle\", file, line); }\n");
-    sb_push_str(g.output, "        return slot->payload;\n");
-    sb_push_str(g.output, "    }\n");
-    sb_push_str(g.output, "    if (kind == __LACE_KIND_RAW) { __lace_panic(\"raw pointer requires unchecked\", file, line); }\n");
-    sb_push_str(g.output, "    __lace_panic(\"invalid pointer\", file, line);\n");
-    sb_push_str(g.output, "    return 0;\n");
-    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "#define __lace_access_deref(h, file, line) ({ __lace_access __lace_h = (h); unsigned long long __lace_kind = __lace_h.meta & 7ULL; void* __lace_addr = 0; if (__lace_h.data == 0) { __lace_panic(\"cannot dereference a nil pointer\", file, line); } else if (__lace_kind == __LACE_KIND_BORROW) { unsigned long long __lace_scope = __lace_h.meta >> 3; if (!__lace_scope_is_active(__lace_scope)) { __lace_panic(\"cannot use a borrow after its scope has ended\", file, line); } __lace_addr = (void*)(unsigned long)__lace_h.data; } else if (__lace_kind == __LACE_KIND_HEAP || __lace_kind == __LACE_KIND_ARENA || __lace_kind == __LACE_KIND_POOL) { unsigned long long __lace_idx = __lace_h.data; if (__lace_idx == 0 || __lace_idx > __lace_slot_count) { __lace_panic(\"cannot access handle: it has been released or is stale\", file, line); } __Lace_Slot* __lace_slot = &__lace_slots[__lace_idx]; if (__lace_kind == __LACE_KIND_ARENA) { unsigned long long __lace_ow = __lace_slot->owner; if (__lace_ow == 0 || __lace_ow > __lace_arena_count || !__lace_arenas[__lace_ow].active) { __lace_panic(\"arena has already been released\", file, line); } } else if (__lace_kind == __LACE_KIND_POOL) { unsigned long long __lace_ow = __lace_slot->owner; if (__lace_ow == 0 || __lace_ow > __lace_pool_count || !__lace_pools[__lace_ow].active) { __lace_panic(\"pool has already been released\", file, line); } } unsigned long long __lace_gen = __lace_h.meta >> 3; if (!__lace_slot->active || __lace_slot->payload == 0 || __lace_slot->generation != __lace_gen) { __lace_panic(\"cannot access handle: it has been released or is stale\", file, line); } __lace_addr = __lace_slot->payload; } else if (__lace_kind == __LACE_KIND_RAW) { __lace_panic(\"raw pointer operations require an unchecked block\", file, line); } else { __lace_panic(\"invalid pointer handle\", file, line); } __lace_addr; })\n");
+    sb_push_str(g.output, "#define __lace_proven_borrow_addr(h) ((void*)(unsigned long)((h).data))\n");
+    sb_push_str(g.output, "#define __lace_proven_owned_addr(h) ({ __lace_access __lace_h = (h); __lace_slots[__lace_h.data].payload; })\n");
     sb_push_str(g.output, "static void __lace_ptr_release(__lace_access h, const char* file, int line) {\n");
     sb_push_str(g.output, "    unsigned long long kind = h.meta & 7ULL;\n");
-    sb_push_str(g.output, "    if (h.data == 0) { __lace_panic(\"invalid release\", file, line); }\n");
-    sb_push_str(g.output, "    if (kind == __LACE_KIND_BORROW) { __lace_panic(\"cannot release borrowed pointer\", file, line); }\n");
-    sb_push_str(g.output, "    if (kind == __LACE_KIND_RAW) { __lace_panic(\"cannot release raw pointer\", file, line); }\n");
-    sb_push_str(g.output, "    if (kind == __LACE_KIND_ARENA) { __lace_panic(\"cannot release arena object\", file, line); }\n");
-    sb_push_str(g.output, "    if (kind != __LACE_KIND_HEAP) { __lace_panic(\"cannot release this handle\", file, line); }\n");
+    sb_push_str(g.output, "    if (h.data == 0) { __lace_panic(\"cannot release a nil handle\", file, line); }\n");
+    sb_push_str(g.output, "    if (kind == __LACE_KIND_BORROW) { __lace_panic(\"cannot release a borrowed pointer; only heap or pool handles can be released\", file, line); }\n");
+    sb_push_str(g.output, "    if (kind == __LACE_KIND_RAW) { __lace_panic(\"cannot release a raw pointer; only safe heap or pool handles can be released\", file, line); }\n");
+    sb_push_str(g.output, "    if (kind == __LACE_KIND_ARENA) { __lace_panic(\"cannot release an arena-allocated object directly; release the owning arena instead\", file, line); }\n");
+    sb_push_str(g.output, "    if (kind != __LACE_KIND_HEAP && kind != __LACE_KIND_POOL) { __lace_panic(\"cannot release this handle; only heap or pool handles can be released\", file, line); }\n");
     sb_push_str(g.output, "    unsigned long long idx = h.data;\n");
-    sb_push_str(g.output, "    if (idx == 0 || idx > __lace_slot_count) { __lace_panic(\"stale handle\", file, line); }\n");
+    sb_push_str(g.output, "    if (idx == 0 || idx > __lace_slot_count) { __lace_panic(\"cannot release handle: it has already been released or is stale\", file, line); }\n");
     sb_push_str(g.output, "    __Lace_Slot* slot = &__lace_slots[idx];\n");
     sb_push_str(g.output, "    unsigned long long gen = h.meta >> 3;\n");
-    sb_push_str(g.output, "    if (slot->payload == 0 || slot->generation != gen) { __lace_panic(\"stale handle\", file, line); }\n");
+    sb_push_str(g.output, "    if (kind == __LACE_KIND_POOL) {\n");
+    sb_push_str(g.output, "        unsigned long long ow = slot->owner;\n");
+    sb_push_str(g.output, "        if (ow == 0 || ow > __lace_pool_count || !__lace_pools[ow].active) { __lace_panic(\"pool has already been released\", file, line); }\n");
+    sb_push_str(g.output, "        __lace_pool_obj_release(ow, idx, gen, file, line);\n");
+    sb_push_str(g.output, "        return;\n");
+    sb_push_str(g.output, "    }\n");
+    sb_push_str(g.output, "    if (!slot->active || slot->payload == 0 || slot->generation != gen) { __lace_panic(\"cannot release handle: it has already been released or is stale\", file, line); }\n");
     sb_push_str(g.output, "    free(slot->payload);\n");
     sb_push_str(g.output, "    slot->payload = 0;\n");
+    sb_push_str(g.output, "    slot->active = 0;\n");
     sb_push_str(g.output, "    slot->generation = slot->generation + 1;\n");
     sb_push_str(g.output, "    slot->next_free = __lace_free_head;\n");
     sb_push_str(g.output, "    __lace_free_head = idx;\n");
     sb_push_str(g.output, "}\n");
-    sb_push_str(g.output, "#define __lace_check_index(idx, len, file, line) ({ __typeof__(idx) __lace_i = (idx); __typeof__(len) __lace_n = (len); if ((unsigned long long)__lace_i >= (unsigned long long)__lace_n) __lace_panic(\"index out of bounds\", file, line); __lace_i; })\n");
-    sb_push_str(g.output, "#define __lace_check_deref(p, file, line) ({ __typeof__(p) __lace_p = (p); if (__lace_p == 0) __lace_panic(\"null pointer dereference\", file, line); __lace_p; })\n");
-    sb_push_str(g.output, "#define __lace_dyn_addr(base, idx, file, line) ({ __typeof__(base) __lace_b = (base); __typeof__(idx) __lace_i = (idx); unsigned long __lace_n = (__lace_b != 0) ? get_meta(__lace_b)->size : 0; if ((unsigned long long)__lace_i >= (unsigned long long)__lace_n) __lace_panic(\"index out of bounds\", file, line); &__lace_b[__lace_i]; })\n");
-    sb_push_str(g.output, "#define __lace_add(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_add_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer overflow\", file, line); __lace_r; })\n");
-    sb_push_str(g.output, "#define __lace_sub(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_sub_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer overflow\", file, line); __lace_r; })\n");
-    sb_push_str(g.output, "#define __lace_mul(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_mul_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer overflow\", file, line); __lace_r; })\n");
-    sb_push_str(g.output, "#define __lace_neg(a, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(__lace_a) __lace_r; if (__builtin_sub_overflow((__typeof__(__lace_a))0, __lace_a, &__lace_r)) __lace_panic(\"integer overflow\", file, line); __lace_r; })\n");
-    sb_push_str(g.output, "#define __lace_div_s(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); if (__lace_b == 0) __lace_panic(\"division by zero\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == -1) { if (__builtin_sub_overflow((__typeof__(__lace_a))0, __lace_a, &__lace_r)) __lace_panic(\"integer overflow\", file, line); } else { __lace_r = __lace_a / __lace_b; } __lace_r; })\n");
-    sb_push_str(g.output, "#define __lace_div_u(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); if (__lace_b == 0) __lace_panic(\"division by zero\", file, line); __lace_a / __lace_b; })\n");
-    sb_push_str(g.output, "#define __lace_mod_s(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); if (__lace_b == 0) __lace_panic(\"division by zero\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == -1) { __typeof__(__lace_a) __lace_tmp; if (__builtin_sub_overflow((__typeof__(__lace_a))0, __lace_a, &__lace_tmp)) __lace_panic(\"integer overflow\", file, line); __lace_r = 0; } else { __lace_r = __lace_a % __lace_b; } __lace_r; })\n");
-    sb_push_str(g.output, "#define __lace_mod_u(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); if (__lace_b == 0) __lace_panic(\"division by zero\", file, line); __lace_a % __lace_b; })\n");
-    sb_push_str(g.output, "#define __lace_shl_s(a, b, bits, file, line) ({ __typeof__(a) __lace_a = (a); unsigned long long __lace_b = (unsigned long long)(b); if (__lace_b >= (unsigned long long)(bits)) __lace_panic(\"shift count out of range\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == 0) { __lace_r = __lace_a; } else if (__lace_b == (unsigned long long)((bits) - 1)) { if (__lace_a == 0) { __lace_r = 0; } else if (__lace_a == -1) { __lace_r = (__typeof__(__lace_a))((unsigned long long)1 << ((bits) - 1)); } else { __lace_panic(\"integer overflow\", file, line); } } else { __typeof__(__lace_a) __lace_m = (__typeof__(__lace_a))((unsigned long long)1 << __lace_b); if (__builtin_mul_overflow(__lace_a, __lace_m, &__lace_r)) __lace_panic(\"integer overflow\", file, line); } __lace_r; })\n");
-    sb_push_str(g.output, "#define __lace_shl_u(a, b, bits, file, line) ({ __typeof__(a) __lace_a = (a); unsigned long long __lace_b = (unsigned long long)(b); if (__lace_b >= (unsigned long long)(bits)) __lace_panic(\"shift count out of range\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == 0) { __lace_r = __lace_a; } else { __typeof__(__lace_a) __lace_m = (__typeof__(__lace_a))((unsigned long long)1 << __lace_b); if (__builtin_mul_overflow(__lace_a, __lace_m, &__lace_r)) __lace_panic(\"integer overflow\", file, line); } __lace_r; })\n");
-    sb_push_str(g.output, "#define __lace_shr(a, b, bits, file, line) ({ __typeof__(a) __lace_a = (a); unsigned long long __lace_b = (unsigned long long)(b); if (__lace_b >= (unsigned long long)(bits)) __lace_panic(\"shift count out of range\", file, line); __lace_a >> __lace_b; })\n");
-    sb_push_str(g.output, "#define __lace_cast_ss(v, lo, hi, file, line) ({ __typeof__(v) __lace_v = (v); if ((long long)__lace_v < (long long)(lo) || (long long)__lace_v > (long long)(hi)) __lace_panic(\"integer cast out of range\", file, line); __lace_v; })\n");
-    sb_push_str(g.output, "#define __lace_cast_su(v, hi, file, line) ({ __typeof__(v) __lace_v = (v); if ((long long)__lace_v < 0 || (unsigned long long)__lace_v > (unsigned long long)(hi)) __lace_panic(\"integer cast out of range\", file, line); __lace_v; })\n");
-    sb_push_str(g.output, "#define __lace_cast_us(v, hi, file, line) ({ __typeof__(v) __lace_v = (v); if ((unsigned long long)__lace_v > (unsigned long long)(hi)) __lace_panic(\"integer cast out of range\", file, line); __lace_v; })\n");
-    sb_push_str(g.output, "#define ARRAY_INITIAL_CAPACITY 10\n");
-    sb_push_str(g.output, "typedef struct {\n");
-    sb_push_str(g.output, "    unsigned long type_size;\n");
-    sb_push_str(g.output, "    unsigned long size;\n");
-    sb_push_str(g.output, "    unsigned long capacity;\n");
-    sb_push_str(g.output, "    char data[];\n");
-    sb_push_str(g.output, "} Array_Metadata;\n");
-    sb_push_str(g.output, "#define array_append(DA, ITEM) do { __typeof__(ITEM) __lace_item = (ITEM); Array_Metadata* array_meta = ((DA) != 0) ? get_meta(DA) : 0; if (array_meta == 0) { array_meta = (Array_Metadata*) calloc(1, sizeof(Array_Metadata) + ARRAY_INITIAL_CAPACITY * sizeof(__typeof__(*(DA)))); array_meta->type_size = sizeof(__typeof__(*(DA))); array_meta->size = 0; array_meta->capacity = ARRAY_INITIAL_CAPACITY; (DA) = (void*)array_meta->data; } if (array_meta->size >= array_meta->capacity) { unsigned long new_capacity = (array_meta->capacity == 0) ? ARRAY_INITIAL_CAPACITY : array_meta->capacity * 2; array_meta = (Array_Metadata*) realloc(array_meta, sizeof(Array_Metadata) + new_capacity * array_meta->type_size); array_meta->capacity = new_capacity; void** tmp = (void**)&DA; *tmp = array_meta->data; } memcpy((char*)DA + array_meta->size * array_meta->type_size, &__lace_item, array_meta->type_size); array_meta->size++; } while(0);\n");
-    sb_push_str(g.output, "#define array_insert(DA, ITEM, INDEX) do { __typeof__(ITEM) __lace_item = (ITEM); Array_Metadata* array_meta = ((DA) != 0) ? get_meta(DA) : 0; if (array_meta == 0) { array_meta = (Array_Metadata*) calloc(1, sizeof(Array_Metadata) + ARRAY_INITIAL_CAPACITY * sizeof(__typeof__(*(DA)))); array_meta->type_size = sizeof(__typeof__(*(DA))); array_meta->size = 0; array_meta->capacity = ARRAY_INITIAL_CAPACITY; (DA) = (void*)array_meta->data; } if (array_meta->size >= array_meta->capacity) { unsigned long new_capacity = (array_meta->capacity == 0) ? ARRAY_INITIAL_CAPACITY : array_meta->capacity * 2; array_meta = (Array_Metadata*) realloc(array_meta, sizeof(Array_Metadata) + new_capacity * array_meta->type_size); array_meta->capacity = new_capacity; void** tmp = (void**)&DA; *tmp = array_meta->data; } char* data = (char*)DA; unsigned long item_size = array_meta->type_size; for (unsigned long i = array_meta->size; i > INDEX; i--) { memmove(data + i * item_size, data + (i - 1) * item_size, item_size); } memcpy((char*)DA + INDEX * array_meta->type_size, &__lace_item, array_meta->type_size); array_meta->size++; } while(0);\n");
-    sb_push_str(g.output, "#define array_type_size(DA) get_meta(DA)->type_size\n");
-    sb_push_str(g.output, "#define array_foreach(TYPE, ITEM, DA) for (unsigned long array_i = 0, next = 1; array_i < array_size((void**)&DA); next = !next, array_i++) for(TYPE ITEM = DA[array_i]; next; next = !next)\n");
-    sb_push_str(g.output, "#define array_new(TYPE) (TYPE*)(_array_new(sizeof(TYPE)))\n");
-    sb_push_str(g.output, "#define array_size(DA) _array_size((void**)&DA)\n");
-    sb_push_str(g.output, "#define array_resize(DA, SIZE) _array_resize((void**)&DA, SIZE)\n");
-    sb_push_str(g.output, "#define array_free(DA) do { Array_Metadata* array_meta = ((DA) != 0) ? get_meta(DA) : 0; if (array_meta != 0) { free(array_meta); } } while(0);\n");
-    sb_push_str(g.output, "void* _array_new(unsigned long type_size)\n");
-    sb_push_str(g.output, "{\n");
-    sb_push_str(g.output, "    Array_Metadata* meta = (Array_Metadata*) calloc(1, sizeof(Array_Metadata) + ARRAY_INITIAL_CAPACITY * type_size);\n");
-    sb_push_str(g.output, "    meta->type_size = type_size;\n");
-    sb_push_str(g.output, "    meta->size = 0;\n");
-    sb_push_str(g.output, "    meta->capacity = 0;\n");
-    sb_push_str(g.output, "    return meta->data;\n");
-    sb_push_str(g.output, "}\n");
-    sb_push_str(g.output, "Array_Metadata* get_meta(void* da)\n");
-    sb_push_str(g.output, "{\n");
-    sb_push_str(g.output, "    return (Array_Metadata*)((char*)da - sizeof(Array_Metadata));\n");
-    sb_push_str(g.output, "}\n");
-    sb_push_str(g.output, "unsigned long _array_size(void** da)\n");
-    sb_push_str(g.output, "{\n");
-    sb_push_str(g.output, "    if (*da == 0) { return 0; }\n");
-    sb_push_str(g.output, "    Array_Metadata* array_meta = get_meta(*da);\n");
-    sb_push_str(g.output, "    return array_meta->size;\n");
-    sb_push_str(g.output, "}\n");
-    sb_push_str(g.output, "void _array_resize(void** da, unsigned int length)\n");
-    sb_push_str(g.output, "{\n");
-    sb_push_str(g.output, "    Array_Metadata* array_meta = get_meta(*da);\n");
-    sb_push_str(g.output, "    array_meta->size = length;\n");
-    sb_push_str(g.output, "}\n");
+    sb_push_str(g.output, "#define __lace_check_index(idx, len, file, line) ({ __typeof__(idx) __lace_i = (idx); __typeof__(len) __lace_n = (len); if ((unsigned long long)__lace_i >= (unsigned long long)__lace_n) __lace_panic_index((unsigned long long)__lace_i, (unsigned long long)__lace_n, file, line); __lace_i; })\n");
+    sb_push_str(g.output, "#define __lace_check_deref(p, file, line) ({ __typeof__(p) __lace_p = (p); if (__lace_p == 0) __lace_panic(\"cannot dereference a nil pointer\", file, line); __lace_p; })\n");
+    sb_push_str(g.output, "#define __lace_add(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_add_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer addition overflowed\", file, line); __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_sub(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_sub_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer subtraction overflowed\", file, line); __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_mul(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); __typeof__(__lace_a) __lace_r; if (__builtin_mul_overflow(__lace_a, __lace_b, &__lace_r)) __lace_panic(\"integer multiplication overflowed\", file, line); __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_neg(a, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(__lace_a) __lace_r; if (__builtin_sub_overflow((__typeof__(__lace_a))0, __lace_a, &__lace_r)) __lace_panic(\"integer negation overflowed\", file, line); __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_div_s(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); if (__lace_b == 0) __lace_panic(\"cannot divide by zero\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == -1) { if (__builtin_sub_overflow((__typeof__(__lace_a))0, __lace_a, &__lace_r)) __lace_panic(\"integer division overflowed\", file, line); } else { __lace_r = __lace_a / __lace_b; } __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_div_u(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); if (__lace_b == 0) __lace_panic(\"cannot divide by zero\", file, line); __lace_a / __lace_b; })\n");
+    sb_push_str(g.output, "#define __lace_mod_s(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); if (__lace_b == 0) __lace_panic(\"cannot take remainder with a zero divisor\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == -1) { __typeof__(__lace_a) __lace_tmp; if (__builtin_sub_overflow((__typeof__(__lace_a))0, __lace_a, &__lace_tmp)) __lace_panic(\"integer remainder overflowed\", file, line); __lace_r = 0; } else { __lace_r = __lace_a % __lace_b; } __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_mod_u(a, b, file, line) ({ __typeof__(a) __lace_a = (a); __typeof__(b) __lace_b = (b); if (__lace_b == 0) __lace_panic(\"cannot take remainder with a zero divisor\", file, line); __lace_a % __lace_b; })\n");
+    sb_push_str(g.output, "#define __lace_shl_s(a, b, bits, file, line) ({ __typeof__(a) __lace_a = (a); unsigned long long __lace_b = (unsigned long long)(b); if (__lace_b >= (unsigned long long)(bits)) __lace_panic(\"shift count is out of range for the operand type\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == 0) { __lace_r = __lace_a; } else if (__lace_b == (unsigned long long)((bits) - 1)) { if (__lace_a == 0) { __lace_r = 0; } else if (__lace_a == -1) { __lace_r = (__typeof__(__lace_a))((unsigned long long)1 << ((bits) - 1)); } else { __lace_panic(\"left shift overflowed\", file, line); } } else { __typeof__(__lace_a) __lace_m = (__typeof__(__lace_a))((unsigned long long)1 << __lace_b); if (__builtin_mul_overflow(__lace_a, __lace_m, &__lace_r)) __lace_panic(\"left shift overflowed\", file, line); } __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_shl_u(a, b, bits, file, line) ({ __typeof__(a) __lace_a = (a); unsigned long long __lace_b = (unsigned long long)(b); if (__lace_b >= (unsigned long long)(bits)) __lace_panic(\"shift count is out of range for the operand type\", file, line); __typeof__(__lace_a) __lace_r; if (__lace_b == 0) { __lace_r = __lace_a; } else { __typeof__(__lace_a) __lace_m = (__typeof__(__lace_a))((unsigned long long)1 << __lace_b); if (__builtin_mul_overflow(__lace_a, __lace_m, &__lace_r)) __lace_panic(\"left shift overflowed\", file, line); } __lace_r; })\n");
+    sb_push_str(g.output, "#define __lace_shr(a, b, bits, file, line) ({ __typeof__(a) __lace_a = (a); unsigned long long __lace_b = (unsigned long long)(b); if (__lace_b >= (unsigned long long)(bits)) __lace_panic(\"shift count is out of range for the operand type\", file, line); __lace_a >> __lace_b; })\n");
+    sb_push_str(g.output, "#define __lace_cast_ss(v, lo, hi, file, line) ({ __typeof__(v) __lace_v = (v); if ((long long)__lace_v < (long long)(lo) || (long long)__lace_v > (long long)(hi)) __lace_panic(\"integer cast is out of range for the target type\", file, line); __lace_v; })\n");
+    sb_push_str(g.output, "#define __lace_cast_su(v, hi, file, line) ({ __typeof__(v) __lace_v = (v); if ((long long)__lace_v < 0 || (unsigned long long)__lace_v > (unsigned long long)(hi)) __lace_panic(\"integer cast is out of range for the target type\", file, line); __lace_v; })\n");
+    sb_push_str(g.output, "#define __lace_cast_us(v, hi, file, line) ({ __typeof__(v) __lace_v = (v); if ((unsigned long long)__lace_v > (unsigned long long)(hi)) __lace_panic(\"integer cast is out of range for the target type\", file, line); __lace_v; })\n");
 }
 
 walk_proc: @unchecked proc(g: raw_ptr[Generator], proc_: raw_ptr[Type_Proc]) {
@@ -716,15 +1445,15 @@ walk_proc: @unchecked proc(g: raw_ptr[Generator], proc_: raw_ptr[Type_Proc]) {
         }
         sb_push_str(g.output, name.tok);
         sb_push_str(g.output, "(");
-        for i: i32 = 0; i < array_size(proc_.args); i = i + 1 {
+        for i: i32 = 0; i < vec_size(proc_.args); i = i + 1 {
             arg: raw_ptr[Variable_Decl_Node] = &proc_.args[i];
             walk_variable_decl(g, arg);
-            if i != array_size(proc_.args) - 1 {
+            if i != vec_size(proc_.args) - 1 {
                 sb_push_str(g.output, ", ");
             }
         }
         if proc_.is_variadic {
-            if array_size(proc_.args) > 0 {
+            if vec_size(proc_.args) > 0 {
                 sb_push_str(g.output, ", ");
             }
             v_choice: raw_ptr[Token] = proc_.variadic_choice_name;
@@ -755,30 +1484,11 @@ walk_proc: @unchecked proc(g: raw_ptr[Generator], proc_: raw_ptr[Type_Proc]) {
 }
 
 // converts int to an allocated string 
-itostr: @unchecked proc(i: i64) -> string {
-    buffer: [20]u8;
-    remainder: i64 = 0;
-    index: i32 = 0;
-
-    if i == 0 {
-        return "0";
-    }
-
-    for i != 0 {
-        remainder = i % 10;
-        buffer[index] = remainder + 48;
-        index = index + 1;
-        i = i / 10;
-    }
-    
-    ptr: raw_ptr[u8] = calloc(index, sizeof(char));
-    j: i32 = 0;
-    for i: i32 = index - 1; i >= 0; i = i - 1 {
-        ptr[j] = buffer[i];
-        j = j + 1;
-    }
-
-    ret: string = string{ index , ptr };
+itostr: proc(i: i64) -> string {
+    sb: String_Builder = sb_new();
+    sb_push_i64(sb, i);
+    ret: string = sb_to_string(sb);
+    sb_free(sb);
     return ret;
 }
 
@@ -848,7 +1558,7 @@ cast_target_bits: @unchecked proc(t: Type) -> i32 {
     return 0;
 }
 
-cast_max_literal: @unchecked proc(kind: i32, bits: i32) -> string {
+cast_max_literal: proc(kind: i32, bits: i32) -> string {
     if kind == 1 {
         if bits == 8 { return "127LL"; }
         if bits == 16 { return "32767LL"; }
@@ -864,7 +1574,7 @@ cast_max_literal: @unchecked proc(kind: i32, bits: i32) -> string {
     return "0";
 }
 
-cast_min_literal: @unchecked proc(kind: i32, bits: i32) -> string {
+cast_min_literal: proc(kind: i32, bits: i32) -> string {
     if bits == 8 { return "-128LL"; }
     if bits == 16 { return "-32768LL"; }
     if bits == 32 { return "-2147483648LL"; }
@@ -1054,7 +1764,7 @@ const_int_literal_expr: @unchecked proc(expr: raw_ptr[Expression]) -> bool {
     return false;
 }
 
-arith_c_type_name: @unchecked proc(kind: i32, bits: i32) -> string {
+arith_c_type_name: proc(kind: i32, bits: i32) -> string {
     if kind == 1 {
         if bits == 8 { return "char"; }
         if bits == 16 { return "short"; }
@@ -1080,7 +1790,7 @@ walk_casted_operand: @unchecked proc(g: raw_ptr[Generator], expr: raw_ptr[Expres
 emit_c_string: @unchecked proc(g: raw_ptr[Generator], str: string) {
     sb_push(g.output, '"');
     for i: i32 = 0; i < str.length; i = i + 1 {
-        c: u8 = str.ptr[i];
+        c: u8 = str[i];
         if c == '"' || c == '\\' {
             sb_push(g.output, '\\');
             sb_push(g.output, c);
@@ -1096,6 +1806,28 @@ emit_check_loc: @unchecked proc(g: raw_ptr[Generator], tok: raw_ptr[Token]) {
     if tok != 0 {
         file: string = tok.filename;
         emit_c_string(g, file);
+        sb_push_str(g.output, ", ");
+        sb_push_int(g.output, tok.y);
+    } else {
+        sb_push_str(g.output, "\"<unknown>\", 0");
+    }
+}
+
+emit_check_loc_args: @unchecked proc(g: raw_ptr[Generator], tok: raw_ptr[Token]) {
+    if tok != 0 {
+        file: string = tok.filename;
+        emit_c_string(g, file);
+        sb_push_str(g.output, ", ");
+        sb_push_int(g.output, tok.y);
+    } else {
+        sb_push_str(g.output, "\"<unknown>\", 0");
+    }
+}
+
+emit_check_loc_void: @unchecked proc(g: raw_ptr[Generator], tok: raw_ptr[Token]) {
+    sb_push_str(g.output, ", (void*)");
+    if tok != 0 {
+        emit_c_string(g, tok.filename);
         sb_push_str(g.output, ", ");
         sb_push_int(g.output, tok.y);
     } else {
@@ -1124,7 +1856,7 @@ is_variadic_var_expr: @unchecked proc(g: raw_ptr[Generator], expr: raw_ptr[Expre
 
 is_choice_type_name: @unchecked proc(g: raw_ptr[Generator], name_tok: raw_ptr[Token]) -> bool {
     name: string = name_tok.tok;
-    for i: i32 = 0; i < array_size(g.types); i = i + 1 {
+    for i: i32 = 0; i < vec_size(g.types); i = i + 1 {
         tp: raw_ptr[Type] = &g.types[i];
         match t := tp {
             Type_Choice => {
@@ -1146,16 +1878,16 @@ is_choice_type_name: @unchecked proc(g: raw_ptr[Generator], name_tok: raw_ptr[To
     return false;
 }
 
-collect_access_steps: @unchecked proc(rhs: raw_ptr[Expression], deref: bool, checked: bool, tok: raw_ptr[Token], pointee: raw_ptr[Type], raw: bool, steps: [+]Access_Step) {
+collect_access_steps: @unchecked proc(rhs: raw_ptr[Expression], deref: bool, checked: bool, tok: raw_ptr[Token], pointee: raw_ptr[Type], raw: bool, proven_kind: i32, string_kind: i32, steps: Vec[Access_Step]) {
     if rhs == 0 {
         return;
     }
     match r := rhs[0] {
         Binary_Node => {
             if r.op == OP_ACCESS {
-                step: Access_Step = Access_Step{ r.lhs, deref, checked, tok, pointee, raw };
-                array_append(steps, step);
-                collect_access_steps(r.rhs, r.needs_ptr_deref, r.deref_checked, r.token, r.deref_pointee, r.deref_raw, steps);
+                step: Access_Step = Access_Step{ r.lhs, deref, checked, tok, pointee, raw, proven_kind, string_kind };
+                vec_append(steps, step);
+                collect_access_steps(r.rhs, r.needs_ptr_deref, r.deref_checked, r.token, r.deref_pointee, r.deref_raw, r.deref_proven_kind, r.string_field_kind, steps);
                 return;
             }
         },
@@ -1167,18 +1899,17 @@ collect_access_steps: @unchecked proc(rhs: raw_ptr[Expression], deref: bool, che
         Struct_Init_Node => {},
         Array_Literal => {}
     }
-    step: Access_Step = Access_Step{ rhs, deref, checked, tok, pointee, raw };
-    array_append(steps, step);
+    step: Access_Step = Access_Step{ rhs, deref, checked, tok, pointee, raw, proven_kind, string_kind };
+    vec_append(steps, step);
 }
 
-emit_access_prefix: @unchecked proc(g: raw_ptr[Generator], base: raw_ptr[Expression], steps: [+]Access_Step, count: i32) {
-    if count <= 0 {
-        walk_expression(g, base);
-        return;
-    }
-    step: Access_Step = steps[count - 1];
+emit_access_op_prefix: @unchecked proc(g: raw_ptr[Generator], base: raw_ptr[Expression], steps: Vec[Access_Step], count: i32, step: Access_Step) {
     if step.deref {
         if step.raw {
+            sb_push_str(g.output, "(");
+            emit_access_prefix(g, base, steps, count - 1);
+            sb_push_str(g.output, ")->");
+        } else if step.proven_kind == 3 {
             sb_push_str(g.output, "(");
             emit_access_prefix(g, base, steps, count - 1);
             sb_push_str(g.output, ")->");
@@ -1190,7 +1921,15 @@ emit_access_prefix: @unchecked proc(g: raw_ptr[Generator], base: raw_ptr[Express
             sb_push_str(g.output, "((");
             sb_push_str(g.output, pointee_c);
             sb_push_str(g.output, "*)");
-            if step.checked {
+            if step.proven_kind == 1 {
+                sb_push_str(g.output, "__lace_proven_borrow_addr(");
+                emit_access_prefix(g, base, steps, count - 1);
+                sb_push_str(g.output, "))->");
+            } else if step.proven_kind == 2 {
+                sb_push_str(g.output, "__lace_proven_owned_addr(");
+                emit_access_prefix(g, base, steps, count - 1);
+                sb_push_str(g.output, "))->");
+            } else if step.checked {
                 sb_push_str(g.output, "__lace_access_deref(");
                 emit_access_prefix(g, base, steps, count - 1);
                 emit_check_loc(g, step.token);
@@ -1206,10 +1945,149 @@ emit_access_prefix: @unchecked proc(g: raw_ptr[Generator], base: raw_ptr[Express
         emit_access_prefix(g, base, steps, count - 1);
         sb_push_str(g.output, ").");
     }
+}
+
+emit_string_receiver: @unchecked proc(g: raw_ptr[Generator], base: raw_ptr[Expression], steps: Vec[Access_Step], count: i32, step: Access_Step) {
+    if !step.deref {
+        emit_access_prefix(g, base, steps, count - 1);
+        return;
+    }
+    if step.raw {
+        sb_push_str(g.output, "(*(");
+        emit_access_prefix(g, base, steps, count - 1);
+        sb_push_str(g.output, "))");
+        return;
+    }
+    if step.proven_kind == 3 {
+        sb_push_str(g.output, "*(");
+        emit_access_prefix(g, base, steps, count - 1);
+        sb_push_str(g.output, ")");
+        return;
+    }
+    pointee_c: string = "string";
+    if step.pointee != 0 {
+        pointee_c = get_c_type(step.pointee[0], false);
+    }
+    if step.proven_kind == 1 {
+        sb_push_str(g.output, "(*((");
+        sb_push_str(g.output, pointee_c);
+        sb_push_str(g.output, "*)__lace_proven_borrow_addr(");
+        emit_access_prefix(g, base, steps, count - 1);
+        sb_push_str(g.output, ")))");
+    } else if step.proven_kind == 2 {
+        sb_push_str(g.output, "(*((");
+        sb_push_str(g.output, pointee_c);
+        sb_push_str(g.output, "*)__lace_proven_owned_addr(");
+        emit_access_prefix(g, base, steps, count - 1);
+        sb_push_str(g.output, ")))");
+    } else if step.checked {
+        sb_push_str(g.output, "(*((");
+        sb_push_str(g.output, pointee_c);
+        sb_push_str(g.output, "*)__lace_access_deref(");
+        emit_access_prefix(g, base, steps, count - 1);
+        emit_check_loc(g, step.token);
+        sb_push_str(g.output, ")))");
+    } else {
+        sb_push_str(g.output, "(*((");
+        sb_push_str(g.output, pointee_c);
+        sb_push_str(g.output, "*)__lace_access_raw_addr(");
+        emit_access_prefix(g, base, steps, count - 1);
+        sb_push_str(g.output, ")))");
+    }
+}
+
+emit_access_prefix: @unchecked proc(g: raw_ptr[Generator], base: raw_ptr[Expression], steps: Vec[Access_Step], count: i32) {
+    if count <= 0 {
+        walk_expression(g, base);
+        return;
+    }
+    step: Access_Step = steps[count - 1];
+    if step.string_kind == 1 {
+        sb_push_str(g.output, "__lace_string_length(");
+        emit_string_receiver(g, base, steps, count, step);
+        emit_check_loc(g, step.token);
+        sb_push_str(g.output, ")");
+        return;
+    }
+    if step.string_kind == 2 {
+        sb_push_str(g.output, "__lace_string_data(");
+        emit_string_receiver(g, base, steps, count, step);
+        emit_check_loc(g, step.token);
+        sb_push_str(g.output, ")");
+        return;
+    }
+    if step.selector != 0 {
+        match sel := step.selector {
+            Unary_Node => {
+                if sel.op == OP_ARRAY_INDEX && sel.index_check_kind == 4 && sel.base != 0 {
+                    match selbase := sel.base {
+                        Variable_Node => {
+                            field_tok: raw_ptr[Token] = selbase.symbol;
+                            sb_push_str(g.output, "__lace_string_byte(");
+                            emit_access_op_prefix(g, base, steps, count, step);
+                            sb_push_str(g.output, field_tok.tok);
+                            sb_push_str(g.output, ", (unsigned long long)(");
+                            walk_expression(g, sel.expr);
+                            sb_push_str(g.output, ")");
+                            emit_check_loc(g, sel.token);
+                            sb_push_str(g.output, ")");
+                            return;
+                        },
+                        Binary_Node => {},
+                        Number_Node => {},
+                        Call_Node => {},
+                        String_Literal => {},
+                        Unary_Node => {},
+                        Struct_Init_Node => {},
+                        Array_Literal => {}
+                    }
+                }
+                if sel.op == OP_ARRAY_INDEX && sel.index_check_kind == 2 && sel.base != 0 {
+                    match selbase := sel.base {
+                        Variable_Node => {
+                            elem_c: string = "void";
+                            if sel.deref_pointee != 0 {
+                                elem_c = get_c_type(sel.deref_pointee[0], false);
+                            }
+                            field_tok: raw_ptr[Token] = selbase.symbol;
+                            sb_push_str(g.output, "(*(");
+                            sb_push_str(g.output, elem_c);
+                            sb_push_str(g.output, "*)");
+                            sb_push_str(g.output, prelude_symbol(g, "lace_vec_addr_raw"));
+                            sb_push_str(g.output, "((");
+                            emit_access_op_prefix(g, base, steps, count, step);
+                            sb_push_str(g.output, field_tok.tok);
+                            sb_push_str(g.output, "), (unsigned long)(");
+                            walk_expression(g, sel.expr);
+                            sb_push_str(g.output, ")");
+                            emit_check_loc_void(g, sel.token);
+                            sb_push_str(g.output, "))");
+                            return;
+                        },
+                        Binary_Node => {},
+                        Number_Node => {},
+                        Call_Node => {},
+                        String_Literal => {},
+                        Unary_Node => {},
+                        Struct_Init_Node => {},
+                        Array_Literal => {}
+                    }
+                }
+            },
+            Binary_Node => {},
+            Number_Node => {},
+            Variable_Node => {},
+            Call_Node => {},
+            String_Literal => {},
+            Struct_Init_Node => {},
+            Array_Literal => {}
+        }
+    }
+    emit_access_op_prefix(g, base, steps, count, step);
     walk_expression(g, step.selector);
 }
 
-is_target_raw_pointer_type: @unchecked proc(t: Type) -> bool {
+is_target_raw_pointer_type: proc(t: Type) -> bool {
     match tt := t {
         Type_Pointer => { return tt.is_raw; },
         Type_Builtin => { return tt.kind == TYPE_VOID_PTR; },
@@ -1220,6 +2098,25 @@ is_target_raw_pointer_type: @unchecked proc(t: Type) -> bool {
         Type_Custom_Decl => {},
         Type_Custom => {},
         Type_Unknown => {}
+    }
+    return false;
+}
+
+type_is_dynamic_array_cg: @unchecked proc(t: Type) -> bool {
+    match tt := t {
+        Type_Dynamic_Array => { return true; },
+        Type_Unknown => {
+            if tt.resolved {
+                return type_is_dynamic_array_cg(tt.type_[0]);
+            }
+        },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {}
     }
     return false;
 }
@@ -1263,13 +2160,30 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
     match e := expr {
         Binary_Node => {
             if e.op == OP_ACCESS {
-                steps: [+]Access_Step = array_new(Access_Step);
-                collect_access_steps(e.rhs, e.needs_ptr_deref, e.deref_checked, e.token, e.deref_pointee, e.deref_raw, steps);
-                emit_access_prefix(g, e.lhs, steps, array_size(steps));
+                steps: Vec[Access_Step ]= vec_new(Access_Step);
+                collect_access_steps(e.rhs, e.needs_ptr_deref, e.deref_checked, e.token, e.deref_pointee, e.deref_raw, e.deref_proven_kind, e.string_field_kind, steps);
+                emit_access_prefix(g, e.lhs, steps, vec_size(steps));
                 return;
             }
             if e.ptr_cmp != 0 && (e.op == OP_EQUAL || e.op == OP_NOT_EQUAL) {
                 not_neg: bool = e.op == OP_NOT_EQUAL;
+                plain_cmp: bool = (e.ptr_cmp == 1 && borrow_expr_is_plain(e.lhs)) || (e.ptr_cmp == 2 && borrow_expr_is_plain(e.rhs)) || (e.ptr_cmp == 3 && borrow_expr_is_plain(e.lhs) && borrow_expr_is_plain(e.rhs));
+                if plain_cmp {
+                    sb_push_str(g.output, "(");
+                    if e.ptr_cmp == 2 {
+                        walk_expression(g, e.rhs);
+                    } else {
+                        walk_expression(g, e.lhs);
+                    }
+                    if not_neg { sb_push_str(g.output, " != "); } else { sb_push_str(g.output, " == "); }
+                    if e.ptr_cmp == 3 {
+                        walk_expression(g, e.rhs);
+                    } else {
+                        sb_push_str(g.output, "0");
+                    }
+                    sb_push_str(g.output, ")");
+                    return;
+                }
                 if not_neg {
                     sb_push_str(g.output, "(!");
                 }
@@ -1442,17 +2356,16 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
             } else if e.op == OP_ASSIGN {
                 sb_push_str(g.output, " = ");
             } else if e.op == OP_ACCESS {
-                if e.needs_ptr_deref { sb_push_str(g.output, "->"); }
-                else           { sb_push_str(g.output, ".");  }
+                if e.needs_ptr_deref { sb_push_str(g.output, "->"); } else { sb_push_str(g.output, ".");  }
                 //TODO: this looks right actually not sure why I put this as unreachable
                 // unreachable("Access operation should be handled elsewhere", #FILE, #LINE);
             } else if e.op == OP_ARRAY_INDEX {
                 //TODO: this looks right actually not sure why I put this as unreachable
-                unreachable("Array indexing should be handled elsewhere", #FILE, #LINE);
+                compiler_bug("Array indexing should be handled elsewhere", #FILE, #LINE);
             } else if e.op == OP_NOT {
-                unreachable("Unary operator '!' should not appear here", #FILE, #LINE);
+                compiler_bug("Unary operator '!' should not appear here", #FILE, #LINE);
             } else if e.op == OP_AND {
-                unreachable("Unary operator '&' should not appear here", #FILE, #LINE);
+                compiler_bug("Unary operator '&' should not appear here", #FILE, #LINE);
             } else if e.op == OP_LEFT_SHIFT {
                 sb_push_str(g.output, " << ");
             } else if e.op == OP_RIGHT_SHIFT {
@@ -1466,7 +2379,7 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
             } else if e.op == OP_MOD {
                 sb_push_str(g.output, " % ");
             } else {
-                panic("Operator codegen not implemented yet", #FILE, #LINE);
+                compiler_bug("Operator codegen not implemented yet", #FILE, #LINE);
             }
             walk_expression(g, e.rhs);
             sb_push_str(g.output, ")");
@@ -1485,7 +2398,7 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
             if e.new_name != 0 {
                 str = e.new_name[0];
             }
-            if g.in_variadic_proc && strcmp(str, "array_size") && array_size(e.args) == 1 {
+            if g.in_variadic_proc && (strcmp(str, "array_size") || strcmp(str, "vec_size")) && vec_size(e.args) == 1 {
                 first_arg: raw_ptr[Expression] = &e.args[0];
                 match fa := first_arg {
                     Variable_Node => {
@@ -1505,24 +2418,212 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
                     Array_Literal => {}
                 }
             }
-            if strcmp(str, "release") && array_size(e.args) == 1 {
-                sb_push_str(g.output, "__lace_ptr_release(");
+            if string_ends_with(str, "checked_owner_alive") && vec_size(e.args) == 1 {
+                sb_push_str(g.output, "__lace_owner_handle_alive(")
+                walk_expression(g, &e.args[0])
+                sb_push_str(g.output, ")")
+                return
+            }
+            if strcmp(str, "string_from_bytes") && vec_size(e.args) == 1 {
+                sb_push_str(g.output, "__lace_string_from_vec((");
+                walk_expression(g, &e.args[0]);
+                sb_push_str(g.output, ")");
+                emit_check_loc(g, token);
+                sb_push_str(g.output, ")");
+                return;
+            }
+            if strcmp(str, "string_to_bytes") && vec_size(e.args) == 1 {
+                sb_push_str(g.output, "__lace_string_to_vec((");
+                walk_expression(g, &e.args[0]);
+                sb_push_str(g.output, ")");
+                emit_check_loc(g, token);
+                sb_push_str(g.output, ")");
+                return;
+            }
+            if strcmp(str, "string_free") && vec_size(e.args) == 1 {
+                sb_push_str(g.output, "__lace_string_free((");
+                walk_expression(g, &e.args[0]);
+                sb_push_str(g.output, ")");
+                emit_check_loc(g, token);
+                sb_push_str(g.output, ")");
+                return;
+            }
+            if strcmp(str, "arena_new") && vec_size(e.args) == 0 {
+                sb_push_str(g.output, "__lace_arena_new(");
+                emit_check_loc_args(g, token);
+                sb_push(g.output, ')');
+                return;
+            }
+            if strcmp(str, "release") && vec_size(e.args) == 1 {
+                if e.release_arena {
+                    sb_push_str(g.output, "__lace_arena_release(");
+                } else {
+                    sb_push_str(g.output, "__lace_ptr_release(");
+                }
                 walk_expression(g, &e.args[0]);
                 emit_check_loc(g, token);
                 sb_push(g.output, ')');
                 return;
             }
-            wrap_macro_args: bool = false;
-            if strcmp(str, "array_append") || strcmp(str, "array_insert") {
-                wrap_macro_args = true;
+            if strcmp(str, "checked_ref") {
+                view_c: string = "void"
+                if e.intrinsic_type != 0 {
+                    view_c = get_c_type(e.intrinsic_type[0], false)
+                }
+                sb_push_str(g.output, "(")
+                sb_push_str(g.output, view_c)
+                sb_push_str(g.output, "){ (")
+                walk_expression(g, &e.args[0])
+                sb_push_str(g.output, "), (unsigned char*)&(")
+                walk_expression(g, &e.args[1])
+                sb_push_str(g.output, ") }")
+                return
             }
+            if strcmp(str, "slice") {
+                elem_c: string = "void"
+                if e.vec_elem_type != 0 {
+                    elem_c = get_c_type(e.vec_elem_type[0], false)
+                }
+                sb_push_str(g.output, "({ ")
+                if e.intrinsic_kind == 2 {
+                    sb_push_str(g.output, "__lace_vec_handle __slice_vec = (")
+                    walk_expression(g, &e.args[0])
+                    sb_push_str(g.output, "); unsigned long long __slice_total = ")
+                    sb_push_str(g.output, prelude_symbol(g, "lace_vec_size_raw"))
+                    sb_push_str(g.output, "(__slice_vec")
+                    emit_check_loc_void(g, token)
+                    sb_push_str(g.output, "); __lace_slice_make(")
+                    sb_push_str(g.output, prelude_symbol(g, "lace_vec_buffer_raw"))
+                    sb_push_str(g.output, "(__slice_vec")
+                    emit_check_loc_void(g, token)
+                    sb_push_str(g.output, "), __slice_total, ")
+                } else if e.intrinsic_kind == 3 {
+                    sb_push_str(g.output, "__lace_slice __slice_in = (")
+                    walk_expression(g, &e.args[0])
+                    sb_push_str(g.output, "); unsigned long long __slice_total = __slice_in.length; __lace_slice_make(__slice_in.data, __slice_total, ")
+                } else {
+                    sb_push_str(g.output, "unsigned long long __slice_total = (unsigned long long)(sizeof(")
+                    walk_expression(g, &e.args[0])
+                    sb_push_str(g.output, ") / sizeof(")
+                    sb_push_str(g.output, elem_c)
+                    sb_push_str(g.output, ")); __lace_slice_make((void*)(")
+                    walk_expression(g, &e.args[0])
+                    sb_push_str(g.output, "), __slice_total, ")
+                }
+                if vec_size(e.args) == 1 {
+                    sb_push_str(g.output, "0, __slice_total")
+                } else if vec_size(e.args) == 2 {
+                    walk_expression(g, &e.args[1])
+                    sb_push_str(g.output, ", __slice_total")
+                } else {
+                    walk_expression(g, &e.args[1])
+                    sb_push_str(g.output, ", ")
+                    walk_expression(g, &e.args[2])
+                }
+                sb_push_str(g.output, ", sizeof(")
+                sb_push_str(g.output, elem_c)
+                sb_push_str(g.output, ")")
+                emit_check_loc(g, token)
+                sb_push_str(g.output, "); })")
+                return
+            }
+            if (strcmp(str, "array_new") || strcmp(str, "vec_new")) {
+                if e.vec_new_type != 0 {
+                    new_c: string = get_c_type(e.vec_new_type[0], false);
+                    sb_push_str(g.output, prelude_symbol(g, "lace_vec_new_raw"));
+                    sb_push_str(g.output, "(sizeof(");
+                    sb_push_str(g.output, new_c);
+                    sb_push_str(g.output, ")");
+                    emit_check_loc_void(g, token);
+                    sb_push_str(g.output, ")");
+                    return;
+                }
+                if vec_size(e.args) == 1 {
+                    sb_push_str(g.output, prelude_symbol(g, "lace_vec_new_raw"));
+                    sb_push_str(g.output, "(sizeof(");
+                    walk_expression(g, &e.args[0]);
+                    sb_push_str(g.output, ")");
+                    emit_check_loc_void(g, token);
+                    sb_push_str(g.output, ")");
+                    return;
+                }
+            }
+            if (strcmp(str, "array_append") || strcmp(str, "vec_append")) && vec_size(e.args) == 2 {
+                sb_push_str(g.output, "({ __typeof__(");
+                walk_expression(g, &e.args[1]);
+                sb_push_str(g.output, ") __lace_vec_item = (");
+                walk_expression(g, &e.args[1]);
+                sb_push_str(g.output, "); ");
+                sb_push_str(g.output, prelude_symbol(g, "lace_vec_append_raw"));
+                sb_push_str(g.output, "((unsigned long*)&(");
+                walk_expression(g, &e.args[0]);
+                sb_push_str(g.output, "), (void*)&__lace_vec_item, (unsigned long)sizeof(__lace_vec_item)");
+                emit_check_loc_void(g, token);
+                sb_push_str(g.output, "); })");
+                return;
+            }
+            if (strcmp(str, "array_insert") || strcmp(str, "vec_insert")) && vec_size(e.args) == 3 {
+                sb_push_str(g.output, "({ __typeof__(");
+                walk_expression(g, &e.args[1]);
+                sb_push_str(g.output, ") __lace_vec_item = (");
+                walk_expression(g, &e.args[1]);
+                sb_push_str(g.output, "); ");
+                sb_push_str(g.output, prelude_symbol(g, "lace_vec_insert_raw"));
+                sb_push_str(g.output, "((unsigned long*)&(");
+                walk_expression(g, &e.args[0]);
+                sb_push_str(g.output, "), (void*)&__lace_vec_item, (unsigned long)(");
+                walk_expression(g, &e.args[2]);
+                sb_push_str(g.output, "), (unsigned long)sizeof(__lace_vec_item)");
+                emit_check_loc_void(g, token);
+                sb_push_str(g.output, "); })");
+                return;
+            }
+            if (strcmp(str, "array_resize") || strcmp(str, "vec_resize")) && vec_size(e.args) == 2 {
+                sb_push_str(g.output, prelude_symbol(g, "lace_vec_resize_raw"));
+                sb_push_str(g.output, "((unsigned long*)&(");
+                walk_expression(g, &e.args[0]);
+                sb_push_str(g.output, "), (unsigned long)(");
+                walk_expression(g, &e.args[1]);
+                sb_push_str(g.output, ")");
+                emit_check_loc_void(g, token);
+                sb_push_str(g.output, ")");
+                return;
+            }
+            if (strcmp(str, "array_size") || strcmp(str, "vec_size")) && vec_size(e.args) == 1 {
+                sb_push_str(g.output, prelude_symbol(g, "lace_vec_size_raw"));
+                sb_push_str(g.output, "((");
+                walk_expression(g, &e.args[0]);
+                sb_push_str(g.output, ")");
+                emit_check_loc_void(g, token);
+                sb_push_str(g.output, ")");
+                return;
+            }
+            if (strcmp(str, "array_type_size") || strcmp(str, "vec_type_size")) && vec_size(e.args) == 1 {
+                sb_push_str(g.output, prelude_symbol(g, "lace_vec_type_size_raw"));
+                sb_push_str(g.output, "((");
+                walk_expression(g, &e.args[0]);
+                sb_push_str(g.output, ")");
+                emit_check_loc_void(g, token);
+                sb_push_str(g.output, ")");
+                return;
+            }
+            if (strcmp(str, "array_free") || strcmp(str, "vec_free")) && vec_size(e.args) == 1 {
+                sb_push_str(g.output, prelude_symbol(g, "lace_vec_free_raw"));
+                sb_push_str(g.output, "((");
+                walk_expression(g, &e.args[0]);
+                sb_push_str(g.output, ")");
+                emit_check_loc_void(g, token);
+                sb_push_str(g.output, ")");
+                return;
+            }
+            wrap_macro_args: bool = false;
             sb_push_str(g.output, str);
             sb_push_str(g.output, "(");
             if e.variadic_choice_name != 0 {
                 choice_tok: raw_ptr[Token] = e.variadic_choice_name;
                 choice_name: string = choice_tok.tok;
                 fixed_count: i32 = e.variadic_fixed_count;
-                total_count: i32 = array_size(e.args);
+                total_count: i32 = vec_size(e.args);
                 for i: i32 = 0; i < fixed_count; i = i + 1 {
                     walk_expression(g, &e.args[i]);
                     sb_push_str(g.output, ", ");
@@ -1554,9 +2655,9 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
                     sb_push_str(g.output, "*)0, 0");
                 }
             } else {
-                for i: i32 = 0; i < array_size(e.args); i = i + 1 {
+                for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
                     conv: i32 = 0;
-                    if i < array_size(e.arg_conv) {
+                    if i < vec_size(e.arg_conv) {
                         conv = e.arg_conv[i];
                     }
                     if conv == 1 {
@@ -1574,7 +2675,7 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
                             sb_push(g.output, ')');
                         }
                     }
-                    if i != array_size(e.args) - 1 {
+                    if i != vec_size(e.args) - 1 {
                         sb_push_str(g.output, ", ");
                     }
                 }
@@ -1607,7 +2708,11 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
             } else if e.op == OP_BITWISE_NOT {
                 sb_push_str(g.output, "~");
             } else if e.op == OP_REFERENCE {
-                if e.ref_raw {
+                if borrow_expr_is_plain(expr) {
+                    sb_push_str(g.output, "&(");
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, ")");
+                } else if e.ref_raw {
                     sb_push_str(g.output, "(&(");
                     walk_expression(g, e.base);
                     sb_push_str(g.output, "))");
@@ -1625,6 +2730,16 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
                 }
                 return;
             } else if e.op == OP_ARRAY_INDEX {
+                if e.index_check_kind == 4 {
+                    sb_push_str(g.output, "__lace_string_byte(");
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, ", (unsigned long long)(");
+                    walk_expression(g, e.expr);
+                    sb_push_str(g.output, ")");
+                    emit_check_loc(g, e.token);
+                    sb_push_str(g.output, ")");
+                    return;
+                }
                 if e.index_check_kind == 3 && !e.deref_raw {
                     ptr_c: string = "void";
                     if e.deref_pointee != 0 {
@@ -1639,14 +2754,41 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
                     sb_push_str(g.output, "])");
                     return;
                 }
+                if e.index_check_kind == 5 {
+                    elem_c: string = "void"
+                    if e.deref_pointee != 0 {
+                        elem_c = get_c_type(e.deref_pointee[0], false)
+                    }
+                    sb_push_str(g.output, "(*(")
+                    sb_push_str(g.output, elem_c)
+                    sb_push_str(g.output, "*)__lace_slice_addr((")
+                    walk_expression(g, e.base)
+                    sb_push_str(g.output, "), (unsigned long long)(")
+                    walk_expression(g, e.expr)
+                    sb_push_str(g.output, "), sizeof(")
+                    sb_push_str(g.output, elem_c)
+                    sb_push_str(g.output, ")")
+                    emit_check_loc(g, e.token)
+                    sb_push_str(g.output, "))")
+                    return
+                }
                 if e.index_check_kind == 1 && const_index_in_bounds(e.expr, e.index_bound_expr) {
                     // compile-time constant index known in bounds: omit runtime check
                 } else if e.index_check_kind == 2 && !is_variadic_var_expr(g, e.base) {
-                    sb_push_str(g.output, "(*__lace_dyn_addr(");
+                    elem_c: string = "void";
+                    if e.deref_pointee != 0 {
+                        elem_c = get_c_type(e.deref_pointee[0], false);
+                    }
+                    sb_push_str(g.output, "(*(");
+                    sb_push_str(g.output, elem_c);
+                    sb_push_str(g.output, "*)");
+                    sb_push_str(g.output, prelude_symbol(g, "lace_vec_addr_raw"));
+                    sb_push_str(g.output, "((");
                     walk_expression(g, e.base);
-                    sb_push_str(g.output, ", ");
+                    sb_push_str(g.output, "), (unsigned long)(");
                     walk_expression(g, e.expr);
-                    emit_check_loc(g, e.token);
+                    sb_push_str(g.output, ")");
+                    emit_check_loc_void(g, e.token);
                     sb_push_str(g.output, "))");
                     return;
                 } else if e.index_check_kind == 1 || e.index_check_kind == 2 {
@@ -1683,20 +2825,15 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
             } else if e.op == OP_NEW {
                 target: Type = e.cast_to[0];
                 ctype: string = get_c_type(target, false);
-                sb_push_str(g.output, "({ __lace_access __lace_h = __lace_heap_new(sizeof(");
+                target_tag: string = type_mangle_string(target);
+                sb_push_str(g.output, "({ __lace_access __lace_h = __lace_alloc_new(sizeof(");
                 sb_push_str(g.output, ctype);
                 sb_push_str(g.output, "), ");
-                // emit file/line without leading comma: use custom location
-                if e.token != 0 {
-                    emit_c_string(g, e.token.filename);
-                    sb_push_str(g.output, ", ");
-                    sb_push_int(g.output, e.token.y);
-                } else {
-                    sb_push_str(g.output, "\"<unknown>\", 0");
-                }
+                emit_c_string(g, target_tag);
+                emit_check_loc(g, e.token);
                 sb_push_str(g.output, "); *(((");
                 sb_push_str(g.output, ctype);
-                sb_push_str(g.output, "*)__lace_heap_payload_for_init(__lace_h))) = (");
+                sb_push_str(g.output, "*)__lace_alloc_payload_for_init(__lace_h))) = (");
                 sb_push_str(g.output, ctype);
                 sb_push_str(g.output, ")");
                 append_zero_init_expr(g, target);
@@ -1707,10 +2844,26 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
                 if e.deref_pointee != 0 {
                     ptr_c = get_c_type(e.deref_pointee[0], false);
                 }
-                if e.deref_raw {
+                if borrow_expr_is_plain(e.base) {
+                    sb_push_str(g.output, "*(");
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, ")");
+                } else if e.deref_raw {
                     sb_push_str(g.output, "(*(");
                     walk_expression(g, e.base);
                     sb_push_str(g.output, "))");
+                } else if e.deref_proven_kind == 1 {
+                    sb_push_str(g.output, "(*((");
+                    sb_push_str(g.output, ptr_c);
+                    sb_push_str(g.output, "*)__lace_proven_borrow_addr(");
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, ")))");
+                } else if e.deref_proven_kind == 2 {
+                    sb_push_str(g.output, "(*((");
+                    sb_push_str(g.output, ptr_c);
+                    sb_push_str(g.output, "*)__lace_proven_owned_addr(");
+                    walk_expression(g, e.base);
+                    sb_push_str(g.output, ")))");
                 } else if e.deref_checked {
                     sb_push_str(g.output, "(*((");
                     sb_push_str(g.output, ptr_c);
@@ -1809,7 +2962,7 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
                 return;
             } else {
                 println(e.op);
-                panic("not implemented unary operation yet or invalid unary operation", #FILE, #LINE);
+                compiler_bug("not implemented unary operation yet or invalid unary operation", #FILE, #LINE);
             }
             walk_expression(g, e.base);
         },
@@ -1820,7 +2973,7 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
             sb_push(g.output, ')');
             if e.is_choice {
                 sb_push(g.output, '{');
-                assert(array_size(e.exprs) == 1, "Choice type initializer MUST have only one value", #FILE, #LINE);
+                compiler_bug_assert(vec_size(e.exprs) == 1, "Choice type initializer MUST have only one value", #FILE, #LINE);
                 sb_push_str(g.output, "._tag = ");
                 sb_push_int(g.output, e.tag);
                 
@@ -1831,7 +2984,7 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
                 walk_expression(g, &e.exprs[0]);
                 sb_push(g.output, '}');
             } else {
-                fields: [+]Field = array_new(Field);
+                fields: Vec[Field ]= vec_new(Field);
                 have_fields: bool = false;
                 def: raw_ptr[Type] = find_type_def_by_name(g, e.name);
                 if def != 0 {
@@ -1850,11 +3003,11 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
                         Type_Unknown => {}
                     }
                 }
-                given: i32 = array_size(e.exprs);
+                given: i32 = vec_size(e.exprs);
                 total: i32 = given;
-                if have_fields && given < array_size(fields) {
+                if have_fields && given < vec_size(fields) {
                     last_needed: i32 = given;
-                    for i: i32 = given; i < array_size(fields); i = i + 1 {
+                    for i: i32 = given; i < vec_size(fields); i = i + 1 {
                         f: Field = fields[i];
                         if type_contains_choice(g, f.type_name) {
                             last_needed = i + 1;
@@ -1865,7 +3018,9 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
                 sb_push(g.output, '{');
                 for i: i32 = 0; i < total; i = i + 1 {
                     if i < given {
-                        if have_fields && i < array_size(fields) && type_is_safe_pointer_cg(fields[i].type_name) && expr_is_zero_number(&e.exprs[i]) {
+                        if have_fields && i < vec_size(fields) && type_is_safe_pointer_cg(fields[i].type_name) && expr_is_zero_number(&e.exprs[i]) {
+                            sb_push_str(g.output, "{0,0}");
+                        } else if have_fields && i < vec_size(fields) && type_is_dynamic_array_cg(fields[i].type_name) && expr_is_zero_number(&e.exprs[i]) {
                             sb_push_str(g.output, "{0,0}");
                         } else {
                             walk_expression(g, &e.exprs[i]);
@@ -1884,9 +3039,9 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
         Array_Literal => {
             // TODO: can't zero the rest because we don't know how much is there as of right now
             sb_push(g.output, '{');
-            for i: i32 = 0; i < array_size(e.elements); i = i + 1 {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
                 walk_expression(g, &e.elements[i]);
-                if i != array_size(e.elements) - 1 {
+                if i != vec_size(e.elements) - 1 {
                     sb_push(g.output, ',');
                 }
             }
@@ -1897,7 +3052,7 @@ walk_expression: @unchecked proc(g: raw_ptr[Generator], expr_: raw_ptr[Expressio
 
 find_type_def_by_name: @unchecked proc(g: raw_ptr[Generator], name_tok: raw_ptr[Token]) -> raw_ptr[Type] {
     name: string = name_tok.tok;
-    for i: i32 = 0; i < array_size(g.types); i = i + 1 {
+    for i: i32 = 0; i < vec_size(g.types); i = i + 1 {
         tp: raw_ptr[Type] = &g.types[i];
         match t := tp[0] {
             Type_Custom_Decl => {
@@ -1933,8 +3088,8 @@ type_contains_choice: @unchecked proc(g: raw_ptr[Generator], t: Type) -> bool {
                 match d := def[0] {
                     Type_Choice => { return true; },
                     Type_Custom_Decl => {
-                        fields: [+]Field = d.fields;
-                        for i: i32 = 0; i < array_size(fields); i = i + 1 {
+                        fields: Vec[Field ]= d.fields;
+                        for i: i32 = 0; i < vec_size(fields); i = i + 1 {
                             f: Field = fields[i];
                             if type_contains_choice(g, f.type_name) {
                                 return true;
@@ -1998,8 +3153,8 @@ append_zero_init_expr: @unchecked proc(g: raw_ptr[Generator], t: Type) {
                         if type_contains_choice(g, t) {
                             sb_push_str(g.output, "{");
                             first: bool = true;
-                            fields: [+]Field = d.fields;
-                            for i: i32 = 0; i < array_size(fields); i = i + 1 {
+                            fields: Vec[Field ]= d.fields;
+                            for i: i32 = 0; i < vec_size(fields); i = i + 1 {
                                 f: Field = fields[i];
                                 if type_contains_choice(g, f.type_name) {
                                     if !first {
@@ -2089,6 +3244,23 @@ zero_init_type: @unchecked proc(g: raw_ptr[Generator], var_type: Type) {
 
 walk_variable_decl: @unchecked proc(g: raw_ptr[Generator], variable_decl: raw_ptr[Variable_Decl_Node]) {
     var_type: Type = variable_decl.var_type;
+    if borrow_decl_is_plain(variable_decl.symbol) {
+        pointee: Type = resolve_match_pointee_type(var_type);
+        pointee_c: string = get_c_type(pointee, false);
+        sb_push_str(g.output, pointee_c);
+        sb_push_str(g.output, "* ");
+        sym_name: raw_ptr[Token] = variable_decl.symbol;
+        sb_push_str(g.output, sym_name.tok);
+        if !variable_decl.is_arg {
+            if variable_decl.rhs != 0 {
+                sb_push_str(g.output, " = ");
+                walk_expression(g, variable_decl.rhs);
+            } else {
+                sb_push_str(g.output, " = 0");
+            }
+        }
+        return;
+    }
     is_arg: bool = variable_decl.is_arg;
     skip: bool = false;
 
@@ -2116,11 +3288,15 @@ walk_variable_decl: @unchecked proc(g: raw_ptr[Generator], variable_decl: raw_pt
             skip = true;
         },
         Type_Array => {
-            c_type_str: string = get_c_type(var_type, false);
-            sb_push_str(g.output, c_type_str);
-            sb_push(g.output, ' ');
-            is_arr = true;
-            size_expr = t.size;
+            c_type_str: string = get_c_type(var_type, false)
+            sb_push_str(g.output, c_type_str)
+            sb_push(g.output, ' ')
+            if t.is_slice {
+                is_arr = false
+            } else {
+                is_arr = true
+                size_expr = t.size
+            }
         },
         Type_Dynamic_Array => {
             c_type_str: string = get_c_type(var_type, false);
@@ -2130,10 +3306,10 @@ walk_variable_decl: @unchecked proc(g: raw_ptr[Generator], variable_decl: raw_pt
             dyn_inner_type = t.array_type;
         },
         Type_Choice => {
-            todo("implement walk for Type_Choice", #FILE, #LINE);
+            compiler_bug("implement walk for Type_Choice", #FILE, #LINE);
         },
         Type_Custom_Decl => {
-            unreachable("types should not be in the list of statements in any blocks", #FILE, #LINE);
+            compiler_bug("types should not be in the list of statements in any blocks", #FILE, #LINE);
         },
         Type_Custom => {
             type_str: string = get_c_type(var_type, false);
@@ -2142,7 +3318,7 @@ walk_variable_decl: @unchecked proc(g: raw_ptr[Generator], variable_decl: raw_pt
             is_type_custom = true;
         },
         Type_Unknown => {
-            assert(t.resolved, "an unresolved type of `Type_Unknown` has appeared in codegen", #FILE, #LINE);
+            compiler_bug_assert(t.resolved, "an unresolved type of `Type_Unknown` has appeared in codegen", #FILE, #LINE);
             c_type_str: string = get_c_type(t.type_[0], false);
             sb_push_str(g.output, c_type_str);
             sb_push(g.output, ' ');
@@ -2166,10 +3342,7 @@ walk_variable_decl: @unchecked proc(g: raw_ptr[Generator], variable_decl: raw_pt
                 }
             } else {
                 if is_dyn_arr {
-                    inner_type_str: string = get_c_type(dyn_inner_type[0], false);
-                    sb_push_str(g.output, " = array_new(");
-                    sb_push_str(g.output, inner_type_str);
-                    sb_push(g.output, ')');
+                    sb_push_str(g.output, " = {0}");
                 } else {
                     zero_init_type(g, var_type);
                 }
@@ -2230,7 +3403,7 @@ walk_if_node: @unchecked proc(g: raw_ptr[Generator], if_node: raw_ptr[If_Node]) 
         sb_push_str(g.output, ")\n");
         walk_block(g, &if_node.block, false);
     } else {
-        assert(if_node.is_else, "non else part of the If Node cannot have a null condition", #FILE, #LINE);
+        compiler_bug_assert(if_node.is_else, "non else part of the If Node cannot have a null condition", #FILE, #LINE);
         walk_block(g, &if_node.block, false);
     }
     if if_node.next != 0 {
@@ -2241,9 +3414,9 @@ walk_if_node: @unchecked proc(g: raw_ptr[Generator], if_node: raw_ptr[If_Node]) 
 walk_for_node: @unchecked proc(g: raw_ptr[Generator], for_node: raw_ptr[For_Node]) {
     if for_node.is_classic_for {
         sb_push_str(g.output, "for(");
-        assert(for_node.init != 0, "cannot have empty statements in for loops", #FILE, #LINE);
-        assert(for_node.condition != 0, "cannot have empty conditions in for loops", #FILE, #LINE);
-        assert(for_node.post != 0, "cannot have empty post-expressions in for loops", #FILE, #LINE);
+        compiler_bug_assert(for_node.init != 0, "cannot have empty statements in for loops", #FILE, #LINE);
+        compiler_bug_assert(for_node.condition != 0, "cannot have empty conditions in for loops", #FILE, #LINE);
+        compiler_bug_assert(for_node.post != 0, "cannot have empty post-expressions in for loops", #FILE, #LINE);
 
         walk_statement(g, for_node.init); // probably already adds a semicolon
         walk_expression(g, for_node.condition);
@@ -2294,7 +3467,7 @@ walk_match_node: @unchecked proc(g: raw_ptr[Generator], m: raw_ptr[Match_Node]) 
         walk_expression(g, subject.rhs);
         sb_push_str(g.output, "._tag) {\n");
     }
-    for i: i32 = 0; i < array_size(m.blocks); i = i + 1 {
+    for i: i32 = 0; i < vec_size(m.blocks); i = i + 1 {
         field: raw_ptr[Field] = &m.fields[i];
         field_name: raw_ptr[Token] = field.name;
         output_indentations(g);
@@ -2314,7 +3487,7 @@ walk_match_node: @unchecked proc(g: raw_ptr[Generator], m: raw_ptr[Match_Node]) 
     sb_push_str(g.output, "default: {\n");
     g.indentation_level = g.indentation_level + 1;
     output_indentations(g);
-    sb_push_str(g.output, "__lace_panic(\"invalid choice tag\"");
+    sb_push_str(g.output, "__lace_panic(\"choice value is uninitialized or has an invalid tag\"");
     emit_check_loc(g, m.token);
     sb_push_str(g.output, ");\n");
     output_indentations(g);
@@ -2342,20 +3515,31 @@ walk_expression_with_block: @unchecked proc(g: raw_ptr[Generator], expr_block_: 
 }
 
 has_active_arena_frame: @unchecked proc(g: raw_ptr[Generator]) -> bool {
-    return array_size(g.arena_stack) > 0;
+    return vec_size(g.arena_stack) > 0;
+}
+
+emit_alloc_frame_cleanup: @unchecked proc(g: raw_ptr[Generator], frame: Arena_Frame) {
+    sb_push_str(g.output, "__lace_ctx_pop(\"<runtime>\", 0); ");
+    if frame.owned {
+        if frame.kind == 1 {
+            sb_push_str(g.output, "__lace_arena_release(");
+            sb_push_str(g.output, frame.id_var);
+            sb_push_str(g.output, ", \"<runtime>\", 0); ");
+        } else if frame.kind == 3 {
+            sb_push_str(g.output, "__lace_pool_release(");
+            sb_push_str(g.output, frame.id_var);
+            sb_push_str(g.output, ", \"<runtime>\", 0); ");
+        }
+    }
 }
 
 emit_arena_exits_all: @unchecked proc(g: raw_ptr[Generator], inline_style: bool) {
-    for fi: i32 = array_size(g.arena_stack) - 1; fi >= 0; fi = fi - 1 {
+    for fi: i32 = vec_size(g.arena_stack) - 1; fi >= 0; fi = fi - 1 {
         frame: Arena_Frame = g.arena_stack[fi];
         if !inline_style {
             output_indentations(g);
         }
-        sb_push_str(g.output, "__lace_arena_exit(__lace_arena_id_");
-        sb_push_int(g.output, frame.arena_id);
-        sb_push_str(g.output, ", __lace_arena_saved_");
-        sb_push_int(g.output, frame.arena_id);
-        sb_push_str(g.output, ");");
+        emit_alloc_frame_cleanup(g, frame);
         if inline_style {
             sb_push_str(g.output, " ");
         } else {
@@ -2366,7 +3550,7 @@ emit_arena_exits_all: @unchecked proc(g: raw_ptr[Generator], inline_style: bool)
 
 emit_arena_exits_loop_exit: @unchecked proc(g: raw_ptr[Generator]) {
     loop_idx: i32 = 0 - 1;
-    for si: i32 = array_size(g.scope_stack) - 1; si >= 0; si = si - 1 {
+    for si: i32 = vec_size(g.scope_stack) - 1; si >= 0; si = si - 1 {
         sf: Scope_Frame = g.scope_stack[si];
         if sf.is_loop {
             loop_idx = si;
@@ -2376,25 +3560,21 @@ emit_arena_exits_loop_exit: @unchecked proc(g: raw_ptr[Generator]) {
     if loop_idx < 0 {
         return;
     }
-    for fi: i32 = array_size(g.arena_stack) - 1; fi >= 0; fi = fi - 1 {
+    for fi: i32 = vec_size(g.arena_stack) - 1; fi >= 0; fi = fi - 1 {
         frame: Arena_Frame = g.arena_stack[fi];
         if frame.scope_depth <= loop_idx {
             break;
         }
-        sb_push_str(g.output, "__lace_arena_exit(__lace_arena_id_");
-        sb_push_int(g.output, frame.arena_id);
-        sb_push_str(g.output, ", __lace_arena_saved_");
-        sb_push_int(g.output, frame.arena_id);
-        sb_push_str(g.output, "); ");
+        emit_alloc_frame_cleanup(g, frame);
     }
 }
 
 has_active_scope_frame: @unchecked proc(g: raw_ptr[Generator]) -> bool {
-    return array_size(g.scope_stack) > 0;
+    return vec_size(g.scope_stack) > 0;
 }
 
 emit_scope_exits_all: @unchecked proc(g: raw_ptr[Generator], inline_style: bool) {
-    for fi: i32 = array_size(g.scope_stack) - 1; fi >= 0; fi = fi - 1 {
+    for fi: i32 = vec_size(g.scope_stack) - 1; fi >= 0; fi = fi - 1 {
         frame: Scope_Frame = g.scope_stack[fi];
         if !inline_style {
             output_indentations(g);
@@ -2411,7 +3591,7 @@ emit_scope_exits_all: @unchecked proc(g: raw_ptr[Generator], inline_style: bool)
 }
 
 emit_scope_exits_loop_exit: @unchecked proc(g: raw_ptr[Generator]) {
-    for fi: i32 = array_size(g.scope_stack) - 1; fi >= 0; fi = fi - 1 {
+    for fi: i32 = vec_size(g.scope_stack) - 1; fi >= 0; fi = fi - 1 {
         frame: Scope_Frame = g.scope_stack[fi];
         sb_push_str(g.output, "__lace_scope_exit(__lace_scope_");
         sb_push_int(g.output, frame.scope_id);
@@ -2463,7 +3643,7 @@ match_subject_pointer_raw: @unchecked proc(t: Type) -> bool {
 }
 
 has_active_defer_frame: @unchecked proc(g: raw_ptr[Generator]) -> bool {
-    for i: i32 = 0; i < array_size(g.defer_stack); i = i + 1 {
+    for i: i32 = 0; i < vec_size(g.defer_stack); i = i + 1 {
         frame: Defer_Frame = g.defer_stack[i];
         if frame.block_id > 0 {
             return true;
@@ -2473,8 +3653,8 @@ has_active_defer_frame: @unchecked proc(g: raw_ptr[Generator]) -> bool {
 }
 
 emit_defer_flag_sets_at: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[Block_Node], pos: i32, block_id: i32) {
-    positions: [+]i32 = block.defer_positions;
-    for i: i32 = 0; i < array_size(positions); i = i + 1 {
+    positions: Vec[i32 ]= block.defer_positions;
+    for i: i32 = 0; i < vec_size(positions); i = i + 1 {
         p_i: i32 = positions[i];
         if p_i == pos {
             output_indentations(g);
@@ -2488,8 +3668,8 @@ emit_defer_flag_sets_at: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[B
 }
 
 emit_defer_cleanup_block: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[Block_Node], block_id: i32, inline_style: bool) {
-    defers: [+]Expression = block.defers;
-    for i: i32 = array_size(defers) - 1; i >= 0; i = i - 1 {
+    defers: Vec[Expression ]= block.defers;
+    for i: i32 = vec_size(defers) - 1; i >= 0; i = i - 1 {
         if !inline_style {
             output_indentations(g);
         }
@@ -2510,7 +3690,7 @@ emit_defer_cleanup_block: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[
 }
 
 emit_defer_cleanup_all: @unchecked proc(g: raw_ptr[Generator], inline_style: bool) {
-    for fi: i32 = array_size(g.defer_stack) - 1; fi >= 0; fi = fi - 1 {
+    for fi: i32 = vec_size(g.defer_stack) - 1; fi >= 0; fi = fi - 1 {
         frame: Defer_Frame = g.defer_stack[fi];
         if frame.block_id > 0 {
             emit_defer_cleanup_block(g, frame.block, frame.block_id, inline_style);
@@ -2519,7 +3699,7 @@ emit_defer_cleanup_all: @unchecked proc(g: raw_ptr[Generator], inline_style: boo
 }
 
 emit_defer_cleanup_loop_exit: @unchecked proc(g: raw_ptr[Generator]) {
-    for fi: i32 = array_size(g.defer_stack) - 1; fi >= 0; fi = fi - 1 {
+    for fi: i32 = vec_size(g.defer_stack) - 1; fi >= 0; fi = fi - 1 {
         frame: Defer_Frame = g.defer_stack[fi];
         if frame.block_id > 0 {
             emit_defer_cleanup_block(g, frame.block, frame.block_id, true);
@@ -2537,7 +3717,13 @@ walk_statement: @unchecked proc(g: raw_ptr[Generator], s: raw_ptr[Statement]) {
             es: raw_ptr[Expression_Statement] = n;
             match e := es {
                 Expression => {
-                    walk_expression(g, e);
+                    if expr_is_discard_call(e) {
+                        sb_push_str(g.output, "(void)(");
+                        walk_expression(g, e);
+                        sb_push_str(g.output, ")");
+                    } else {
+                        walk_expression(g, e);
+                    }
                     sb_push_str(g.output, ";\n");
                 },
                 Expression_Statement_With_Block => {
@@ -2627,23 +3813,155 @@ walk_statement: @unchecked proc(g: raw_ptr[Generator], s: raw_ptr[Statement]) {
         Arena_Block_Node => {
             arena_id: i32 = g.next_arena_id + 1;
             g.next_arena_id = arena_id;
-            sb_push_str(g.output, "unsigned long long __lace_arena_saved_");
-            sb_push_int(g.output, arena_id);
-            sb_push_str(g.output, " = __lace_current_arena;\n");
+            id_var: string = "__lace_arena_id_";
+            sb_id: String_Builder = sb_new();
+            sb_push_str(sb_id, id_var);
+            sb_push_int(sb_id, arena_id);
+            id_var = sb_to_string(sb_id);
+            sb_free(sb_id);
             output_indentations(g);
-            sb_push_str(g.output, "unsigned long long __lace_arena_id_");
-            sb_push_int(g.output, arena_id);
-            sb_push_str(g.output, " = __lace_arena_enter();\n");
-            frame: Arena_Frame = Arena_Frame{ arena_id, array_size(g.scope_stack) };
-            array_append(g.arena_stack, frame);
-            walk_block(g, &n.block, false);
-            array_resize(g.arena_stack, array_size(g.arena_stack) - 1);
-            output_indentations(g);
-            sb_push_str(g.output, "__lace_arena_exit(__lace_arena_id_");
-            sb_push_int(g.output, arena_id);
-            sb_push_str(g.output, ", __lace_arena_saved_");
-            sb_push_int(g.output, arena_id);
+            sb_push_str(g.output, "unsigned long long ");
+            sb_push_str(g.output, id_var);
+            sb_push_str(g.output, " = __lace_arena_new(");
+            if n.token != 0 {
+                emit_c_string(g, n.token.filename);
+                sb_push_str(g.output, ", ");
+                sb_push_int(g.output, n.token.y);
+            } else {
+                sb_push_str(g.output, "\"<runtime>\", 0");
+            }
             sb_push_str(g.output, ");\n");
+            output_indentations(g);
+            sb_push_str(g.output, "__lace_ctx_push_arena(");
+            sb_push_str(g.output, id_var);
+            if n.token != 0 {
+                sb_push_str(g.output, ", ");
+                emit_c_string(g, n.token.filename);
+                sb_push_str(g.output, ", ");
+                sb_push_int(g.output, n.token.y);
+            } else {
+                sb_push_str(g.output, ", \"<runtime>\", 0");
+            }
+            sb_push_str(g.output, ");\n");
+            g.pending_block_decl = "";
+            if n.name != 0 {
+                g.pending_block_decl = "__lace_arena_handle ";
+                sb_decl: String_Builder = sb_new();
+                sb_push_str(sb_decl, g.pending_block_decl);
+                name_tok: raw_ptr[Token] = n.name;
+                sb_push_str(sb_decl, name_tok.tok);
+                sb_push_str(sb_decl, " = ");
+                sb_push_str(sb_decl, id_var);
+                sb_push_str(sb_decl, ";\n");
+                g.pending_block_decl = sb_to_string(sb_decl);
+                sb_free(sb_decl);
+            }
+            frame: Arena_Frame = Arena_Frame{ arena_id, vec_size(g.scope_stack), id_var, true, 1 };
+            vec_append(g.arena_stack, frame);
+            walk_block(g, &n.block, false);
+            vec_resize(g.arena_stack, vec_size(g.arena_stack) - 1);
+            output_indentations(g);
+            sb_push_str(g.output, "__lace_ctx_pop(\"<runtime>\", 0);\n");
+            output_indentations(g);
+            sb_push_str(g.output, "__lace_arena_release(");
+            sb_push_str(g.output, id_var);
+            sb_push_str(g.output, ", \"<runtime>\", 0);\n");
+        },
+        Pool_Block_Node => {
+            arena_id: i32 = g.next_arena_id + 1;
+            g.next_arena_id = arena_id;
+            id_var: string = "__lace_pool_id_";
+            sb_id: String_Builder = sb_new();
+            sb_push_str(sb_id, id_var);
+            sb_push_int(sb_id, arena_id);
+            id_var = sb_to_string(sb_id);
+            sb_free(sb_id);
+            elem_type: Type = n.element_type;
+            elem_c: string = get_c_type(elem_type, false);
+            elem_tag: string = type_mangle_string(elem_type);
+            output_indentations(g);
+            sb_push_str(g.output, "unsigned long long ");
+            sb_push_str(g.output, id_var);
+            sb_push_str(g.output, " = __lace_pool_new(sizeof(");
+            sb_push_str(g.output, elem_c);
+            sb_push_str(g.output, "), ");
+            emit_c_string(g, elem_tag);
+            if n.token != 0 {
+                sb_push_str(g.output, ", ");
+                emit_c_string(g, n.token.filename);
+                sb_push_str(g.output, ", ");
+                sb_push_int(g.output, n.token.y);
+            } else {
+                sb_push_str(g.output, ", \"<runtime>\", 0");
+            }
+            sb_push_str(g.output, ");\n");
+            output_indentations(g);
+            sb_push_str(g.output, "__lace_ctx_push_pool(");
+            sb_push_str(g.output, id_var);
+            if n.token != 0 {
+                sb_push_str(g.output, ", ");
+                emit_c_string(g, n.token.filename);
+                sb_push_str(g.output, ", ");
+                sb_push_int(g.output, n.token.y);
+            } else {
+                sb_push_str(g.output, ", \"<runtime>\", 0");
+            }
+            sb_push_str(g.output, ");\n");
+            g.pending_block_decl = "unsigned long long ";
+            sb_decl: String_Builder = sb_new();
+            sb_push_str(sb_decl, g.pending_block_decl);
+            name_tok: raw_ptr[Token] = n.name;
+            sb_push_str(sb_decl, name_tok.tok);
+            sb_push_str(sb_decl, " = ");
+            sb_push_str(sb_decl, id_var);
+            sb_push_str(sb_decl, ";\n");
+            g.pending_block_decl = sb_to_string(sb_decl);
+            sb_free(sb_decl);
+            frame: Arena_Frame = Arena_Frame{ arena_id, vec_size(g.scope_stack), id_var, true, 3 };
+            vec_append(g.arena_stack, frame);
+            walk_block(g, &n.block, false);
+            vec_resize(g.arena_stack, vec_size(g.arena_stack) - 1);
+            output_indentations(g);
+            sb_push_str(g.output, "__lace_ctx_pop(\"<runtime>\", 0);\n");
+            output_indentations(g);
+            sb_push_str(g.output, "__lace_pool_release(");
+            sb_push_str(g.output, id_var);
+            sb_push_str(g.output, ", \"<runtime>\", 0);\n");
+        },
+        With_Arena_Node => {
+            arena_id: i32 = g.next_arena_id + 1;
+            g.next_arena_id = arena_id;
+            id_var: string = "__lace_arena_expr_";
+            sb_id: String_Builder = sb_new();
+            sb_push_str(sb_id, id_var);
+            sb_push_int(sb_id, arena_id);
+            id_var = sb_to_string(sb_id);
+            sb_free(sb_id);
+            output_indentations(g);
+            sb_push_str(g.output, "__lace_arena_handle ");
+            sb_push_str(g.output, id_var);
+            sb_push_str(g.output, " = ");
+            walk_expression(g, n.expression);
+            sb_push_str(g.output, ";\n");
+            output_indentations(g);
+            sb_push_str(g.output, "__lace_ctx_push_arena(");
+            sb_push_str(g.output, id_var);
+            if n.token != 0 {
+                sb_push_str(g.output, ", ");
+                emit_c_string(g, n.token.filename);
+                sb_push_str(g.output, ", ");
+                sb_push_int(g.output, n.token.y);
+            } else {
+                sb_push_str(g.output, ", \"<runtime>\", 0");
+            }
+            sb_push_str(g.output, ");\n");
+            g.pending_block_decl = "";
+            frame: Arena_Frame = Arena_Frame{ arena_id, vec_size(g.scope_stack), id_var, false, 2 };
+            vec_append(g.arena_stack, frame);
+            walk_block(g, &n.block, false);
+            vec_resize(g.arena_stack, vec_size(g.arena_stack) - 1);
+            output_indentations(g);
+            sb_push_str(g.output, "__lace_ctx_pop(\"<runtime>\", 0);\n");
         }
     }
 }
@@ -2651,8 +3969,8 @@ walk_statement: @unchecked proc(g: raw_ptr[Generator], s: raw_ptr[Statement]) {
 walk_block: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[Block_Node], skip_braces: bool) {
     is_loop_block: bool = g.pending_loop_block;
     g.pending_loop_block = false;
-    emit_scope: bool = !g.in_unchecked && block.scope != 0;
-    has_defers: bool = array_size(block.defers) > 0;
+    emit_scope: bool = !g.in_unchecked && block.scope != 0 && borrow_scope_is_runtime(block.scope);
+    has_defers: bool = vec_size(block.defers) > 0;
     block_id: i32 = 0;
     pushed_frame: bool = false;
     if has_defers || is_loop_block {
@@ -2661,18 +3979,24 @@ walk_block: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[Block_Node], s
             block_id = g.next_defer_block_id;
         }
         frame: Defer_Frame = Defer_Frame{ block_id, block, is_loop_block };
-        array_append(g.defer_stack, frame);
+        vec_append(g.defer_stack, frame);
         pushed_frame = true;
     }
     if block.scope != 0 && !skip_braces {
         output_indentations(g);
         sb_push_str(g.output, "{\n");
     }
+    block_decl: string = g.pending_block_decl;
+    g.pending_block_decl = "";
     save: u32 = g.current_scope;
     g.indentation_level = g.indentation_level + 1;
+    if block_decl.length > 0 {
+        output_indentations(g);
+        sb_push_str(g.output, block_decl);
+    }
     if emit_scope {
         scope_fr: Scope_Frame = Scope_Frame{ block.scope, is_loop_block };
-        array_append(g.scope_stack, scope_fr);
+        vec_append(g.scope_stack, scope_fr);
         output_indentations(g);
         sb_push_str(g.output, "unsigned long long __lace_scope_");
         sb_push_int(g.output, block.scope);
@@ -2680,7 +4004,7 @@ walk_block: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[Block_Node], s
     }
 
     if has_defers {
-        for i: i32 = 0; i < array_size(block.defers); i = i + 1 {
+        for i: i32 = 0; i < vec_size(block.defers); i = i + 1 {
             output_indentations(g);
             sb_push_str(g.output, "bool __lace_d_");
             sb_push_int(g.output, block_id);
@@ -2690,7 +4014,7 @@ walk_block: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[Block_Node], s
         }
     }
 
-    for i: i32 = 0; i < array_size(block.statements); i = i + 1 {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
         statement: Statement = block.statements[i];
         if has_defers {
             emit_defer_flag_sets_at(g, block, i, block_id);
@@ -2706,7 +4030,7 @@ walk_block: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[Block_Node], s
     }
 
     if has_defers {
-        emit_defer_flag_sets_at(g, block, array_size(block.statements), block_id);
+        emit_defer_flag_sets_at(g, block, vec_size(block.statements), block_id);
         emit_defer_cleanup_block(g, block, block_id, false);
     }
     if emit_scope {
@@ -2714,7 +4038,7 @@ walk_block: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[Block_Node], s
         sb_push_str(g.output, "__lace_scope_exit(__lace_scope_");
         sb_push_int(g.output, block.scope);
         sb_push_str(g.output, ");\n");
-        array_resize(g.scope_stack, array_size(g.scope_stack) - 1);
+        vec_resize(g.scope_stack, vec_size(g.scope_stack) - 1);
     }
 
     g.indentation_level = g.indentation_level - 1;
@@ -2723,31 +4047,57 @@ walk_block: @unchecked proc(g: raw_ptr[Generator], block: raw_ptr[Block_Node], s
         sb_push_str(g.output, "}\n");
     }
     if pushed_frame {
-        array_resize(g.defer_stack, array_size(g.defer_stack) - 1);
+        vec_resize(g.defer_stack, vec_size(g.defer_stack) - 1);
     }
 }
 
-codegen_start: @unchecked proc(ast: raw_ptr[Ast], out_name: string) {
+prelude_symbol: @unchecked proc(g: raw_ptr[Generator], name: string) -> string {
+    return string_concat(g.prelude_prefix, name);
+}
+
+find_prelude_prefix: @unchecked proc(g: raw_ptr[Generator]) -> string {
+    suffix: string = "lace_vec_new_raw";
+    for i: i32 = 0; i < vec_size(g.procs); i = i + 1 {
+        header: raw_ptr[Proc_Header_Node] = &g.procs[i];
+        name_tok: raw_ptr[Token] = header.name;
+        name: string = name_tok.tok;
+        if string_ends_with(name, suffix) {
+            end: i32 = cast(i32)name.length - cast(i32)suffix.length;
+            if end >= 0 {
+                return string_slice(name, 0, end);
+            }
+        }
+    }
+    return "";
+}
+
+codegen_start: @unchecked proc(ast: raw_ptr[Ast], out_name: string, emit_c_only: bool, c_out_name: string, cc_extra_flags: string, cc_mode: i32) -> i32 {
     g: raw_ptr[Generator] = calloc(1, sizeof(Generator));
-    sb: raw_ptr[String_Builder] = calloc(1, sizeof(String_Builder));
+    sb: String_Builder = sb_new();
     g.procs = ast.procs;
+    g.prelude_prefix = find_prelude_prefix(g);
     g.output = sb;
     g.indentation_level = 0;
     g.strings = ast.strings;
     g.types = ast.types;
     g.scopes = ast.scopes;
-    g.defer_stack = array_new(Defer_Frame);
-    g.scope_stack = array_new(Scope_Frame);
-    g.arena_stack = array_new(Arena_Frame);
+    g.defer_stack = vec_new(Defer_Frame);
+    g.scope_stack = vec_new(Scope_Frame);
+    g.arena_stack = vec_new(Arena_Frame);
     g.next_arena_id = 0;
+    g.pending_block_decl = "";
     g.in_unchecked = false;
     g.next_defer_block_id = 0;
     g.pending_loop_block = false;
-    c_sb: String_Builder;
-    sb_push_str(&c_sb, out_name);
-    sb_push_str(&c_sb, ".c");
-    c_name: string = sb_to_string(&c_sb);
-    sb_free(&c_sb);
+    c_sb: String_Builder = sb_new();
+    if c_out_name.length > 0 {
+        sb_push_str(c_sb, c_out_name);
+    } else {
+        sb_push_str(c_sb, out_name);
+        sb_push_str(c_sb, ".c");
+    }
+    c_name: string = sb_to_string(c_sb);
+    sb_free(c_sb);
     g.out_c_name = c_name;
     g.out_bin_name = out_name;
     
@@ -2756,9 +4106,13 @@ codegen_start: @unchecked proc(ast: raw_ptr[Ast], out_name: string) {
     //TODO: walk root block
     walk_block(g, &ast.root_block, false);
 
-    write_string_builder_to_file(sb, g.out_c_name);
-    compile(g.out_c_name, g.out_bin_name);
+    write_string_builder_to_file(g.output, g.out_c_name);
+    status: i32 = 0;
+    if !emit_c_only {
+        status = compile(g.out_c_name, g.out_bin_name, cc_extra_flags, cc_mode);
+    }
     
-    free(sb);
+    sb_free(g.output);
     free(g);
+    return status;
 }

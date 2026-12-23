@@ -1,0 +1,5 @@
+main: proc() {
+    a: Arena;
+    defer release(a);
+    a = arena_new();
+}

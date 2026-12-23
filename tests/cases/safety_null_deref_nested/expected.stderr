@@ -1,1 +1,7 @@
-runtime panic: null pointer dereference at main.lace:5
+
+main.lace:5:
+Runtime error: cannot dereference a nil pointer
+3 |     a: Node = Node{ 1, 0 };
+4 |     p: *Node = &a;
+5 |     println(p.next.value);
+6 | }

@@ -1,1 +1,7 @@
-runtime panic: integer overflow at main.lace:4
+
+main.lace:4:
+Runtime error: integer multiplication overflowed
+2 |     a: i32 = 100000;
+3 |     b: i32 = 100000;
+4 |     println(a * b);
+5 | }

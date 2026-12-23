@@ -1,0 +1,18 @@
+Node: type struct { value: i32 }
+Box: type struct[T] { items: Vec[T] }
+
+main: proc() {
+    b: Box[Node] = Box[Node]{ vec_new(Node) };
+    vec_append(b.items, Node{ 8 });
+    println(vec_size(b.items), " ", b.items[0].value);
+    vec_free(b.items);
+
+    nested: Vec[Vec[i32]] = vec_new(Vec[i32]);
+    inner: Vec[i32] = vec_new(i32);
+    vec_append(inner, 12);
+    vec_append(nested, inner);
+    tmp: Vec[i32] = nested[0];
+    println(tmp[0]);
+    vec_free(tmp);
+    vec_free(nested);
+}

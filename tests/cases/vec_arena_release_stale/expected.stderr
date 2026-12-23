@@ -1,0 +1,7 @@
+
+main.lace:8:
+Runtime error: cannot access vector: it has already been released or is stale
+ 6 |         keep = v;
+ 7 |     }
+ 8 |     println(keep[0]);
+ 9 | }

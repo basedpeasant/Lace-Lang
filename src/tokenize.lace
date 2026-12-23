@@ -4,7 +4,8 @@ Token: type struct {
 	y: i32,
 	tok: string,
 	tt: i32,
-	filename: string
+	filename: string,
+	is_core: bool
 }
 
 // TokenType "Enum" -- no enums yet
@@ -70,31 +71,34 @@ TK_CONTINUE:      u8 = 59;
 TK_CAST:          u8 = 60;
 TK_ELLIPSIS:      u8 = 61;
 
-clone_string: @unchecked proc(str: string) -> string {
-	ptr: raw_ptr[u8];
-    ptr = calloc(str.length + 1, sizeof(char));
-    for i: i32 = 0; i < str.length; i = i + 1 {
-        ptr[i] = str.ptr[i];
-	}
-    ptr[str.length] = 0;
-    ret: string = string{ str.length, ptr };
-	return ret;
+clone_string: proc(str: string) -> string {
+    return string_copy(str);
 }
 
-create_token: @unchecked proc(x: i32, y: i32, str: string, filename: string) -> Token {
+is_core_source_filename: proc(filename: string) -> bool {
+    if strcmp(filename, "runtime.lace") || strcmp(filename, "prelude.lace") {
+        return true;
+    }
+    if string_ends_with(filename, "/runtime.lace") || string_ends_with(filename, "/prelude.lace") {
+        return true;
+    }
+    return false;
+}
+
+create_token: proc(x: i32, y: i32, str: string, filename: string) -> Token {
 	tt: u8 = get_tt(str);
-	ret: Token = Token{ x, y, clone_string(str), tt, filename };
+	ret: Token = Token{ x, y, clone_string(str), tt, filename, is_core_source_filename(filename) };
 	return ret;
 }
 
-is_whitespace: @unchecked proc(c: u8) -> i32 {
+is_whitespace: proc(c: u8) -> i32 {
 	if c == ' ' || c == '\n' || c == '\t' {
 		return true;
 	}
 	return false;
 }
 
-get_delim_tt: @unchecked proc(c: u8) -> u8 {
+get_delim_tt: proc(c: u8) -> u8 {
 	if c == '@' {
 		return TK_AT;
 	} else if c == '+' {
@@ -151,7 +155,7 @@ get_delim_tt: @unchecked proc(c: u8) -> u8 {
 	return TK_UNKNOWN;
 }
 
-get_keyword_tt: @unchecked proc(str: string) -> u8 {
+get_keyword_tt: proc(str: string) -> u8 {
 	if strcmp(str, "for") {
 		return TK_FOR;
 	} else if strcmp(str, "if") {
@@ -189,7 +193,7 @@ get_keyword_tt: @unchecked proc(str: string) -> u8 {
 	}
 }
 
-get_double_delim_tt: @unchecked proc(c: u8, p: u8) -> u8 {
+get_double_delim_tt: proc(c: u8, p: u8) -> u8 {
     if c == ':' && p == '=' {
         return TK_SHORT_ASSIGN;
     } else if c == ':' && p == ':' {
@@ -225,7 +229,7 @@ get_double_delim_tt: @unchecked proc(c: u8, p: u8) -> u8 {
     }
 }
 
-is_double_delim: @unchecked proc(c: u8, p: u8) -> u8 {
+is_double_delim: proc(c: u8, p: u8) -> u8 {
     if c == ':' && p == '=' {
         return true;
     } else if c == ':' && p == ':' {
@@ -262,7 +266,7 @@ is_double_delim: @unchecked proc(c: u8, p: u8) -> u8 {
 }
 
 
-is_digit: @unchecked proc(c: u8) -> bool {
+is_digit: proc(c: u8) -> bool {
 	if c == '0' {
 		return true;
 	} else if c == '1' {
@@ -287,7 +291,7 @@ is_digit: @unchecked proc(c: u8) -> bool {
 	return false;
 }
 
-is_hex_digit: @unchecked proc(c: u8) -> bool {
+is_hex_digit: proc(c: u8) -> bool {
     if c >= 48 && c <= 57 {
         return true;
     } else if c >= 65 && c <= 70 {
@@ -299,18 +303,18 @@ is_hex_digit: @unchecked proc(c: u8) -> bool {
     }
 }
 
-is_number: @unchecked proc(str: string) -> bool {
-    if str.length > 2 && str.ptr[0] == '0' && str.ptr[1] == 'x' {
+is_number: proc(str: string) -> bool {
+    if str.length > 2 && str[0] == '0' && str[1] == 'x' {
         // Hex
         // 0 1 2 3 4 5 6 7 8 9 A B C D E F
         for i: i32 = 2; i < str.length; i = i + 1 {
-            if !is_hex_digit(str.ptr[i]) {
+            if !is_hex_digit(str[i]) {
                 return false;
             }
         }
     } else {
         for i: i32 = 0; i < str.length; i = i + 1 {
-            if !is_digit(str.ptr[i]) {
+            if !is_digit(str[i]) {
                 return false;
             }
         }
@@ -318,15 +322,15 @@ is_number: @unchecked proc(str: string) -> bool {
 	return true;
 }
 
-get_tt: @unchecked proc(tok: string) -> u8 {
+get_tt: proc(tok: string) -> u8 {
 	if tok.length == 1 {
-		tt: u8 = get_delim_tt(tok.ptr[0]);
+		tt: u8 = get_delim_tt(tok[0]);
 		if tt != TK_UNKNOWN {
 			return tt;
 		}
 	} else if tok.length == 2 {
-		c: u8 = tok.ptr[0];
-		p: u8 = tok.ptr[1];
+		c: u8 = tok[0];
+		p: u8 = tok[1];
 		tt: u8 = get_double_delim_tt(c, p);
 		if tt != TK_UNKNOWN {
 			return tt;
@@ -350,7 +354,7 @@ get_tt: @unchecked proc(tok: string) -> u8 {
 	}
 }
 
-is_delim: @unchecked proc(c: u8) -> bool {
+is_delim: proc(c: u8) -> bool {
 	if c == '@' {
 		return true;
 	} else if c == '+' {
@@ -407,104 +411,168 @@ is_delim: @unchecked proc(c: u8) -> bool {
 	return false;
 }
 
-tokenize: @unchecked proc(src: raw_ptr[string], filename: string) -> [+]Token {
+token_ends_statement: proc(tok: Token) -> bool {
+	if tok.tt == TK_WORD || tok.tt == TK_NUMBER || tok.tt == TK_DOUBLE_QUOTE || tok.tt == TK_SINGLE_QUOTE {
+		return true;
+	}
+	if tok.tt == TK_RETURN || tok.tt == TK_BREAK || tok.tt == TK_CONTINUE {
+		return true;
+	}
+	if tok.tt == TK_CLOSE_PAREN || tok.tt == TK_CLOSE_SQUARE || tok.tt == TK_CLOSE_CURLY || tok.tt == TK_DEREF {
+		return true;
+	}
+	return false;
+}
+
+// Go-style automatic semicolon insertion: a newline after a token that can end
+// a statement acts as a statement terminator. Terminators are also synthesized
+// before closing delimiters, where Go permits omitting them. Explicit semicolons
+// remain valid.
+insert_semicolons: proc(tokens: Vec[Token]) -> Vec[Token ]{
+	ret: Vec[Token ]= vec_new(Token);
+	for i: i32 = 0; i < vec_size(tokens); i = i + 1 {
+		tok: Token = tokens[i];
+		vec_append(ret, tok);
+		line_end: bool = i + 1 == vec_size(tokens);
+		before_close: bool = false;
+		if i + 1 < vec_size(tokens) {
+			next: Token = tokens[i + 1];
+			if next.y > tok.y {
+				line_end = true;
+			}
+			if next.tt == TK_CLOSE_PAREN || next.tt == TK_CLOSE_SQUARE || next.tt == TK_CLOSE_CURLY {
+				before_close = true;
+			}
+		}
+		if (line_end || before_close) && token_ends_statement(tok) {
+			semi: Token = create_token(tok.x, tok.y, ";", tok.filename);
+			vec_append(ret, semi);
+		}
+	}
+	return ret;
+}
+
+tokenize: proc(src: string, filename: string) -> Vec[Token ]{
 	x: i32 = 0;
 	y: i32 = 1;
 	token_start_x: i32 = 0;
-	current_string: String_Builder;
-	ret: [+]Token;
+	current_string: String_Builder = sb_new();
+	ret: Vec[Token];
 
 	for i: i32 = 0; i < src.length; i = i + 1 {
-		c: u8 = src.ptr[i];
+		c: u8 = src[i];
 		p: u8 = 0;
 		if i + 1 >= src.length {
-			if current_string.length > 0 {
-				token: Token = create_token(token_start_x, y, sb_to_string(&current_string), filename);
-				array_append(ret, token);
-				sb_clear(&current_string);
-			}
-			if is_delim(c) {
+			if c == '\n' {
+				if vec_size(current_string.bytes) > 0 {
+					token: Token = create_token(token_start_x, y, sb_to_string(current_string), filename);
+					vec_append(ret, token);
+					sb_clear(current_string);
+				}
+			} else if is_whitespace(c) {
+				if vec_size(current_string.bytes) > 0 {
+					token: Token = create_token(token_start_x, y, sb_to_string(current_string), filename);
+					vec_append(ret, token);
+					sb_clear(current_string);
+				}
+			} else if is_delim(c) {
+				if vec_size(current_string.bytes) > 0 {
+					token: Token = create_token(token_start_x, y, sb_to_string(current_string), filename);
+					vec_append(ret, token);
+					sb_clear(current_string);
+				}
 				token_start_x = x;
-				token: Token = create_token(token_start_x, y, sb_to_string(&current_string), filename);
-				array_append(ret, token);
+				sb_push(current_string, c);
+				token: Token = create_token(token_start_x, y, sb_to_string(current_string), filename);
+				vec_append(ret, token);
+				sb_clear(current_string);
+			} else {
+				if vec_size(current_string.bytes) == 0 {
+					token_start_x = x;
+				}
+				sb_push(current_string, c);
+				token: Token = create_token(token_start_x, y, sb_to_string(current_string), filename);
+				vec_append(ret, token);
+				sb_clear(current_string);
 			}
 			break;
 		} else {
-			p = src.ptr[i + 1];
+			p = src[i + 1];
 		}
 
 		if c == '\n' {
-			if current_string.length > 0 {
-				token: Token = create_token(token_start_x, y, sb_to_string(&current_string), filename);
-				array_append(ret, token);
-				sb_clear(&current_string);
+			if vec_size(current_string.bytes) > 0 {
+				token: Token = create_token(token_start_x, y, sb_to_string(current_string), filename);
+				vec_append(ret, token);
+				sb_clear(current_string);
 			}
 			x = 0;
 			y = y + 1;
 		} else if is_whitespace(c) {
 			// save token
-			if current_string.length > 0 {
-				token: Token = create_token(token_start_x, y, sb_to_string(&current_string), filename);
-				array_append(ret, token);
-				sb_clear(&current_string);
+			if vec_size(current_string.bytes) > 0 {
+				token: Token = create_token(token_start_x, y, sb_to_string(current_string), filename);
+				vec_append(ret, token);
+				sb_clear(current_string);
 			}
 			x = x + 1;
 		} else if c == '#' {
-			if current_string.length > 0 {
-				token: Token = create_token(token_start_x, y, sb_to_string(&current_string), filename);
-				array_append(ret, token);
-				sb_clear(&current_string);
+			if vec_size(current_string.bytes) > 0 {
+				token: Token = create_token(token_start_x, y, sb_to_string(current_string), filename);
+				vec_append(ret, token);
+				sb_clear(current_string);
 			}
-			// NOTE: we don't check if i goes over the string length here
+			hash_x: i32 = x;
 			i = i + 1;
-			c = src.ptr[i];
 			x = x + 1;
 			token_start_x = x;
-			p = src.ptr[i + 1];
-			for !is_delim(p) && !is_whitespace(p) {
-				sb_push(&current_string, c);
+			for i < src.length {
+				ch: u8 = src[i];
+				if is_delim(ch) || is_whitespace(ch) {
+					break;
+				}
+				sb_push(current_string, ch);
 				i = i + 1;
 				x = x + 1;
-				c = src.ptr[i];
-				if i >= src.length + 1 {
-					panic("unreachable (in directive loop)", #FILE, #LINE);
-				}
-				p = src.ptr[i + 1];
 			}
-			sb_push(&current_string, c);
-			tmp: string = sb_to_string(&current_string);
-			if strcmp(tmp, "FILE") {
+			dir_s: string = sb_to_string(current_string);
+			if strcmp(dir_s, "FILE") {
 				token: Token = create_token(token_start_x, y, filename, filename);
 				token.tt = TK_DOUBLE_QUOTE;
-				array_append(ret, token);
-				sb_clear(&current_string);
-			} else if strcmp(tmp, "LINE") {
-				num_sb: String_Builder;
-				sb_push_i64(&num_sb, y);
-				buf_string: string = sb_to_string(&num_sb);
+				vec_append(ret, token);
+			} else if strcmp(dir_s, "LINE") {
+				num_sb: String_Builder = sb_new();
+				sb_push_i64(num_sb, y);
+				buf_string: string = sb_to_string(num_sb);
 				token: Token = create_token(token_start_x, y, buf_string, filename);
-				array_append(ret, token);
-				free(buf_string.ptr);
-				sb_free(&num_sb);
-				sb_clear(&current_string);
+				vec_append(ret, token);
+				string_free(buf_string);
+				sb_free(num_sb);
+			} else if dir_s.length == 0 {
+				compile_error_at(filename, y, hash_x, 1, "expected directive name after '#' (supported directives: #FILE, #LINE)");
 			} else {
-				dir_s: string = string{current_string.length, current_string.chars};
-				print(dir_s);
-                panic("Not implemented directive for this: ", #FILE, #LINE);
+				msg_sb: String_Builder = sb_new();
+				sb_push_str(msg_sb, "unsupported source directive '#");
+				sb_push_str(msg_sb, dir_s);
+				sb_push_str(msg_sb, "' (supported directives: #FILE, #LINE)");
+				err_msg: string = sb_to_string(msg_sb);
+				compile_error_at(filename, y, hash_x, dir_s.length + 1, err_msg);
 			}
-			free(tmp.ptr);
-			x = x + 1;
+			string_free(dir_s);
+			sb_clear(current_string);
+			// Outer loop's i = i + 1 must land on the delimiter after the name.
+			i = i - 1;
 		} else if is_delim(c) {
-			if current_string.length > 0 {
+			if vec_size(current_string.bytes) > 0 {
 				// save the token first
-				token: Token = create_token(token_start_x, y, sb_to_string(&current_string), filename);
-				array_append(ret, token);
-				sb_clear(&current_string);
+				token: Token = create_token(token_start_x, y, sb_to_string(current_string), filename);
+				vec_append(ret, token);
+				sb_clear(current_string);
 			}
 			if c == '/' && p == '/' {
 				i = i + 1;
 				for i < src.length && c != '\n' {
-					c = src.ptr[i];
+					c = src[i];
 					i = i + 1;
 				}
 				if c == '\n' {
@@ -514,107 +582,124 @@ tokenize: @unchecked proc(src: raw_ptr[string], filename: string) -> [+]Token {
 				}
 				continue;
 			}
-			if c == '.' && p == '.' && i + 2 < src.length && src.ptr[i + 2] == '.' {
+			if c == '.' && p == '.' && i + 2 < src.length && src[i + 2] == '.' {
 				token_start_x = x;
-				sb_push(&current_string, '.');
-				sb_push(&current_string, '.');
-				sb_push(&current_string, '.');
+				sb_push(current_string, '.');
+				sb_push(current_string, '.');
+				sb_push(current_string, '.');
 				x = x + 3;
 				i = i + 2;
-				token: Token = create_token(token_start_x, y, sb_to_string(&current_string), filename);
-				array_append(ret, token);
-				sb_clear(&current_string);
+				token: Token = create_token(token_start_x, y, sb_to_string(current_string), filename);
+				vec_append(ret, token);
+				sb_clear(current_string);
 			} else if is_double_delim(c, p) {
 				token_start_x = x;
-				sb_push(&current_string, c);
-				sb_push(&current_string, p);
+				sb_push(current_string, c);
+				sb_push(current_string, p);
 				x = x + 2;
 
-				token: Token = create_token(token_start_x, y, sb_to_string(&current_string), filename);
-				array_append(ret, token);
-				sb_clear(&current_string);
+				token: Token = create_token(token_start_x, y, sb_to_string(current_string), filename);
+				vec_append(ret, token);
+				sb_clear(current_string);
 				i = i + 1;
 			} else if c == '"' {
+				start_y: i32 = y;
 				token_start_x = x;
 				i = i + 1; x = x + 1;
-				c = src.ptr[i];
-				for c != '"' {
+				for i < src.length && src[i] != '"' {
+					c = src[i];
 					if c == '\\' {
 						i = i + 1; x = x + 1;
-						c = src.ptr[i];
+						if i >= src.length {
+							compile_error_at(filename, start_y, token_start_x, 1, "unterminated string literal (backslash at end of file)");
+						}
+						c = src[i];
 						if c == 'n' {
-							sb_push(&current_string, '\n');
+							sb_push(current_string, '\n');
 						} else if c == 't' {
-							sb_push(&current_string, '\t');
+							sb_push(current_string, '\t');
 						} else if c == 'r' {
-							sb_push(&current_string, '\r');
+							sb_push(current_string, '\r');
 						} else if c == '0' {
-							sb_push(&current_string, 0);
+							sb_push(current_string, 0);
 						} else if c == '\\' {
-							sb_push(&current_string, '\\');
+							sb_push(current_string, '\\');
 						} else if c == '\'' {
-							sb_push(&current_string, '\'');
+							sb_push(current_string, '\'');
 						} else if c == '"' {
-							sb_push(&current_string, '"');
+							sb_push(current_string, '"');
 						} else {
-							sb_push(&current_string, c);
+							sb_push(current_string, c);
 						}
 						i = i + 1; x = x + 1;
-						c = src.ptr[i];
 					} else {
-						sb_push(&current_string, c);
-						i = i + 1; x = x + 1;
-						c = src.ptr[i];
+						sb_push(current_string, c);
+						if c == '\n' {
+							y = y + 1;
+							x = 0;
+						} else {
+							x = x + 1;
+						}
+						i = i + 1;
 					}
 				}
+				if i >= src.length {
+					compile_error_at(filename, start_y, token_start_x, 1, "unterminated string literal (missing closing '\"')");
+				}
 				x = x + 1;
-				token: Token = Token{token_start_x, y, sb_to_string(&current_string), TK_DOUBLE_QUOTE, filename};
-				array_append(ret, token);
-				sb_clear(&current_string);
+				token: Token = Token{token_start_x, y, sb_to_string(current_string), TK_DOUBLE_QUOTE, filename, is_core_source_filename(filename)};
+				vec_append(ret, token);
+				sb_clear(current_string);
 			} else if c == '\'' {
+				start_y: i32 = y;
 				token_start_x = x;
 				i = i + 1; x = x + 1;
-				c = src.ptr[i];
-				for c != '\'' {
+				for i < src.length && src[i] != '\'' {
+					c = src[i];
 					if c == '\\' {
-						sb_push(&current_string, c);
+						sb_push(current_string, c);
 						i = i + 1; x = x + 1;
-						c = src.ptr[i];
-						sb_push(&current_string, c);
+						if i >= src.length {
+							compile_error_at(filename, start_y, token_start_x, 1, "unterminated character literal (backslash at end of file)");
+						}
+						sb_push(current_string, src[i]);
 						i = i + 1; x = x + 1;
-						c = src.ptr[i];
 					} else {
-						sb_push(&current_string, c);
+						sb_push(current_string, c);
 						i = i + 1; x = x + 1;
-						c = src.ptr[i];
 					}
 				}
+				if i >= src.length {
+					compile_error_at(filename, start_y, token_start_x, 1, "unterminated character literal (missing closing apostrophe)");
+				}
 				x = x + 1;
-				token: Token = Token{token_start_x, y, sb_to_string(&current_string), TK_SINGLE_QUOTE, filename};
-				array_append(ret, token);
-				sb_clear(&current_string);
+				token: Token = Token{token_start_x, y, sb_to_string(current_string), TK_SINGLE_QUOTE, filename, is_core_source_filename(filename)};
+				vec_append(ret, token);
+				sb_clear(current_string);
 			} else {
 				token_start_x = x;
-				sb_push(&current_string, c);
+				sb_push(current_string, c);
 				x = x + 1;
-				token: Token = create_token(token_start_x, y, sb_to_string(&current_string), filename);
-				array_append(ret, token);
-				sb_clear(&current_string);
+				token: Token = create_token(token_start_x, y, sb_to_string(current_string), filename);
+				vec_append(ret, token);
+				sb_clear(current_string);
 			}
 		} else {
-			if current_string.length == 0 {
+			if vec_size(current_string.bytes) == 0 {
 				token_start_x = x;
 			}
-			sb_push(&current_string, c);
+			sb_push(current_string, c);
 			x = x + 1;
 		}
 	}
 
-	sb_free(&current_string);
-	return ret;
+	sb_free(current_string);
+	with_semicolons: Vec[Token ]= insert_semicolons(ret);
+	vec_free(ret);
+	return with_semicolons;
 }
 
-get_tt_string_repr: @unchecked proc(tt: u8) -> string {
+get_tt_string_repr: proc(tt: u8) -> string {
 	if tt == TK_UNKNOWN {
 		return "TK_UNKNOWN";
 	} else if tt == TK_AT {
@@ -739,7 +824,7 @@ get_tt_string_repr: @unchecked proc(tt: u8) -> string {
         return "TK_FAT_ARROW";
 	} else {
         println(tt);
-		panic("unreachable (get_tt_string_repr)", #FILE, #LINE);
+		return "TK_UNKNOWN";
 	}
 }
 
@@ -752,8 +837,8 @@ print_token: @unchecked proc(token: raw_ptr[Token]) {
     }
 }
 
-print_tokens: @unchecked proc(tokens: [+]Token) {
-	len: u32 = array_size(tokens);
+print_tokens: proc(tokens: Vec[Token]) {
+	len: u32 = vec_size(tokens);
 	for i: i32 = 0; i < len; i = i + 1 {
 		token: Token = tokens[i];
 		tt_str: string = get_tt_string_repr(token.tt);

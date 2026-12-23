@@ -1,0 +1,8 @@
+import "vutil.lace";
+
+main: proc() {
+    v: Vec[vutil.Node] = vutil.make_nodes();
+    vutil.add_node(v, vutil.Node{ 13 });
+    println(vec_size(v), " ", v[0].value);
+    vec_free(v);
+}

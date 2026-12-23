@@ -1,21 +1,21 @@
 
 
 State: type struct {
-    call_stack: [+]raw_ptr[Token], // needs to be changed
+    call_stack: Vec[raw_ptr[Token]], // needs to be changed
     ast: raw_ptr[Ast],
-    generic_in_progress: [+]Token,
-    scope_remap_old: [+]i32,
-    scope_remap_new: [+]i32,
+    generic_in_progress: Vec[Token],
+    scope_remap_old: Vec[i32],
+    scope_remap_new: Vec[i32],
     unchecked_depth: i32
 }
 
-push_call_stack: @unchecked proc(call_stack: [+]raw_ptr[Token], call: raw_ptr[Token]) {
-    array_append(call_stack, call);
+push_call_stack: proc(call_stack: Vec[raw_ptr[Token]], call: raw_ptr[Token]) {
+    vec_append(call_stack, call);
 }
 
-pop_call_stack: @unchecked proc(call_stack: [+]raw_ptr[Token]) -> raw_ptr[Token] {
-    index: u32 = array_size(call_stack) - 1;
-    array_resize(call_stack, index); // basically subtracting one from size
+pop_call_stack: proc(call_stack: Vec[raw_ptr[Token]]) -> raw_ptr[Token] {
+    index: u32 = vec_size(call_stack) - 1;
+    vec_resize(call_stack, index); // basically subtracting one from size
     ret: raw_ptr[Token] = call_stack[index];
     return ret; 
 }
@@ -32,18 +32,18 @@ Concrete_Type: type choice {
 }
 
 unknown_type_name_error: @unchecked proc(name: raw_ptr[Token]) {
-    sb: String_Builder;
+    sb: String_Builder = sb_new();
     name_str: string = name.tok;
-    sb_push_str(&sb, "Unknown type name '");
-    sb_push_str(&sb, name_str);
-    sb_push_str(&sb, "'");
-    msg: string = sb_to_string(&sb);
+    sb_push_str(sb, "Unknown type name '");
+    sb_push_str(sb, name_str);
+    sb_push_str(sb, "'");
+    msg: string = sb_to_string(sb);
     compile_error(name, msg, #FILE, #LINE);
 }
 
 create_type_builtin: @unchecked proc(kind: u8) -> raw_ptr[Type] {
     ret: raw_ptr[Type] = calloc(1, sizeof(Type));
-    t: Type_Builtin = Type_Builtin{ 0, array_new(Attribute) };
+    t: Type_Builtin = Type_Builtin{ 0, vec_new(Attribute) };
     t.kind = kind; 
     // TODO/NOTE: this is reliant on the order of the choice type
     // which is a hack, once we introduce the syntax for this
@@ -53,7 +53,7 @@ create_type_builtin: @unchecked proc(kind: u8) -> raw_ptr[Type] {
 
 create_type_pointer: @unchecked proc(inner: raw_ptr[Type]) -> raw_ptr[Type] {
     ret: raw_ptr[Type] = calloc(1, sizeof(Type));
-    t: Type_Pointer = Type_Pointer{ inner, array_new(Attribute), false };
+    t: Type_Pointer = Type_Pointer{ inner, vec_new(Attribute), false };
     // NOTE: reliant on the order of the choice type (Type_Pointer is _1 / tag 1)
     ret._1 = t;
     ret._tag = 1;
@@ -62,10 +62,134 @@ create_type_pointer: @unchecked proc(inner: raw_ptr[Type]) -> raw_ptr[Type] {
 
 create_type_raw_pointer: @unchecked proc(inner: raw_ptr[Type]) -> raw_ptr[Type] {
     ret: raw_ptr[Type] = calloc(1, sizeof(Type));
-    t: Type_Pointer = Type_Pointer{ inner, array_new(Attribute), true };
+    t: Type_Pointer = Type_Pointer{ inner, vec_new(Attribute), true };
     ret._1 = t;
     ret._tag = 1;
     return ret;
+}
+
+create_type_vec: @unchecked proc(inner: raw_ptr[Type]) -> raw_ptr[Type] {
+    ret: raw_ptr[Type] = calloc(1, sizeof(Type));
+    t: Type_Dynamic_Array = Type_Dynamic_Array{ inner, vec_new(Attribute), false };
+    tt: Type = Type{ t };
+    memcpy(ret, &tt, sizeof(Type));
+    return ret;
+}
+
+create_type_slice: @unchecked proc(inner: raw_ptr[Type]) -> raw_ptr[Type] {
+    inner_ptr: raw_ptr[Type] = calloc(1, sizeof(Type))
+    memcpy(inner_ptr, inner, sizeof(Type))
+    st: Type_Array = Type_Array{ 0, inner_ptr, vec_new(Attribute), true }
+    tt: Type = Type{ st }
+    ret: raw_ptr[Type] = calloc(1, sizeof(Type))
+    memcpy(ret, &tt, sizeof(Type))
+    return ret
+}
+
+view_name_has: @unchecked proc(s: string, needle: string) -> bool {
+    if needle.length == 0 || s.length < needle.length {
+        return false
+    }
+    for i: i32 = 0; i + needle.length <= s.length; i = i + 1 {
+        match_it: bool = true
+        for j: i32 = 0; j < needle.length; j = j + 1 {
+            if s[i + j] != needle[j] {
+                match_it = false
+            }
+        }
+        if match_it {
+            return true
+        }
+    }
+    return false
+}
+
+is_checked_view_type: @unchecked proc(t: raw_ptr[Type]) -> bool {
+    nt: raw_ptr[Type] = normalize_variadic_type(t)
+    if nt == 0 {
+        return false
+    }
+    match tt := nt {
+        Type_Custom => {
+            nm: raw_ptr[Token] = tt.name
+            return view_name_has(nm.tok, "Checked_Ref") || view_name_has(nm.tok, "Vec_View")
+        },
+        Type_Builtin => {},
+        Type_Pointer => {
+            return is_checked_view_type(tt.inner)
+        },
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Unknown => {}
+    }
+    return false
+}
+
+deny_view_internal_access: @unchecked proc(s: raw_ptr[State], base_type: raw_ptr[Type], field_tok: raw_ptr[Token]) -> bool {
+    if s.unchecked_depth > 0 || !is_checked_view_type(base_type) {
+        return false
+    }
+    nm: string = field_tok.tok
+    if view_name_has(nm, "_owner") || view_name_has(nm, "_target") || view_name_has(nm, "_start") || view_name_has(nm, "_len") {
+        compile_error(field_tok, "checked view internals are not directly accessible", #FILE, #LINE)
+        return true
+    }
+    return false
+}
+
+b_var_token_of_checked: @unchecked proc(v: raw_ptr[Variable_Node]) -> raw_ptr[Token] {
+    if v.resolved != 0 {
+        return v.resolved
+    }
+    return v.symbol
+}
+
+ensure_checked_ref_instance: @unchecked proc(s: raw_ptr[State], target: raw_ptr[Type]) -> raw_ptr[Type] {
+    ast: raw_ptr[Ast] = s.ast
+    base_decl_tok: raw_ptr[Token] = 0
+    for i: i32 = 0; i < vec_size(ast.types); i = i + 1 {
+        tp: raw_ptr[Type] = &ast.types[i]
+        match tt := tp {
+            Type_Custom_Decl => {
+                if tt.is_generic {
+                    base_tok: raw_ptr[Token] = tt.name
+                    if string_ends_with(base_tok.tok, "Checked_Ref") {
+                        base_decl_tok = base_tok
+                    }
+                }
+            },
+            Type_Builtin => {},
+            Type_Pointer => {},
+            Type_Proc => {},
+            Type_Array => {},
+            Type_Dynamic_Array => {},
+            Type_Choice => {},
+            Type_Custom => {},
+            Type_Unknown => {}
+        }
+    }
+    if base_decl_tok == 0 {
+        dt: Token = create_token(0, 0, "checked_ref", "prelude")
+        compile_error(&dt, "Checked_Ref type is missing from prelude", #FILE, #LINE)
+    }
+    args: Vec[Type] = vec_new(Type)
+    vec_append(args, target[0])
+    base_for_name: Token = create_token(0, 0, "Checked_Ref", "generated")
+    concrete_tok: raw_ptr[Token] = make_generic_type_name(&base_for_name, args)
+    existing: raw_ptr[Type] = lookup_type(s, concrete_tok)
+    if existing == 0 {
+        req: Generic_Type_Request = Generic_Type_Request{ base_decl_tok, concrete_tok, args, false }
+        vec_append(ast.generic_requests, req)
+        process_one_generic_request(s, req)
+    }
+    tc: Type_Custom = Type_Custom{ concrete_tok, vec_new(Attribute) }
+    tt: Type = Type{ tc }
+    ret: raw_ptr[Type] = calloc(1, sizeof(Type))
+    memcpy(ret, &tt, sizeof(Type))
+    return ret
 }
 
 get_builtin_proc_type: @unchecked proc(name: string) -> raw_ptr[Type] {
@@ -77,30 +201,43 @@ get_builtin_proc_type: @unchecked proc(name: string) -> raw_ptr[Type] {
         return create_type_builtin(TYPE_VOID_PTR);
     } else if strcmp(name, "sizeof") {
         return create_type_builtin(TYPE_I32);
-    } else if strcmp(name, "array_append") {
-        return create_type_builtin(TYPE_VOID);
-    } else if strcmp(name, "array_free") {
-        return create_type_builtin(TYPE_VOID);
-    } else if strcmp(name, "array_resize") {
-        return create_type_builtin(TYPE_VOID);
-    } else if strcmp(name, "array_insert") {
-        return create_type_builtin(TYPE_VOID);
-    } else if strcmp(name, "array_new") {
+    } else if strcmp(name, "slice") {
         return create_type_builtin(TYPE_VOID_PTR);
-    } else if strcmp(name, "array_size") {
+    } else if strcmp(name, "checked_ref") {
+        return create_type_builtin(TYPE_VOID_PTR);
+    } else if strcmp(name, "array_append") || strcmp(name, "vec_append") {
+        return create_type_builtin(TYPE_VOID);
+    } else if strcmp(name, "array_free") || strcmp(name, "vec_free") {
+        return create_type_builtin(TYPE_VOID);
+    } else if strcmp(name, "array_resize") || strcmp(name, "vec_resize") {
+        return create_type_builtin(TYPE_VOID);
+    } else if strcmp(name, "array_insert") || strcmp(name, "vec_insert") {
+        return create_type_builtin(TYPE_VOID);
+    } else if strcmp(name, "array_new") || strcmp(name, "vec_new") {
+        return create_type_builtin(TYPE_VOID_PTR);
+    } else if strcmp(name, "array_size") || strcmp(name, "vec_size") {
         return create_type_builtin(TYPE_I32);
-    } else if strcmp(name, "array_type_size") {
+    } else if strcmp(name, "array_type_size") || strcmp(name, "vec_type_size") {
         return create_type_builtin(TYPE_I32);
+    } else if strcmp(name, "string_from_bytes") {
+        return create_type_builtin(TYPE_STRING);
+    } else if strcmp(name, "string_to_bytes") {
+        inner: raw_ptr[Type] = create_type_builtin(TYPE_U8);
+        return create_type_vec(inner);
+    } else if strcmp(name, "string_free") {
+        return create_type_builtin(TYPE_VOID);
     } else if strcmp(name, "release") {
         return create_type_builtin(TYPE_VOID);
+    } else if strcmp(name, "arena_new") {
+        return create_type_builtin(TYPE_ARENA);
     } else {
         return 0;
     }
 }
 
-lookup_name: @unchecked proc(scopes: [+]Scope, current_scope: u32, name: string) -> raw_ptr[Variable_Decl_Node] {
+lookup_name: @unchecked proc(scopes: Vec[Scope], current_scope: u32, name: string) -> raw_ptr[Variable_Decl_Node] {
     scope: Scope = scopes[current_scope];
-    for i: i32 = 0; i < array_size(scope.map); i = i + 1 {
+    for i: i32 = 0; i < vec_size(scope.map); i = i + 1 {
         var_decl: raw_ptr[Variable_Decl_Node] = &(scope.map[i]);
         var_type: Type = var_decl.var_type;
         // we only care about procs here
@@ -140,7 +277,7 @@ lookup_name: @unchecked proc(scopes: [+]Scope, current_scope: u32, name: string)
 // this is for getting the original type given only a variable name is provided
 get_type_definition_from_name: @unchecked proc(s: raw_ptr[State], current_scope: u32, var_name: raw_ptr[Token]) -> raw_ptr[Type] {
     ast: raw_ptr[Ast] = s.ast;
-    scopes: [+]Scope = ast.scopes;
+    scopes: Vec[Scope ]= ast.scopes;
     var_decl: raw_ptr[Variable_Decl_Node] = lookup_name(scopes, current_scope, var_name.tok);
     if var_decl == 0 {
         return 0;
@@ -161,14 +298,14 @@ get_type_definition_from_name: @unchecked proc(s: raw_ptr[State], current_scope:
         },
         Type_Unknown => {}
     }
-    todo("Handle other types (maybe?)(this could also be an error)", #FILE, #LINE);
+    compiler_bug("Handle other types (maybe?)(this could also be an error)", #FILE, #LINE);
 }
 
 lookup_type: @unchecked proc(s: raw_ptr[State], name: raw_ptr[Token]) -> raw_ptr[Type] {
     ast: raw_ptr[Ast] = s.ast;
-    types: [+]Type = ast.types;
+    types: Vec[Type ]= ast.types;
     name_str: string = name.tok;
-    for i: i32 = 0; i < array_size(ast.types); i = i + 1 {
+    for i: i32 = 0; i < vec_size(ast.types); i = i + 1 {
         type_: raw_ptr[Type] = &types[i];
         // We only care about Type_Custom_Decl and Type_Choice
         match t := type_ {
@@ -200,17 +337,17 @@ lookup_type: @unchecked proc(s: raw_ptr[State], name: raw_ptr[Token]) -> raw_ptr
 
 match_tags: @unchecked proc(init: raw_ptr[Struct_Init_Node], choice_type: raw_ptr[Type_Choice], expr_type: raw_ptr[Type]) -> bool {
     match et := expr_type {
-        Type_Builtin => { todo("Cannot use expressions in choice intialization", #FILE, #LINE); },
-        Type_Pointer => { todo("Cannot use expressions in choice intialization", #FILE, #LINE); },
-        Type_Proc => { todo("Cannot use expressions in choice intialization", #FILE, #LINE); },
-        Type_Array => { todo("Cannot use expressions in choice intialization", #FILE, #LINE); },
-        Type_Dynamic_Array => { todo("Cannot use expressions in choice intialization", #FILE, #LINE); },
-        Type_Choice => { todo("Cannot use expressions in choice intialization", #FILE, #LINE); },
-        Type_Custom_Decl => { todo("Cannot use expressions in choice intialization", #FILE, #LINE); },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
         Type_Custom => {
             expr_type_name: raw_ptr[Token] = et.name;
             expr_type_name_str: string = expr_type_name.tok;
-            for j: i32 = 0; j < array_size(choice_type.fields); j = j + 1 {
+            for j: i32 = 0; j < vec_size(choice_type.fields); j = j + 1 {
                 field: raw_ptr[Field] = &choice_type.fields[j];
                 field_token: raw_ptr[Token] = field.name;
                 field_name: string = field_token.tok;
@@ -221,7 +358,9 @@ match_tags: @unchecked proc(init: raw_ptr[Struct_Init_Node], choice_type: raw_pt
             }
         },
         Type_Unknown => {
-            assert(et.resolved, "Type_Unknown has appeared without being resolved, something is wrong", #FILE, #LINE);
+            if !et.resolved || et.type_ == 0 {
+                return false;
+            }
             inner: raw_ptr[Type] = et.type_;
             return match_tags(init, choice_type, inner);
         },
@@ -231,16 +370,19 @@ match_tags: @unchecked proc(init: raw_ptr[Struct_Init_Node], choice_type: raw_pt
 
 determine_choice_tags: @unchecked proc(s: raw_ptr[State], init: raw_ptr[Struct_Init_Node], choice_type: raw_ptr[Type_Choice]) {
     ast: raw_ptr[Ast] = s.ast;
-    types: [+]Type = ast.types;
+    types: Vec[Type ]= ast.types;
     tag: i32 = 0;
-    assert(init.is_choice, "The struct initializer MUST be marked as a choice before entering this procedure", #FILE, #LINE);
-    assert(array_size(init.exprs) == 1, "Choice type initializer MUST have only one value", #FILE, #LINE);
+    compiler_bug_assert(init.is_choice, "The struct initializer MUST be marked as a choice before entering this procedure", #FILE, #LINE);
+    if vec_size(init.exprs) != 1 {
+        compile_error(init.name, "choice initializer requires exactly one variant payload value (for example 'Choice{Variant{...}}')", #FILE, #LINE);
+    }
     expr: Expression = init.exprs[0];
     expr_type: raw_ptr[Type] = match_expression(s, &expr);
     success: bool = match_tags(init, choice_type, expr_type);
 
-    if !success {
-        panic("Could not find type specified in choice initializer in choice declaration", #FILE, #LINE); // TODO: better errors
+    if !success || expr_type == 0 {
+        msg: string = "choice initializer value is not a variant type of this choice; wrap a variant payload struct (e.g. 'MyChoice{MyVariant{...}}')";
+        compile_error(init.name, msg, #FILE, #LINE);
     }
 }
 
@@ -253,24 +395,24 @@ get_proc_return_type: @unchecked proc(p: raw_ptr[Variable_Decl_Node]) -> raw_ptr
     proc_var: raw_ptr[Variable_Decl_Node] = p;
     proc_var_type: Type = proc_var.var_type;
     match p_ := proc_var_type {
-        Type_Builtin => { panic("Not expecting Type_Builtin", #FILE, #LINE); },
-        Type_Pointer => { panic("Not expecting Type_Pointer", #FILE, #LINE); },
+        Type_Builtin => { compiler_bug("Not expecting Type_Builtin", #FILE, #LINE); },
+        Type_Pointer => { compiler_bug("Not expecting Type_Pointer", #FILE, #LINE); },
         Type_Proc => {
             ret_type: raw_ptr[Type] = p_.return_type;
             return ret_type;
         },
-        Type_Array => { panic("Not expecting Type_Array", #FILE, #LINE); },
-        Type_Dynamic_Array => { panic("Not expecting Type_Dynamic_Array", #FILE, #LINE); },
-        Type_Choice => { panic("Not expecting Type_Choice", #FILE, #LINE); },
-        Type_Custom_Decl => { panic("Not expecting Type_Custom_Decl", #FILE, #LINE); },
-        Type_Custom => { panic("Not expecting Type_Custom", #FILE, #LINE); },
+        Type_Array => { compiler_bug("Not expecting Type_Array", #FILE, #LINE); },
+        Type_Dynamic_Array => { compiler_bug("Not expecting Type_Dynamic_Array", #FILE, #LINE); },
+        Type_Choice => { compiler_bug("Not expecting Type_Choice", #FILE, #LINE); },
+        Type_Custom_Decl => { compiler_bug("Not expecting Type_Custom_Decl", #FILE, #LINE); },
+        Type_Custom => { compiler_bug("Not expecting Type_Custom", #FILE, #LINE); },
         Type_Unknown => {
-            todo("Unexpected Unknown", #FILE, #LINE);
+            compiler_bug("Unexpected Unknown", #FILE, #LINE);
         }
     }
 }
 
-get_proc_default_values: @unchecked proc(p: raw_ptr[Variable_Decl_Node]) -> [+]Expression {
+get_proc_default_values: @unchecked proc(p: raw_ptr[Variable_Decl_Node]) -> Vec[Expression ]{
     // TODO: this is only like this because we are forced to match
     //       on every Type, once we can coerce choice types to one
     //       single type we should change this pattern where needed
@@ -279,24 +421,24 @@ get_proc_default_values: @unchecked proc(p: raw_ptr[Variable_Decl_Node]) -> [+]E
     proc_var: raw_ptr[Variable_Decl_Node] = p;
     proc_var_type: Type = proc_var.var_type;
     match p_ := proc_var_type {
-        Type_Builtin => { panic("Not expecting Type_Builtin", #FILE, #LINE); },
-        Type_Pointer => { panic("Not expecting Type_Pointer", #FILE, #LINE); },
+        Type_Builtin => { compiler_bug("Not expecting Type_Builtin", #FILE, #LINE); },
+        Type_Pointer => { compiler_bug("Not expecting Type_Pointer", #FILE, #LINE); },
         Type_Proc => {
-            ret_type: [+]Expression = p_.default_vals;
+            ret_type: Vec[Expression ]= p_.default_vals;
             return ret_type;
         },
-        Type_Array => { panic("Not expecting Type_Array", #FILE, #LINE); },
-        Type_Dynamic_Array => { panic("Not expecting Type_Dynamic_Array", #FILE, #LINE); },
-        Type_Choice => { panic("Not expecting Type_Choice", #FILE, #LINE); },
-        Type_Custom_Decl => { panic("Not expecting Type_Custom_Decl", #FILE, #LINE); },
-        Type_Custom => { panic("Not expecting Type_Custom", #FILE, #LINE); },
+        Type_Array => { compiler_bug("Not expecting Type_Array", #FILE, #LINE); },
+        Type_Dynamic_Array => { compiler_bug("Not expecting Type_Dynamic_Array", #FILE, #LINE); },
+        Type_Choice => { compiler_bug("Not expecting Type_Choice", #FILE, #LINE); },
+        Type_Custom_Decl => { compiler_bug("Not expecting Type_Custom_Decl", #FILE, #LINE); },
+        Type_Custom => { compiler_bug("Not expecting Type_Custom", #FILE, #LINE); },
         Type_Unknown => {
-            todo("Unexpected Unknown", #FILE, #LINE);
+            compiler_bug("Unexpected Unknown", #FILE, #LINE);
         }
     }
 }
 
-get_proc_args: @unchecked proc(p: raw_ptr[Variable_Decl_Node]) -> [+]Variable_Decl_Node {
+get_proc_args: @unchecked proc(p: raw_ptr[Variable_Decl_Node]) -> Vec[Variable_Decl_Node ]{
     // TODO: this is only like this because we are forced to match
     //       on every Type, once we can coerce choice types to one
     //       single type we should change this pattern where needed
@@ -305,19 +447,19 @@ get_proc_args: @unchecked proc(p: raw_ptr[Variable_Decl_Node]) -> [+]Variable_De
     proc_var: raw_ptr[Variable_Decl_Node] = p;
     proc_var_type: Type = proc_var.var_type;
     match p_ := proc_var_type {
-        Type_Builtin => { panic("Not expecting Type_Builtin", #FILE, #LINE); },
-        Type_Pointer => { panic("Not expecting Type_Pointer", #FILE, #LINE); },
+        Type_Builtin => { compiler_bug("Not expecting Type_Builtin", #FILE, #LINE); },
+        Type_Pointer => { compiler_bug("Not expecting Type_Pointer", #FILE, #LINE); },
         Type_Proc => {
-            ret_type: [+]Variable_Decl_Node = p_.args;
+            ret_type: Vec[Variable_Decl_Node ]= p_.args;
             return ret_type;
         },
-        Type_Array => { panic("Not expecting Type_Array", #FILE, #LINE); },
-        Type_Dynamic_Array => { panic("Not expecting Type_Dynamic_Array", #FILE, #LINE); },
-        Type_Choice => { panic("Not expecting Type_Choice", #FILE, #LINE); },
-        Type_Custom_Decl => { panic("Not expecting Type_Custom_Decl", #FILE, #LINE); },
-        Type_Custom => { panic("Not expecting Type_Custom", #FILE, #LINE); },
+        Type_Array => { compiler_bug("Not expecting Type_Array", #FILE, #LINE); },
+        Type_Dynamic_Array => { compiler_bug("Not expecting Type_Dynamic_Array", #FILE, #LINE); },
+        Type_Choice => { compiler_bug("Not expecting Type_Choice", #FILE, #LINE); },
+        Type_Custom_Decl => { compiler_bug("Not expecting Type_Custom_Decl", #FILE, #LINE); },
+        Type_Custom => { compiler_bug("Not expecting Type_Custom", #FILE, #LINE); },
         Type_Unknown => {
-            todo("Unexpected Unknown", #FILE, #LINE);
+            compiler_bug("Unexpected Unknown", #FILE, #LINE);
         }
     }
 }
@@ -328,13 +470,14 @@ check_types: @unchecked proc(t1: raw_ptr[Type], t2: raw_ptr[Type]) -> bool {
     builtin_kind1: u8 = 0;
     inner1: raw_ptr[Type] = 0;
     return_type1: raw_ptr[Type] = 0;
-    array_type1: raw_ptr[Type] = 0;
+    array_type1: raw_ptr[Type] = 0
+    slice1: bool = false
     name1: raw_ptr[Token] = 0;
     match t1_ := t1 {
         Type_Builtin => { kind1 = 1; builtin_kind1 = t1_.kind; },
         Type_Pointer => { kind1 = 2; inner1 = t1_.inner; },
         Type_Proc => { kind1 = 3; return_type1 = t1_.return_type; },
-        Type_Array => { kind1 = 4; array_type1 = t1_.array_type; },
+        Type_Array => { kind1 = 4; array_type1 = t1_.array_type; slice1 = t1_.is_slice; },
         Type_Dynamic_Array => { kind1 = 5; array_type1 = t1_.array_type; },
         Type_Choice => { kind1 = 6; },
         Type_Custom_Decl => { kind1 = 7; name1 = t1_.name; },
@@ -347,13 +490,14 @@ check_types: @unchecked proc(t1: raw_ptr[Type], t2: raw_ptr[Type]) -> bool {
     builtin_kind2: u8 = 0;
     inner2: raw_ptr[Type] = 0;
     return_type2: raw_ptr[Type] = 0;
-    array_type2: raw_ptr[Type] = 0;
+    array_type2: raw_ptr[Type] = 0
+    slice2: bool = false
     name2: raw_ptr[Token] = 0;
     match t2_ := t2 {
         Type_Builtin => { kind2 = 1; builtin_kind2 = t2_.kind; },
         Type_Pointer => { kind2 = 2; inner2 = t2_.inner; },
         Type_Proc => { kind2 = 3; return_type2 = t2_.return_type; },
-        Type_Array => { kind2 = 4; array_type2 = t2_.array_type; },
+        Type_Array => { kind2 = 4; array_type2 = t2_.array_type; slice2 = t2_.is_slice; },
         Type_Dynamic_Array => { kind2 = 5; array_type2 = t2_.array_type; },
         Type_Choice => { kind2 = 6; },
         Type_Custom_Decl => { kind2 = 7; name2 = t2_.name; },
@@ -378,6 +522,9 @@ check_types: @unchecked proc(t1: raw_ptr[Type], t2: raw_ptr[Type]) -> bool {
         }
         return check_types(return_type1, return_type2);
     } else if kind1 == 4 {
+        if slice1 != slice2 {
+            return false
+        }
         return check_types(array_type1, array_type2);
     } else if kind1 == 5 {
         return check_types(array_type1, array_type2);
@@ -388,10 +535,10 @@ check_types: @unchecked proc(t1: raw_ptr[Type], t2: raw_ptr[Type]) -> bool {
     } else if kind1 == 8 {
         return strcmp(name1.tok, name2.tok);
     } else if kind1 == 9 {
-        panic("Type_Unknown should not be in check_types", #FILE, #LINE);
+        compiler_bug("Type_Unknown should not be in check_types", #FILE, #LINE);
     }
 
-    assert(kind1 != 69 || kind2 != 69, "unhandled type in check_types", #FILE, #LINE);
+    compiler_bug_assert(kind1 != 69 || kind2 != 69, "unhandled type in check_types", #FILE, #LINE);
     return false;
 }
 
@@ -403,16 +550,6 @@ construct_type_custom: @unchecked proc(name: raw_ptr[Token]) -> raw_ptr[Type] {
     ret_tmp: Type = Type{ ret_inner };
     memcpy(ret, &ret_tmp, sizeof(Type));
     return ret;
-}
-
-// very stupid but necessary for the time being
-array_get: @unchecked proc(type_size: i32, arr: void_ptr, index: i32) -> void_ptr {
-    assert(arr != 0, "Cannot provide a null array to array_get", #FILE, #LINE);
-    if  index >= array_size(arr) || index < 0 {
-        panic("invalid index for array_get", #FILE, #LINE);
-    }
-
-    return arr + (index * type_size);
 }
 
 // deep_copy_type: returns a freshly-allocated Type with the same structure,
@@ -432,10 +569,10 @@ deep_copy_type: @unchecked proc(t: raw_ptr[Type]) -> raw_ptr[Type] {
             ret._1 = p;
         },
         Type_Proc => {
-            new_args: [+]Variable_Decl_Node = array_new(Variable_Decl_Node);
-            for i: i32 = 0; i < array_size(tt.args); i = i + 1 {
+            new_args: Vec[Variable_Decl_Node ]= vec_new(Variable_Decl_Node);
+            for i: i32 = 0; i < vec_size(tt.args); i = i + 1 {
                 tmp: Variable_Decl_Node = deep_copy_var_decl(&tt.args[i]);
-                array_append(new_args, tmp);
+                vec_append(new_args, tmp);
             }
             p: Type_Proc = ret._2;
             p.args                 = new_args;
@@ -492,17 +629,17 @@ deep_copy_var_decl: @unchecked proc(v: raw_ptr[Variable_Decl_Node]) -> Variable_
 deep_copy_block: @unchecked proc(b: raw_ptr[Block_Node]) -> raw_ptr[Block_Node] {
     ret: raw_ptr[Block_Node] = calloc(1, sizeof(Block_Node));
     ret.scope = b.scope;
-    ret.statements = array_new(Statement);
-    for i: i32 = 0; i < array_size(b.statements); i = i + 1 {
-        array_append(ret.statements, b.statements[i]);
+    ret.statements = vec_new(Statement);
+    for i: i32 = 0; i < vec_size(b.statements); i = i + 1 {
+        vec_append(ret.statements, b.statements[i]);
     }
-    ret.defers = array_new(Expression);
-    for i: i32 = 0; i < array_size(b.defers); i = i + 1 {
-        array_append(ret.defers, b.defers[i]);
+    ret.defers = vec_new(Expression);
+    for i: i32 = 0; i < vec_size(b.defers); i = i + 1 {
+        vec_append(ret.defers, b.defers[i]);
     }
-    ret.defer_positions = array_new(int);
-    for i: i32 = 0; i < array_size(b.defer_positions); i = i + 1 {
-        array_append(ret.defer_positions, b.defer_positions[i]);
+    ret.defer_positions = vec_new(int);
+    for i: i32 = 0; i < vec_size(b.defer_positions); i = i + 1 {
+        vec_append(ret.defer_positions, b.defer_positions[i]);
     }
     return ret;
 }
@@ -512,37 +649,37 @@ deep_copy_block: @unchecked proc(b: raw_ptr[Block_Node]) -> raw_ptr[Block_Node] 
 derive_generic_proc_name: @unchecked proc(
     s: raw_ptr[State],
     base_name: string,
-    args: [+]Variable_Decl_Node,
-    generic_type_symbols: [+]raw_ptr[Token],
+    args: Vec[Variable_Decl_Node],
+    generic_type_symbols: Vec[raw_ptr[Token]],
     call: raw_ptr[Call_Node]
 ) -> string {
-    sb: String_Builder;
-    sb_push_str(&sb, base_name);
-    for i: i32 = 0; i < array_size(args); i = i + 1 {
+    sb: String_Builder = sb_new();
+    sb_push_str(sb, base_name);
+    for i: i32 = 0; i < vec_size(args); i = i + 1 {
         arg: raw_ptr[Variable_Decl_Node] = &args[i];
         arg_type: raw_ptr[Type] = &arg.var_type;
-        for j: i32 = 0; j < array_size(generic_type_symbols); j = j + 1 {
+        for j: i32 = 0; j < vec_size(generic_type_symbols); j = j + 1 {
             type_symbol: raw_ptr[Token] = generic_type_symbols[j];
             type_symbol_str: string = type_symbol.tok;
             ct: raw_ptr[Concrete_Type] = find_underlying_type(arg_type);
             at_name: raw_ptr[Token];
             at_name_str: string;
             match t := ct {
-                Type_Builtin => { todo("", #FILE, #LINE); },
+                Type_Builtin => { compiler_bug("", #FILE, #LINE); },
                 Type_Custom => {
                     at_name = t.name;
                     at_name_str = at_name.tok;
                 }
             }
             if strcmp(at_name_str, type_symbol_str) {
-                expr: raw_ptr[Expression] = array_get(sizeof(Expression), call.args, i);
+                expr: raw_ptr[Expression] = &call.args[i];
                 expr_type: raw_ptr[Type] = match_expression(s, expr);
                 sub: raw_ptr[Type] = underlying_substitution_type(arg_type, expr_type);
                 type_str: string = get_c_type(sub[0], true);
-                sb_push(&sb, '_');
-                sb_push_str(&sb, type_symbol_str);
-                sb_push(&sb, '_');
-                sb_push_str(&sb, type_str);
+                sb_push(sb, '_');
+                sb_push_str(sb, type_symbol_str);
+                sb_push(sb, '_');
+                sb_push_str(sb, type_str);
                 //
                 // type_str: string = get_c_type(expr_type[0], true);
                 // sb_push(&sb, '_');
@@ -552,35 +689,35 @@ derive_generic_proc_name: @unchecked proc(
             }
         }
     }
-    ret: string = sb_to_string(&sb);
-    sb_free(&sb);
+    ret: string = sb_to_string(sb);
+    sb_free(sb);
     return ret;
 }
 
 substitute_generic_arg_types: @unchecked proc(
     s: raw_ptr[State],
-    args: [+]Variable_Decl_Node,
-    generic_type_symbols: [+]raw_ptr[Token],
+    args: Vec[Variable_Decl_Node],
+    generic_type_symbols: Vec[raw_ptr[Token]],
     call: raw_ptr[Call_Node]
 ) {
-    for i: i32 = 0; i < array_size(args); i = i + 1 {
+    for i: i32 = 0; i < vec_size(args); i = i + 1 {
         arg: raw_ptr[Variable_Decl_Node] = &args[i];
         arg_type: raw_ptr[Type] = &arg.var_type;
-        for j: i32 = 0; j < array_size(generic_type_symbols); j = j + 1 {
+        for j: i32 = 0; j < vec_size(generic_type_symbols); j = j + 1 {
             type_symbol: raw_ptr[Token] = generic_type_symbols[j];
             type_symbol_str: string = type_symbol.tok;
             ct: raw_ptr[Concrete_Type] = find_underlying_type(arg_type);
             at_name: raw_ptr[Token];
             at_name_str: string;
             match t := ct {
-                Type_Builtin => { todo("", #FILE, #LINE); },
+                Type_Builtin => { compiler_bug("", #FILE, #LINE); },
                 Type_Custom => {
                     at_name = t.name;
                     at_name_str = at_name.tok;
                 }
             }
             if strcmp(at_name_str, type_symbol_str) {
-                expr: raw_ptr[Expression] = array_get(sizeof(Expression), call.args, i);
+                expr: raw_ptr[Expression] = &call.args[i];
                 expr_type: raw_ptr[Type] = match_expression(s, expr);
 
                 sub: raw_ptr[Type] = underlying_substitution_type(arg_type, expr_type);
@@ -603,14 +740,14 @@ substitute_generic_var_types: @unchecked proc(
     at_name: raw_ptr[Token];
     at_name_str: string;
     match t := ct {
-        Type_Builtin => { todo("", #FILE, #LINE); },
+        Type_Builtin => { compiler_bug("", #FILE, #LINE); },
         Type_Custom => {
             at_name = t.name;
             at_name_str = at_name.tok;
         }
     }
     if strcmp(at_name_str, type_symbol_str) {
-        expr: raw_ptr[Expression] = array_get(sizeof(Expression), call.args, call_index);
+        expr: raw_ptr[Expression] = &call.args[call_index];
         expr_type: raw_ptr[Type] = match_expression(s, expr);
         ct: raw_ptr[Concrete_Type] = find_underlying_type(expr_type);
         match c := ct {
@@ -630,14 +767,14 @@ substitute_generic_var_types: @unchecked proc(
 unwrap_one: @unchecked proc(t_outer: raw_ptr[Type]) -> raw_ptr[Type] {
     match t := t_outer {
         Type_Pointer => { return t.inner; },
-        Type_Builtin => { unreachable("", #FILE, #LINE); },
-        Type_Proc => { unreachable("", #FILE, #LINE); },
+        Type_Builtin => { compiler_bug("", #FILE, #LINE); },
+        Type_Proc => { compiler_bug("", #FILE, #LINE); },
         Type_Array => { return t.array_type; },
         Type_Dynamic_Array => { return t.array_type; },
-        Type_Choice => { unreachable("", #FILE, #LINE); },
-        Type_Custom_Decl => { unreachable("", #FILE, #LINE); },
-        Type_Custom => { unreachable("", #FILE, #LINE); },
-        Type_Unknown => { unreachable("", #FILE, #LINE); },
+        Type_Choice => { compiler_bug("", #FILE, #LINE); },
+        Type_Custom_Decl => { compiler_bug("", #FILE, #LINE); },
+        Type_Custom => { compiler_bug("", #FILE, #LINE); },
+        Type_Unknown => { compiler_bug("", #FILE, #LINE); },
     }
 }
 
@@ -647,17 +784,17 @@ underlying_substitution_type: @unchecked proc(param_type: raw_ptr[Type], arg_typ
             return underlying_substitution_type(t.inner, unwrap_one(arg_type)); 
         },
         Type_Builtin => { return deep_copy_type(arg_type); },
-        Type_Proc => { todo("", #FILE, #LINE); },
+        Type_Proc => { compiler_bug("", #FILE, #LINE); },
         Type_Array => { 
             return underlying_substitution_type(t.array_type, unwrap_one(arg_type)); 
         },
         Type_Dynamic_Array => { 
             return underlying_substitution_type(t.array_type, unwrap_one(arg_type)); 
         },
-        Type_Choice => { unreachable("", #FILE, #LINE); },
-        Type_Custom_Decl => { unreachable("", #FILE, #LINE); },
+        Type_Choice => { compiler_bug("", #FILE, #LINE); },
+        Type_Custom_Decl => { compiler_bug("", #FILE, #LINE); },
         Type_Custom => { return deep_copy_type(arg_type); },
-        Type_Unknown => { unreachable("", #FILE, #LINE); },
+        Type_Unknown => { compiler_bug("", #FILE, #LINE); },
     }
 }
 
@@ -665,18 +802,18 @@ underlying_substitution_type: @unchecked proc(param_type: raw_ptr[Type], arg_typ
 // argument types already substituted into new_proc_type.args.
 substitute_generic_return_type: @unchecked proc(
     new_proc_type: raw_ptr[Type_Proc],
-    orig_args: [+]Variable_Decl_Node,
-    generic_type_symbols: [+]raw_ptr[Token]
+    orig_args: Vec[Variable_Decl_Node],
+    generic_type_symbols: Vec[raw_ptr[Token]]
 ) {
     ret_type: raw_ptr[Type] = new_proc_type.return_type;
     if ret_type == 0 {
         return;
     }
-    for j: i32 = 0; j < array_size(generic_type_symbols); j = j + 1 {
+    for j: i32 = 0; j < vec_size(generic_type_symbols); j = j + 1 {
         sym: raw_ptr[Token] = generic_type_symbols[j];
         sym_name: string = sym.tok;
         found_idx: i32 = 0 - 1;
-        for i: i32 = 0; i < array_size(orig_args); i = i + 1 {
+        for i: i32 = 0; i < vec_size(orig_args); i = i + 1 {
             arg: raw_ptr[Variable_Decl_Node] = &orig_args[i];
             arg_type: raw_ptr[Type] = &arg.var_type;
             ct: raw_ptr[Concrete_Type] = find_underlying_type(arg_type);
@@ -711,9 +848,9 @@ unify_generic_type: @unchecked proc(
     s: raw_ptr[State],
     param_type: raw_ptr[Type],
     actual_type: raw_ptr[Type],
-    symbols: [+]raw_ptr[Token],
-    concrete_args: [+]Type,
-    found: [+]i32
+    symbols: Vec[raw_ptr[Token]],
+    concrete_args: Vec[Type],
+    found: Vec[i32]
 ) {
     pt: raw_ptr[Type] = normalize_variadic_type(param_type);
     at: raw_ptr[Type] = normalize_variadic_type(actual_type);
@@ -724,7 +861,7 @@ unify_generic_type: @unchecked proc(
         Type_Custom => {
             pname: raw_ptr[Token] = p.name;
             handled: bool = false;
-            for j: i32 = 0; j < array_size(symbols); j = j + 1 {
+            for j: i32 = 0; j < vec_size(symbols); j = j + 1 {
                 sym: raw_ptr[Token] = symbols[j];
                 if strcmp(pname.tok, sym.tok) {
                     concrete_args[j] = at[0];
@@ -740,8 +877,8 @@ unify_generic_type: @unchecked proc(
                             req_a: raw_ptr[Generic_Type_Request] = find_generic_request(s.ast, a.name);
                             if req_a != 0 {
                                 if strcmp(req_p.base_name.tok, req_a.base_name.tok) {
-                                    if array_size(req_p.args) == array_size(req_a.args) {
-                                        for k: i32 = 0; k < array_size(req_p.args); k = k + 1 {
+                                    if vec_size(req_p.args) == vec_size(req_a.args) {
+                                        for k: i32 = 0; k < vec_size(req_p.args); k = k + 1 {
                                             p_arg: raw_ptr[Type] = &req_p.args[k];
                                             a_arg: raw_ptr[Type] = &req_a.args[k];
                                             unify_generic_type(s, p_arg, a_arg, symbols, concrete_args, found);
@@ -818,14 +955,14 @@ unify_generic_type: @unchecked proc(
 substitute_generic_ctor_name: @unchecked proc(
     s: raw_ptr[State],
     name_tok: raw_ptr[Token],
-    symbols: [+]raw_ptr[Token],
-    args: [+]Type
+    symbols: Vec[raw_ptr[Token]],
+    args: Vec[Type]
 ) -> raw_ptr[Token] {
     req: raw_ptr[Generic_Type_Request] = find_generic_request(s.ast, name_tok);
     if req == 0 {
         return name_tok;
     }
-    tc: Type_Custom = Type_Custom{ name_tok, array_new(Attribute) };
+    tc: Type_Custom = Type_Custom{ name_tok, vec_new(Attribute) };
     wrapped: Type = Type{ tc };
     tmp_t: raw_ptr[Type] = calloc(1, sizeof(Type));
     memcpy(tmp_t, &wrapped, sizeof(Type));
@@ -848,14 +985,14 @@ substitute_generic_ctor_name: @unchecked proc(
 substitute_generic_expr_copy: @unchecked proc(
     s: raw_ptr[State],
     expr: raw_ptr[Expression],
-    symbols: [+]raw_ptr[Token],
-    args: [+]Type
+    symbols: Vec[raw_ptr[Token]],
+    args: Vec[Type]
 ) -> raw_ptr[Expression] {
     match e := expr {
         Binary_Node => {
             new_lhs: raw_ptr[Expression] = substitute_generic_expr_copy(s, e.lhs, symbols, args);
             new_rhs: raw_ptr[Expression] = substitute_generic_expr_copy(s, e.rhs, symbols, args);
-            nb: Binary_Node = Binary_Node{ e.op, new_lhs, new_rhs, e.needs_ptr_deref, e.token, e.arith_kind, e.arith_bits, e.deref_checked, e.deref_pointee, e.deref_raw, e.ptr_cmp, e.ptr_arith, e.ptr_nil };
+            nb: Binary_Node = Binary_Node{ e.op, new_lhs, new_rhs, e.needs_ptr_deref, e.token, e.arith_kind, e.arith_bits, e.deref_checked, e.deref_pointee, e.deref_raw, e.ptr_cmp, e.ptr_arith, e.ptr_nil, e.deref_proven_kind, e.string_field_kind };
             ne: Expression = Expression{ nb };
             return allocate_expression(&ne);
         },
@@ -865,17 +1002,26 @@ substitute_generic_expr_copy: @unchecked proc(
             return allocate_expression(&ne);
         },
         Variable_Node => {
-            nv: Variable_Node = Variable_Node{ e.symbol, e.skip_check };
+            nv: Variable_Node = Variable_Node{ e.symbol, e.skip_check, e.resolved };
             ne: Expression = Expression{ nv };
             return allocate_expression(&ne);
         },
         Call_Node => {
-            new_args: [+]Expression = array_new(Expression);
-            for i: i32 = 0; i < array_size(e.args); i = i + 1 {
+            new_args: Vec[Expression ]= vec_new(Expression);
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
                 na: raw_ptr[Expression] = substitute_generic_expr_copy(s, &e.args[i], symbols, args);
-                array_append(new_args, na[0]);
+                vec_append(new_args, na[0]);
             }
-            nc: Call_Node = Call_Node{ e.name, new_args, e.new_name, e.variadic_choice_name, e.variadic_fixed_count, e.variadic_tags, e.arg_conv };
+            new_vec_elem: raw_ptr[Type] = 0;
+            if e.vec_elem_type != 0 {
+                new_vec_elem = substitute_generic_field_type(s.ast, e.vec_elem_type, symbols, args);
+            }
+            new_vec_new_type: raw_ptr[Type] = 0;
+            if e.vec_new_type != 0 {
+                new_vec_new_type = substitute_generic_field_type(s.ast, e.vec_new_type, symbols, args);
+            }
+            nc: Call_Node = Call_Node{ e.name, new_args, e.new_name, e.variadic_choice_name, e.variadic_fixed_count, e.variadic_tags, e.arg_conv, e.release_arena, new_vec_elem, new_vec_new_type };
+            nc.explicit_discard = e.explicit_discard;
             ne: Expression = Expression{ nc };
             return allocate_expression(&ne);
         },
@@ -897,26 +1043,26 @@ substitute_generic_expr_copy: @unchecked proc(
             if e.cast_to != 0 {
                 new_cast = substitute_generic_field_type(s.ast, e.cast_to, symbols, args);
             }
-            nu: Unary_Node = Unary_Node{ e.op, new_base, new_expr, new_cast, e.token, e.arith_kind, e.index_check_kind, e.index_bound_expr, e.arith_bits, e.deref_checked, e.deref_pointee, e.deref_raw, e.ref_raw, e.ref_scope_id };
+            nu: Unary_Node = Unary_Node{ e.op, new_base, new_expr, new_cast, e.token, e.arith_kind, e.index_check_kind, e.index_bound_expr, e.arith_bits, e.deref_checked, e.deref_pointee, e.deref_raw, e.ref_raw, e.ref_scope_id, e.deref_proven_kind };
             ne: Expression = Expression{ nu };
             return allocate_expression(&ne);
         },
         Struct_Init_Node => {
             new_name: raw_ptr[Token] = substitute_generic_ctor_name(s, e.name, symbols, args);
-            new_exprs: [+]Expression = array_new(Expression);
-            for i: i32 = 0; i < array_size(e.exprs); i = i + 1 {
+            new_exprs: Vec[Expression ]= vec_new(Expression);
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
                 na: raw_ptr[Expression] = substitute_generic_expr_copy(s, &e.exprs[i], symbols, args);
-                array_append(new_exprs, na[0]);
+                vec_append(new_exprs, na[0]);
             }
             ns: Struct_Init_Node = Struct_Init_Node{ new_name, new_exprs, e.is_choice, e.tag };
             ne: Expression = Expression{ ns };
             return allocate_expression(&ne);
         },
         Array_Literal => {
-            new_elems: [+]Expression = array_new(Expression);
-            for i: i32 = 0; i < array_size(e.elements); i = i + 1 {
+            new_elems: Vec[Expression ]= vec_new(Expression);
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
                 na: raw_ptr[Expression] = substitute_generic_expr_copy(s, &e.elements[i], symbols, args);
-                array_append(new_elems, na[0]);
+                vec_append(new_elems, na[0]);
             }
             na_arr: Array_Literal = Array_Literal{ new_elems, e.size };
             ne: Expression = Expression{ na_arr };
@@ -929,8 +1075,8 @@ substitute_generic_expr_copy: @unchecked proc(
 substitute_generic_if_copy: @unchecked proc(
     s: raw_ptr[State],
     node: raw_ptr[If_Node],
-    symbols: [+]raw_ptr[Token],
-    args: [+]Type
+    symbols: Vec[raw_ptr[Token]],
+    args: Vec[Type]
 ) -> raw_ptr[If_Node] {
     new_block: raw_ptr[Block_Node] = substitute_generic_block_copy(s, &node.block, symbols, args);
     new_cond: raw_ptr[Expression] = 0;
@@ -950,8 +1096,8 @@ substitute_generic_if_copy: @unchecked proc(
 substitute_generic_for_copy: @unchecked proc(
     s: raw_ptr[State],
     node: raw_ptr[For_Node],
-    symbols: [+]raw_ptr[Token],
-    args: [+]Type
+    symbols: Vec[raw_ptr[Token]],
+    args: Vec[Type]
 ) -> raw_ptr[For_Node] {
     new_block: raw_ptr[Block_Node] = substitute_generic_block_copy(s, &node.block, symbols, args);
     new_init: raw_ptr[Statement] = 0;
@@ -977,12 +1123,12 @@ substitute_generic_for_copy: @unchecked proc(
 substitute_generic_match_copy: @unchecked proc(
     s: raw_ptr[State],
     node: raw_ptr[Match_Node],
-    symbols: [+]raw_ptr[Token],
-    args: [+]Type
+    symbols: Vec[raw_ptr[Token]],
+    args: Vec[Type]
 ) -> raw_ptr[Match_Node] {
-    new_fields: [+]Field = array_new(Field);
-    for i: i32 = 0; i < array_size(node.fields); i = i + 1 {
-        array_append(new_fields, node.fields[i]);
+    new_fields: Vec[Field ]= vec_new(Field);
+    for i: i32 = 0; i < vec_size(node.fields); i = i + 1 {
+        vec_append(new_fields, node.fields[i]);
     }
     old_sub: Variable_Decl_Node = node.subject[0];
     new_rhs: raw_ptr[Expression] = 0;
@@ -993,10 +1139,10 @@ substitute_generic_match_copy: @unchecked proc(
     new_sub_val: Variable_Decl_Node = Variable_Decl_Node{ old_sub.symbol, new_rhs, sub_type[0], old_sub.is_arg, old_sub.is_match_binding };
     new_sub: raw_ptr[Variable_Decl_Node] = calloc(1, sizeof(Variable_Decl_Node));
     memcpy(new_sub, &new_sub_val, sizeof(Variable_Decl_Node));
-    new_blocks: [+]Block_Node = array_new(Block_Node);
-    for i: i32 = 0; i < array_size(node.blocks); i = i + 1 {
+    new_blocks: Vec[Block_Node ]= vec_new(Block_Node);
+    for i: i32 = 0; i < vec_size(node.blocks); i = i + 1 {
         nb: raw_ptr[Block_Node] = substitute_generic_block_copy(s, &node.blocks[i], symbols, args);
-        array_append(new_blocks, nb[0]);
+        vec_append(new_blocks, nb[0]);
     }
     nm: Match_Node = Match_Node{ node.match_kind, new_fields, new_sub, new_blocks, node.needs_deref, node.token };
     ret: raw_ptr[Match_Node] = calloc(1, sizeof(Match_Node));
@@ -1007,8 +1153,8 @@ substitute_generic_match_copy: @unchecked proc(
 substitute_generic_statement_copy: @unchecked proc(
     s: raw_ptr[State],
     stmt: raw_ptr[Statement],
-    symbols: [+]raw_ptr[Token],
-    args: [+]Type
+    symbols: Vec[raw_ptr[Token]],
+    args: Vec[Type]
 ) -> Statement {
     match st := stmt {
         Expression_Statement => {
@@ -1080,20 +1226,32 @@ substitute_generic_statement_copy: @unchecked proc(
         },
         Unchecked_Block_Node => {
             new_block: raw_ptr[Block_Node] = substitute_generic_block_copy(s, &st.block, symbols, args);
-            ub: Unchecked_Block_Node = Unchecked_Block_Node{ new_block[0] };
+            ub: Unchecked_Block_Node = Unchecked_Block_Node{ new_block[0], st.token };
             return Statement{ ub };
         },
         Arena_Block_Node => {
             new_block: raw_ptr[Block_Node] = substitute_generic_block_copy(s, &st.block, symbols, args);
             ab: Arena_Block_Node = Arena_Block_Node{ st.token, st.name, new_block[0] };
             return Statement{ ab };
+        },
+        Pool_Block_Node => {
+            new_block: raw_ptr[Block_Node] = substitute_generic_block_copy(s, &st.block, symbols, args);
+            new_elem: raw_ptr[Type] = substitute_generic_field_type(s.ast, &st.element_type, symbols, args);
+            pb: Pool_Block_Node = Pool_Block_Node{ st.token, st.name, new_elem[0], new_block[0] };
+            return Statement{ pb };
+        },
+        With_Arena_Node => {
+            new_expr: raw_ptr[Expression] = substitute_generic_expr_copy(s, st.expression, symbols, args);
+            new_block: raw_ptr[Block_Node] = substitute_generic_block_copy(s, &st.block, symbols, args);
+            wa: With_Arena_Node = With_Arena_Node{ st.token, new_expr, new_block[0] };
+            return Statement{ wa };
         }
     }
     return stmt[0];
 }
 
 scope_remap_find: @unchecked proc(s: raw_ptr[State], old_id: i32) -> i32 {
-    for i: i32 = 0; i < array_size(s.scope_remap_old); i = i + 1 {
+    for i: i32 = 0; i < vec_size(s.scope_remap_old); i = i + 1 {
         if s.scope_remap_old[i] == old_id {
             return s.scope_remap_new[i];
         }
@@ -1102,15 +1260,15 @@ scope_remap_find: @unchecked proc(s: raw_ptr[State], old_id: i32) -> i32 {
 }
 
 scope_remap_add: @unchecked proc(s: raw_ptr[State], old_id: i32, new_id: i32) {
-    array_append(s.scope_remap_old, old_id);
-    array_append(s.scope_remap_new, new_id);
+    vec_append(s.scope_remap_old, old_id);
+    vec_append(s.scope_remap_new, new_id);
 }
 
 clone_generic_scope: @unchecked proc(
     s: raw_ptr[State],
     old_scope_id: u32,
-    symbols: [+]raw_ptr[Token],
-    args: [+]Type
+    symbols: Vec[raw_ptr[Token]],
+    args: Vec[Type]
 ) -> u32 {
     old_i: i32 = old_scope_id;
     existing: i32 = scope_remap_find(s, old_i);
@@ -1126,9 +1284,9 @@ clone_generic_scope: @unchecked proc(
             parent_new = mapped_parent;
         }
     }
-    new_map: [+]Variable_Decl_Node = array_new(Variable_Decl_Node);
-    old_map: [+]Variable_Decl_Node = old_scope.map;
-    for i: i32 = 0; i < array_size(old_map); i = i + 1 {
+    new_map: Vec[Variable_Decl_Node ]= vec_new(Variable_Decl_Node);
+    old_map: Vec[Variable_Decl_Node ]= old_scope.map;
+    for i: i32 = 0; i < vec_size(old_map); i = i + 1 {
         vd: Variable_Decl_Node = old_map[i];
         new_rhs: raw_ptr[Expression] = 0;
         if vd.rhs != 0 {
@@ -1136,11 +1294,11 @@ clone_generic_scope: @unchecked proc(
         }
         new_type: raw_ptr[Type] = substitute_generic_field_type(ast, &(vd.var_type), symbols, args);
         nvd: Variable_Decl_Node = Variable_Decl_Node{ vd.symbol, new_rhs, new_type[0], vd.is_arg, vd.is_match_binding };
-        array_append(new_map, nvd);
+        vec_append(new_map, nvd);
     }
-    new_id: u32 = array_size(ast.scopes);
+    new_id: u32 = vec_size(ast.scopes);
     new_scope: Scope = Scope{ parent_new, new_id, new_map };
-    array_append(ast.scopes, new_scope);
+    vec_append(ast.scopes, new_scope);
     scope_remap_add(s, old_i, new_id);
     return new_id;
 }
@@ -1148,25 +1306,25 @@ clone_generic_scope: @unchecked proc(
 substitute_generic_block_copy: @unchecked proc(
     s: raw_ptr[State],
     block: raw_ptr[Block_Node],
-    symbols: [+]raw_ptr[Token],
-    args: [+]Type
+    symbols: Vec[raw_ptr[Token]],
+    args: Vec[Type]
 ) -> raw_ptr[Block_Node] {
     ret: raw_ptr[Block_Node] = calloc(1, sizeof(Block_Node));
     ret.scope = clone_generic_scope(s, block.scope, symbols, args);
-    ret.statements = array_new(Statement);
-    for i: i32 = 0; i < array_size(block.statements); i = i + 1 {
+    ret.statements = vec_new(Statement);
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
         new_st: Statement = substitute_generic_statement_copy(s, &block.statements[i], symbols, args);
-        array_append(ret.statements, new_st);
+        vec_append(ret.statements, new_st);
     }
-    ret.defers = array_new(Expression);
-    ret.defer_positions = array_new(int);
-    for i: i32 = 0; i < array_size(block.defers); i = i + 1 {
+    ret.defers = vec_new(Expression);
+    ret.defer_positions = vec_new(int);
+    for i: i32 = 0; i < vec_size(block.defers); i = i + 1 {
         defer_expr: Expression = block.defers[i];
         new_defer: raw_ptr[Expression] = substitute_generic_expr_copy(s, &defer_expr, symbols, args);
-        array_append(ret.defers, new_defer[0]);
+        vec_append(ret.defers, new_defer[0]);
     }
-    for i: i32 = 0; i < array_size(block.defer_positions); i = i + 1 {
-        array_append(ret.defer_positions, block.defer_positions[i]);
+    for i: i32 = 0; i < vec_size(block.defer_positions); i = i + 1 {
+        vec_append(ret.defer_positions, block.defer_positions[i]);
     }
     return ret;
 }
@@ -1180,32 +1338,32 @@ create_new_typed_proc: @unchecked proc(
 ) -> raw_ptr[string] {
     // TODO: we need to check if the monomorphized proc already exists as well so we don't make duplicates
     ast: raw_ptr[Ast] = s.ast;
-    assert(proc_type.is_generic, "Can only supply generic functions here", #FILE, #LINE);
+    compiler_bug_assert(proc_type.is_generic, "Can only supply generic functions here", #FILE, #LINE);
     proc_decl_type: raw_ptr[Type] = &proc_decl.var_type;
     new_proc_decl: raw_ptr[Variable_Decl_Node] = calloc(1, sizeof(Variable_Decl_Node));
     memcpy(new_proc_decl, proc_decl, sizeof(Variable_Decl_Node));
     new_proc_decl_type: raw_ptr[Type] = &new_proc_decl.var_type;
-    generic_type_symbols: [+]raw_ptr[Token];
-    orig_args: [+]Variable_Decl_Node = 0;
+    generic_type_symbols: Vec[raw_ptr[Token]];
+    orig_args: Vec[Variable_Decl_Node ]= vec_new(Variable_Decl_Node);
     new_proc_type: raw_ptr[Type_Proc] = 0;
     // we need to just copy the shit first
     match pt := proc_decl_type {
-        Type_Pointer => { unreachable("", #FILE, #LINE); },
-        Type_Builtin => { unreachable("", #FILE, #LINE); },
+        Type_Pointer => { compiler_bug("", #FILE, #LINE); },
+        Type_Builtin => { compiler_bug("", #FILE, #LINE); },
         Type_Proc => { 
             match new_pt := new_proc_decl_type {
-                Type_Pointer => { unreachable("", #FILE, #LINE); },
-                Type_Builtin => { unreachable("", #FILE, #LINE); },
+                Type_Pointer => { compiler_bug("", #FILE, #LINE); },
+                Type_Builtin => { compiler_bug("", #FILE, #LINE); },
                 Type_Proc => { 
                     new_pt.is_generic = false;
                     generic_type_symbols = pt.generic_type_symbols; // shared, read-only
                     orig_args = pt.args;
 
                     // fresh args array, each arg owns its var_type (incl. inner *Type)
-                    new_pt.args = array_new(Variable_Decl_Node);
-                    for i: i32 = 0; i < array_size(pt.args); i = i + 1 {
+                    new_pt.args = vec_new(Variable_Decl_Node);
+                    for i: i32 = 0; i < vec_size(pt.args); i = i + 1 {
                         tmp: Variable_Decl_Node = deep_copy_var_decl(&pt.args[i]);
-                        array_append(new_pt.args, tmp);
+                        vec_append(new_pt.args, tmp);
                     }
 
                     // fresh return type (deep, so generic symbols inside it can be substituted)
@@ -1237,65 +1395,70 @@ create_new_typed_proc: @unchecked proc(
                     new_proc_type = new_pt;
 
                 },
-                Type_Array => { unreachable("", #FILE, #LINE); },
-                Type_Dynamic_Array => { unreachable("", #FILE, #LINE); },
-                Type_Choice => { unreachable("", #FILE, #LINE); },
-                Type_Custom_Decl => { unreachable("", #FILE, #LINE); },
-                Type_Custom => { unreachable("", #FILE, #LINE); },
-                Type_Unknown => { unreachable("", #FILE, #LINE); },
+                Type_Array => { compiler_bug("", #FILE, #LINE); },
+                Type_Dynamic_Array => { compiler_bug("", #FILE, #LINE); },
+                Type_Choice => { compiler_bug("", #FILE, #LINE); },
+                Type_Custom_Decl => { compiler_bug("", #FILE, #LINE); },
+                Type_Custom => { compiler_bug("", #FILE, #LINE); },
+                Type_Unknown => { compiler_bug("", #FILE, #LINE); },
             }
         },
-        Type_Array => { unreachable("", #FILE, #LINE); },
-        Type_Dynamic_Array => { unreachable("", #FILE, #LINE); },
-        Type_Choice => { unreachable("", #FILE, #LINE); },
-        Type_Custom_Decl => { unreachable("", #FILE, #LINE); },
-        Type_Custom => { unreachable("", #FILE, #LINE); },
-        Type_Unknown => { unreachable("", #FILE, #LINE); },
+        Type_Array => { compiler_bug("", #FILE, #LINE); },
+        Type_Dynamic_Array => { compiler_bug("", #FILE, #LINE); },
+        Type_Choice => { compiler_bug("", #FILE, #LINE); },
+        Type_Custom_Decl => { compiler_bug("", #FILE, #LINE); },
+        Type_Custom => { compiler_bug("", #FILE, #LINE); },
+        Type_Unknown => { compiler_bug("", #FILE, #LINE); },
     }
 
     // TODO: handle cases with default values
-    assert(array_size(new_proc_type.default_vals) == 0, 
+    compiler_bug_assert(vec_size(new_proc_type.default_vals) == 0, 
         "TODO: Need to sort out generics when the proc decl has default values", 
         #FILE, 
         #LINE);
-    assert(new_proc_type != 0, "", #FILE, #LINE);
+    compiler_bug_assert(new_proc_type != 0, "", #FILE, #LINE);
     
     new_proc_type.is_generic = false;
     new_name: raw_ptr[Token] = new_proc_type.new_name;
-    concrete_args: [+]Type = array_new(Type);
-    found_args: [+]i32 = array_new(int);
-    for j: i32 = 0; j < array_size(generic_type_symbols); j = j + 1 {
+    concrete_args: Vec[Type ]= vec_new(Type);
+    found_args: Vec[i32 ]= vec_new(int);
+    for j: i32 = 0; j < vec_size(generic_type_symbols); j = j + 1 {
         dummy: raw_ptr[Type] = create_type_builtin(TYPE_I32);
-        array_append(concrete_args, dummy[0]);
-        array_append(found_args, 0);
+        vec_append(concrete_args, dummy[0]);
+        vec_append(found_args, 0);
     }
-    for i: i32 = 0; i < array_size(orig_args); i = i + 1 {
-        if i < array_size(call.args) {
+    for i: i32 = 0; i < vec_size(orig_args); i = i + 1 {
+        if i < vec_size(call.args) {
             param_arg: raw_ptr[Variable_Decl_Node] = &orig_args[i];
             actual_expr: raw_ptr[Expression] = &call.args[i];
             actual_type: raw_ptr[Type] = match_expression(s, actual_expr);
             unify_generic_type(s, &param_arg.var_type, actual_type, generic_type_symbols, concrete_args, found_args);
         }
     }
-    for j: i32 = 0; j < array_size(found_args); j = j + 1 {
+    for j: i32 = 0; j < vec_size(found_args); j = j + 1 {
         if found_args[j] == 0 {
             compile_error(call.name, "Could not infer generic type argument", #FILE, #LINE);
         }
     }
-    name_sb: String_Builder;
-    sb_push_str(&name_sb, new_name.tok);
-    for j: i32 = 0; j < array_size(generic_type_symbols); j = j + 1 {
+    name_sb: String_Builder = sb_new();
+    sb_push_str(name_sb, new_name.tok);
+    for j: i32 = 0; j < vec_size(generic_type_symbols); j = j + 1 {
         sym: raw_ptr[Token] = generic_type_symbols[j];
-        sb_push_str(&name_sb, "_");
-        sb_push_str(&name_sb, sym.tok);
-        sb_push_str(&name_sb, "_");
+        sb_push_str(name_sb, "_");
+        sb_push_str(name_sb, sym.tok);
+        sb_push_str(name_sb, "_");
         t_str: string = type_mangle_string(concrete_args[j]);
-        sb_push_str(&name_sb, t_str);
+        sb_push_str(name_sb, t_str);
     }
-    derived_name: string = sb_to_string(&name_sb);
-    sb_free(&name_sb);
+    derived_name: string = sb_to_string(name_sb);
+    sb_free(name_sb);
+    existing_proc: raw_ptr[Variable_Decl_Node] = find_proc_decl_by_name(ast, derived_name)
+    if existing_proc != 0 {
+        existing_sym: raw_ptr[Token] = existing_proc.symbol
+        return &existing_sym.tok
+    }
     new_name.tok = derived_name;
-    for i: i32 = 0; i < array_size(new_proc_type.args); i = i + 1 {
+    for i: i32 = 0; i < vec_size(new_proc_type.args); i = i + 1 {
         arg_copy: raw_ptr[Variable_Decl_Node] = &new_proc_type.args[i];
         arg_type_ptr: raw_ptr[Type] = &arg_copy.var_type;
         arg_sub: raw_ptr[Type] = substitute_generic_field_type(ast, arg_type_ptr, generic_type_symbols, concrete_args);
@@ -1306,8 +1469,8 @@ create_new_typed_proc: @unchecked proc(
         new_proc_type.return_type = ret_sub;
     }
     if new_proc_type.block != 0 {
-        s.scope_remap_old = array_new(int);
-        s.scope_remap_new = array_new(int);
+        s.scope_remap_old = vec_new(int);
+        s.scope_remap_new = vec_new(int);
         new_proc_type.block = substitute_generic_block_copy(s, new_proc_type.block, generic_type_symbols, concrete_args);
     }
     process_generic_type_requests(s);
@@ -1317,16 +1480,16 @@ create_new_typed_proc: @unchecked proc(
 
     // declare new header for this proc
     new_proc_header: Proc_Header_Node = Proc_Header_Node{ new_proc_decl.symbol, new_proc_type.args, new_proc_type.return_type, new_proc_type.attributes, false, false, 0, 0 };
-    array_append(ast.procs, new_proc_header);
+    vec_append(ast.procs, new_proc_header);
 
     root_block: raw_ptr[Block_Node] = &ast.root_block;
-    statements: [+]Statement = root_block.statements;
+    statements: Vec[Statement ]= root_block.statements;
     
     // TODO/NOTE: this makes me think that new_proc_decl doesn't have to be malloc'd
     new_proc_var: Variable_Decl_Node = new_proc_decl[0];
     decl: Decl_Node = Decl_Node{ new_proc_var };
     new_stmt: Statement = Statement{ decl };
-    array_append(statements, new_stmt);
+    vec_append(statements, new_stmt);
 
     return ret; 
 }
@@ -1354,8 +1517,8 @@ find_underlying_type: @unchecked proc(big_type: raw_ptr[Type]) -> raw_ptr[Concre
             ret: raw_ptr[Concrete_Type]  = find_underlying_type(t.array_type); 
             return ret;
         },
-        Type_Choice => { unreachable("", #FILE, #LINE); },
-        Type_Custom_Decl => { unreachable("", #FILE, #LINE); },
+        Type_Choice => { compiler_bug("", #FILE, #LINE); },
+        Type_Custom_Decl => { compiler_bug("", #FILE, #LINE); },
         Type_Custom => { 
             ret: raw_ptr[Concrete_Type] = calloc(1, sizeof(Concrete_Type));
             val: Type_Custom = t[0];
@@ -1363,7 +1526,7 @@ find_underlying_type: @unchecked proc(big_type: raw_ptr[Type]) -> raw_ptr[Concre
             memcpy(ret, &ret_tmp, sizeof(Concrete_Type));
             return ret;
         },
-        Type_Unknown => { unreachable("", #FILE, #LINE); },
+        Type_Unknown => { compiler_bug("", #FILE, #LINE); },
     }
 }
 
@@ -1381,11 +1544,11 @@ replace_underlying_type: @unchecked proc(t1: raw_ptr[Type], t2: raw_ptr[Type]) {
             both_dyn_array = true;
             t2_dyn_arry_inner = t.array_type;
         },
-        Type_Choice => { unreachable("", #FILE, #LINE); },
-        Type_Custom_Decl => { unreachable("", #FILE, #LINE); },
+        Type_Choice => { compiler_bug("", #FILE, #LINE); },
+        Type_Custom_Decl => { compiler_bug("", #FILE, #LINE); },
         Type_Custom => {},
         Type_Unknown => { 
-            assert(t.resolved, "type_unknown must already be resolved by this point", #FILE, #LINE);
+            compiler_bug_assert(t.resolved, "type_unknown must already be resolved by this point", #FILE, #LINE);
             t2 = t.type_;
         },
     }
@@ -1409,13 +1572,13 @@ replace_underlying_type: @unchecked proc(t1: raw_ptr[Type], t2: raw_ptr[Type]) {
                 replace_underlying_type(t.array_type, t2); 
             }
         },
-        Type_Choice => { unreachable("", #FILE, #LINE); },
-        Type_Custom_Decl => { unreachable("", #FILE, #LINE); },
+        Type_Choice => { compiler_bug("", #FILE, #LINE); },
+        Type_Custom_Decl => { compiler_bug("", #FILE, #LINE); },
         Type_Custom => { 
             // TODO: not sure if memcpy works, delete comment if yes
             memcpy(t1, t2, sizeof(Type));
         },
-        Type_Unknown => { unreachable("", #FILE, #LINE); },
+        Type_Unknown => { compiler_bug("", #FILE, #LINE); },
     }
 }
 
@@ -1424,47 +1587,48 @@ handle_generic_procs: @unchecked proc(s: raw_ptr[State], proc_decl: raw_ptr[Vari
     // TODO: might need to return proc return type(?)
     proc_type: raw_ptr[Type] = &proc_decl.var_type;
     ast: raw_ptr[Ast] = s.ast;
-    scopes: [+]Scope = ast.scopes;
-    procs: [+]Proc_Header_Node = ast.procs;
+    scopes: Vec[Scope ]= ast.scopes;
+    procs: Vec[Proc_Header_Node ]= ast.procs;
 
     match pt := proc_type {
-        Type_Pointer => { unreachable("", #FILE, #LINE); },
-        Type_Builtin => { unreachable("", #FILE, #LINE); },
+        Type_Pointer => { compiler_bug("", #FILE, #LINE); },
+        Type_Builtin => { compiler_bug("", #FILE, #LINE); },
         Type_Proc => { 
             if pt.is_generic {
                 // create new generic types
                 // TODO: handle return value
                 new_name: raw_ptr[string] = create_new_typed_proc(s, proc_decl, pt, call);
                 call.new_name = new_name;
-                // todo("generic procs in sa", #FILE, #LINE);
+                // compiler_bug("generic procs in sa", #FILE, #LINE);
             }
             return pt.is_generic;
         },
-        Type_Array => { unreachable("", #FILE, #LINE); },
-        Type_Dynamic_Array => { unreachable("", #FILE, #LINE); },
-        Type_Choice => { unreachable("", #FILE, #LINE); },
-        Type_Custom_Decl => { unreachable("", #FILE, #LINE); },
-        Type_Custom => { unreachable("", #FILE, #LINE); },
-        Type_Unknown => { unreachable("", #FILE, #LINE); },
+        Type_Array => { compiler_bug("", #FILE, #LINE); },
+        Type_Dynamic_Array => { compiler_bug("", #FILE, #LINE); },
+        Type_Choice => { compiler_bug("", #FILE, #LINE); },
+        Type_Custom_Decl => { compiler_bug("", #FILE, #LINE); },
+        Type_Custom => { compiler_bug("", #FILE, #LINE); },
+        Type_Unknown => { compiler_bug("", #FILE, #LINE); },
     }
-    unreachable("Should not be called with non Proc types", #FILE, #LINE);
+    compiler_bug("Should not be called with non Proc types", #FILE, #LINE);
 }
 
 
 // --- Member access chain analysis ---
 // Type of a member field on a struct/choice value, or 0 if unknown.
 lookup_field_type: @unchecked proc(s: raw_ptr[State], base: raw_ptr[Type], field_name: raw_ptr[Token]) -> raw_ptr[Type] {
-    if base == 0 {
+    nt: raw_ptr[Type] = normalize_variadic_type(base);
+    if nt == 0 {
         return 0;
     }
-    match t := base {
+    match t := nt {
         Type_Custom => {
             def: raw_ptr[Type] = lookup_type(s, t.name);
             if def != 0 {
                 match d := def {
                     Type_Custom_Decl => {
-                        fields: [+]Field = d.fields;
-                        for i: i32 = 0; i < array_size(fields); i = i + 1 {
+                        fields: Vec[Field ]= d.fields;
+                        for i: i32 = 0; i < vec_size(fields); i = i + 1 {
                             f: raw_ptr[Field] = &fields[i];
                             fn: raw_ptr[Token] = f.name;
                             if strcmp(fn.tok, field_name.tok) {
@@ -1479,11 +1643,11 @@ lookup_field_type: @unchecked proc(s: raw_ptr[State], base: raw_ptr[Type], field
                             return create_type_builtin(TYPE_I32);
                         }
                         tok_s: string = fname.tok;
-                        if tok_s.length >= 2 && tok_s.ptr[0] == '_' {
+                        if tok_s.length >= 2 && tok_s[0] == '_' {
                             idx: i32 = 0;
                             valid: bool = true;
                             for k: i32 = 1; k < tok_s.length; k = k + 1 {
-                                c: u8 = tok_s.ptr[k];
+                                c: u8 = tok_s[k];
                                 if c < '0' || c > '9' {
                                     valid = false;
                                 } else {
@@ -1491,8 +1655,8 @@ lookup_field_type: @unchecked proc(s: raw_ptr[State], base: raw_ptr[Type], field
                                     idx = idx * 10 + dval;
                                 }
                             }
-                            if valid && idx >= 0 && idx < array_size(d.fields) {
-                                fields: [+]Field = d.fields;
+                            if valid && idx >= 0 && idx < vec_size(d.fields) {
+                                fields: Vec[Field ]= d.fields;
                                 f: raw_ptr[Field] = &fields[idx];
                                 return &f.type_name;
                             }
@@ -1525,7 +1689,11 @@ lookup_field_type: @unchecked proc(s: raw_ptr[State], base: raw_ptr[Type], field
         },
         Type_Pointer => {},
         Type_Proc => {},
-        Type_Array => {},
+        Type_Array => {
+            if t.is_slice && strcmp(field_name.tok, "length") {
+                return create_type_builtin(TYPE_U64)
+            }
+        },
         Type_Dynamic_Array => {},
         Type_Choice => {},
         Type_Custom_Decl => {},
@@ -1536,10 +1704,11 @@ lookup_field_type: @unchecked proc(s: raw_ptr[State], base: raw_ptr[Type], field
 
 // Returns type after indexing into `base` (pointer/array/dynamic array), or 0.
 index_result_type: @unchecked proc(base: raw_ptr[Type]) -> raw_ptr[Type] {
-    if base == 0 {
+    nt: raw_ptr[Type] = normalize_variadic_type(base);
+    if nt == 0 {
         return 0;
     }
-    match t := base {
+    match t := nt {
         Type_Pointer => { return t.inner; },
         Type_Array => { return t.array_type; },
         Type_Dynamic_Array => { return t.array_type; },
@@ -1559,15 +1728,52 @@ index_result_type: @unchecked proc(base: raw_ptr[Type]) -> raw_ptr[Type] {
 analyze_access_selector: @unchecked proc(s: raw_ptr[State], sel: raw_ptr[Expression], cur_type: raw_ptr[Type]) -> raw_ptr[Type] {
     match e := sel {
         Variable_Node => {
-            return lookup_field_type(s, cur_type, e.symbol);
+            deny_view_internal_access(s, cur_type, e.symbol)
+            return lookup_field_type(s, cur_type, e.symbol)
         },
         Unary_Node => {
             if e.op == OP_ARRAY_INDEX {
                 field_type: raw_ptr[Type] = analyze_access_selector(s, e.base, cur_type);
                 match_expression(s, e.expr);
-                if is_pointer_like_type(field_type) && !is_dynamic_array_type(field_type) {
+                if is_dynamic_array_type(field_type) {
+                    nft: raw_ptr[Type] = normalize_variadic_type(field_type);
+                    match ft := nft {
+                        Type_Dynamic_Array => {
+                            e.index_check_kind = 2;
+                            e.deref_pointee = ft.array_type;
+                        },
+                        Type_Builtin => {},
+                        Type_Pointer => {},
+                        Type_Proc => {},
+                        Type_Array => {},
+                        Type_Choice => {},
+                        Type_Custom_Decl => {},
+                        Type_Custom => {},
+                        Type_Unknown => {}
+                    }
+                } else if is_slice_type(field_type) {
+                    nft: raw_ptr[Type] = normalize_variadic_type(field_type)
+                    match ft := nft {
+                        Type_Array => {
+                            e.index_check_kind = 5
+                            e.deref_pointee = ft.array_type
+                        },
+                        Type_Builtin => {},
+                        Type_Pointer => {},
+                        Type_Proc => {},
+                        Type_Dynamic_Array => {},
+                        Type_Choice => {},
+                        Type_Custom_Decl => {},
+                        Type_Custom => {},
+                        Type_Unknown => {}
+                    }
+                } else if is_string_type(field_type) {
+                    e.index_check_kind = 4;
+                    return create_type_builtin(TYPE_U8);
+                } else if is_pointer_like_type(field_type) {
                     require_unchecked(s, e.token, "pointer indexing");
-                    match ft := field_type {
+                    nft: raw_ptr[Type] = normalize_variadic_type(field_type);
+                    match ft := nft {
                         Type_Pointer => {
                             e.index_check_kind = 3;
                             e.deref_pointee = ft.inner;
@@ -1608,7 +1814,8 @@ analyze_access_selector: @unchecked proc(s: raw_ptr[State], sel: raw_ptr[Express
 analyze_access_rhs: @unchecked proc(s: raw_ptr[State], rhs: raw_ptr[Expression], cur_type: raw_ptr[Type]) -> raw_ptr[Type] {
     match r := rhs {
         Variable_Node => {
-            return lookup_field_type(s, cur_type, r.symbol);
+            deny_view_internal_access(s, cur_type, r.symbol)
+            return lookup_field_type(s, cur_type, r.symbol)
         },
         Unary_Node => {
             if r.op == OP_ARRAY_INDEX {
@@ -1627,7 +1834,27 @@ analyze_access_rhs: @unchecked proc(s: raw_ptr[State], rhs: raw_ptr[Expression],
                 if type_is_choice(s, next_type) {
                     require_unchecked(s, r.token, "direct choice access");
                 }
-                match nt := next_type {
+                nnt: raw_ptr[Type] = normalize_variadic_type(next_type);
+                if is_string_type(nnt) && r.rhs != 0 {
+                    match fld := r.rhs {
+                        Variable_Node => {
+                            if strcmp(fld.symbol.tok, "length") {
+                                r.string_field_kind = 1;
+                            } else if strcmp(fld.symbol.tok, "ptr") {
+                                require_unchecked(s, r.token, "raw string pointer access");
+                                r.string_field_kind = 2;
+                            }
+                        },
+                        Binary_Node => {},
+                        Unary_Node => {},
+                        Number_Node => {},
+                        Call_Node => {},
+                        String_Literal => {},
+                        Struct_Init_Node => {},
+                        Array_Literal => {}
+                    }
+                }
+                match nt := nnt {
                     Type_Pointer => {
                         r.needs_ptr_deref = true;
                         r.deref_pointee = nt.inner;
@@ -1638,14 +1865,14 @@ analyze_access_rhs: @unchecked proc(s: raw_ptr[State], rhs: raw_ptr[Expression],
                         r.deref_checked = s.unchecked_depth == 0;
                         return analyze_access_rhs(s, r.rhs, nt.inner);
                     },
-                    Type_Builtin => { return analyze_access_rhs(s, r.rhs, next_type); },
-                    Type_Proc => { return analyze_access_rhs(s, r.rhs, next_type); },
-                    Type_Array => { return analyze_access_rhs(s, r.rhs, next_type); },
-                    Type_Dynamic_Array => { return analyze_access_rhs(s, r.rhs, next_type); },
-                    Type_Choice => { return analyze_access_rhs(s, r.rhs, next_type); },
-                    Type_Custom_Decl => { return analyze_access_rhs(s, r.rhs, next_type); },
-                    Type_Custom => { return analyze_access_rhs(s, r.rhs, next_type); },
-                    Type_Unknown => { return analyze_access_rhs(s, r.rhs, next_type); }
+                    Type_Builtin => { return analyze_access_rhs(s, r.rhs, nnt); },
+                    Type_Proc => { return analyze_access_rhs(s, r.rhs, nnt); },
+                    Type_Array => { return analyze_access_rhs(s, r.rhs, nnt); },
+                    Type_Dynamic_Array => { return analyze_access_rhs(s, r.rhs, nnt); },
+                    Type_Choice => { return analyze_access_rhs(s, r.rhs, nnt); },
+                    Type_Custom_Decl => { return analyze_access_rhs(s, r.rhs, nnt); },
+                    Type_Custom => { return analyze_access_rhs(s, r.rhs, nnt); },
+                    Type_Unknown => { return analyze_access_rhs(s, r.rhs, nnt); }
                 }
             }
             match_expression(s, rhs);
@@ -1662,7 +1889,7 @@ analyze_access_rhs: @unchecked proc(s: raw_ptr[State], rhs: raw_ptr[Expression],
 
 find_proc_decl_by_name: @unchecked proc(ast: raw_ptr[Ast], proc_name: string) -> raw_ptr[Variable_Decl_Node] {
     rb: raw_ptr[Block_Node] = &ast.root_block;
-    for i: i32 = 0; i < array_size(rb.statements); i = i + 1 {
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
         stmt: raw_ptr[Statement] = &rb.statements[i];
         match st := stmt {
             Decl_Node => {
@@ -1695,7 +1922,9 @@ find_proc_decl_by_name: @unchecked proc(ast: raw_ptr[Ast], proc_name: string) ->
             Break_Node => {},
             Reserve_Statement => {},
             Unchecked_Block_Node => {},
-            Arena_Block_Node => {}
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
         }
     }
     return 0;
@@ -1734,7 +1963,7 @@ arith_bits_for_type: @unchecked proc(t: raw_ptr[Type]) -> i32 {
     return 0;
 }
 
-const_int_fits: @unchecked proc(value: i64, kind: i32, bits: i32) -> bool {
+const_int_fits: proc(value: i64, kind: i32, bits: i32) -> bool {
     if kind == 3 {
         return value == 0 || value == 1;
     }
@@ -1855,8 +2084,8 @@ arith_kind_for_type: @unchecked proc(t: raw_ptr[Type]) -> i32 {
     return 0;
 }
 
-proc_has_attribute: @unchecked proc(attrs: [+]Attribute, kind: u8) -> bool {
-    for i: i32 = 0; i < array_size(attrs); i = i + 1 {
+proc_has_attribute: proc(attrs: Vec[Attribute], kind: u8) -> bool {
+    for i: i32 = 0; i < vec_size(attrs); i = i + 1 {
         a: Attribute = attrs[i];
         if a.kind == kind {
             return true;
@@ -1870,14 +2099,33 @@ require_unchecked: @unchecked proc(s: raw_ptr[State], tok: raw_ptr[Token], what:
         return;
     }
     if tok == 0 {
-        panic("internal error: unchecked check without token", #FILE, #LINE);
+        compiler_bug("internal error: unchecked check without token", #FILE, #LINE);
     }
-    sb: String_Builder;
-    sb_push_str(&sb, what);
-    sb_push_str(&sb, " requires unchecked");
-    msg: string = sb_to_string(&sb);
-    sb_free(&sb);
+    sb: String_Builder = sb_new();
+    sb_push_str(sb, what);
+    sb_push_str(sb, " requires unchecked");
+    msg: string = sb_to_string(sb);
+    sb_free(sb);
     compile_error(tok, msg, #FILE, #LINE);
+}
+
+is_slice_type: @unchecked proc(t: raw_ptr[Type]) -> bool {
+    nt: raw_ptr[Type] = normalize_variadic_type(t)
+    if nt == 0 {
+        return false
+    }
+    match tt := nt {
+        Type_Array => { return tt.is_slice },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return false
 }
 
 is_dynamic_array_type: @unchecked proc(t: raw_ptr[Type]) -> bool {
@@ -1960,6 +2208,44 @@ is_safe_pointer_type: @unchecked proc(t: raw_ptr[Type]) -> bool {
     return false;
 }
 
+is_arena_type: @unchecked proc(t: raw_ptr[Type]) -> bool {
+    nt: raw_ptr[Type] = normalize_variadic_type(t);
+    if nt == 0 {
+        return false;
+    }
+    match tt := nt {
+        Type_Builtin => { return tt.kind == TYPE_ARENA; },
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return false;
+}
+
+is_string_type: @unchecked proc(t: raw_ptr[Type]) -> bool {
+    nt: raw_ptr[Type] = normalize_variadic_type(t);
+    if nt == 0 {
+        return false;
+    }
+    match tt := nt {
+        Type_Builtin => { return tt.kind == TYPE_STRING; },
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return false;
+}
+
 is_zero_number_expr: @unchecked proc(expr: raw_ptr[Expression]) -> bool {
     if expr == 0 {
         return false;
@@ -2002,7 +2288,7 @@ find_root_var_token: @unchecked proc(expr: raw_ptr[Expression]) -> raw_ptr[Token
     return 0;
 }
 
-find_var_scope_id: @unchecked proc(scopes: [+]Scope, current_scope: u32, tok: raw_ptr[Token]) -> u32 {
+find_var_scope_id: @unchecked proc(scopes: Vec[Scope], current_scope: u32, tok: raw_ptr[Token]) -> u32 {
     if tok == 0 {
         return 0;
     }
@@ -2010,7 +2296,7 @@ find_var_scope_id: @unchecked proc(scopes: [+]Scope, current_scope: u32, tok: ra
     scope_index: u32 = current_scope;
     for true {
         scope_: Scope = scopes[scope_index];
-        for i: i32 = 0; i < array_size(scope_.map); i = i + 1 {
+        for i: i32 = 0; i < vec_size(scope_.map); i = i + 1 {
             vd: raw_ptr[Variable_Decl_Node] = &(scope_.map[i]);
             sym: raw_ptr[Token] = vd.symbol;
             if strcmp(sym.tok, name) {
@@ -2107,18 +2393,18 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
     match e := expr {
         Binary_Node => { 
             // TODO: implement this please
-            // todo("", #FILE, #LINE);
+            // compiler_bug("", #FILE, #LINE);
             // lhs_type: *Type = match_expression(s, e.lhs);
             // rhs_type: *Type = match_expression(s, e.rhs);
             // res: bool = check_types(lhs_type, rhs_type);
             // handling the ptr deref for member access
             lhs_type: raw_ptr[Type] = match_expression(s, e.lhs);
             if e.op == OP_ACCESS {
-                base_type: raw_ptr[Type] = lhs_type;
+                base_type: raw_ptr[Type] = normalize_variadic_type(lhs_type);
                 generated_access: bool = access_rhs_is_generated(e.rhs);
                 binding_deref: bool = expression_is_match_binding(s, e.lhs);
-                if lhs_type != 0 {
-                    match bt := lhs_type {
+                if base_type != 0 {
+                    match bt := base_type {
                         Type_Pointer => {
                             e.needs_ptr_deref = true;
                             base_type = bt.inner;
@@ -2141,6 +2427,25 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
                 }
                 if !generated_access && type_is_choice(s, base_type) {
                     require_unchecked(s, e.token, "direct choice access");
+                }
+                if is_string_type(base_type) && e.rhs != 0 {
+                    match fld := e.rhs {
+                        Variable_Node => {
+                            if strcmp(fld.symbol.tok, "length") {
+                                e.string_field_kind = 1;
+                            } else if strcmp(fld.symbol.tok, "ptr") {
+                                require_unchecked(s, e.token, "raw string pointer access");
+                                e.string_field_kind = 2;
+                            }
+                        },
+                        Binary_Node => {},
+                        Unary_Node => {},
+                        Number_Node => {},
+                        Call_Node => {},
+                        String_Literal => {},
+                        Struct_Init_Node => {},
+                        Array_Literal => {}
+                    }
                 }
                 return analyze_access_rhs(s, e.rhs, base_type);
             }
@@ -2232,13 +2537,16 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
             return rhs_type;
         },
         Number_Node => { 
-            // todo("", #FILE, #LINE);
+            // compiler_bug("", #FILE, #LINE);
             return create_type_builtin(TYPE_I64);
         },
         Variable_Node => { 
             // lookup var_decl to check the type
             name_tok: raw_ptr[Token] = e.symbol;
             name: string = name_tok.tok;
+            if strcmp(name, "_") {
+                compile_error(name_tok, "'_' is a discard placeholder and cannot be used as a value; use '_ = expr' to discard a result", #FILE, #LINE);
+            }
             var_decl: raw_ptr[Variable_Decl_Node] = lookup_name(ast.scopes, ast.current_scope, name);
             if var_decl == 0 {
                 if strcmp(name, "true") {
@@ -2249,7 +2557,8 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
                 }
                 return 0;
             }
-            return &var_decl.var_type;
+            e.resolved = var_decl.symbol;
+            return normalize_variadic_type(&var_decl.var_type);
         },
         Call_Node => { 
             // lookup proc var_decl to check the return type
@@ -2261,26 +2570,187 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
                 if strcmp(name, "calloc") || strcmp(name, "malloc") {
                     require_unchecked(s, name_tok, "manual allocation");
                 }
-                if strcmp(name, "release") {
-                    if array_size(e.args) != 1 {
-                        compile_error(name_tok, "release expects exactly one *T argument", #FILE, #LINE);
-                    }
-                    arg_type: raw_ptr[Type] = match_expression(s, &e.args[0]);
-                    if !is_safe_pointer_type(arg_type) {
-                        compile_error(name_tok, "release expects a *T handle", #FILE, #LINE);
+                if strcmp(name, "arena_new") {
+                    if vec_size(e.args) != 0 {
+                        compile_error(name_tok, "arena_new expects no arguments", #FILE, #LINE);
                     }
                     return builtin;
                 }
+                if strcmp(name, "release") {
+                    if vec_size(e.args) != 1 {
+                        compile_error(name_tok, "release expects exactly one *T or Arena argument", #FILE, #LINE);
+                    }
+                    arg_type: raw_ptr[Type] = match_expression(s, &e.args[0]);
+                    if is_arena_type(arg_type) {
+                        e.release_arena = true;
+                    } else if !is_safe_pointer_type(arg_type) {
+                        compile_error(name_tok, "release expects a *T handle or Arena", #FILE, #LINE);
+                    }
+                    return builtin;
+                }
+                if strcmp(name, "checked_ref") {
+                    if vec_size(e.args) != 2 {
+                        compile_error(name_tok, "checked_ref expects an owner handle and one direct field of that owner", #FILE, #LINE)
+                    }
+                    owner_expr: raw_ptr[Expression] = &e.args[0]
+                    field_expr: raw_ptr[Expression] = &e.args[1]
+                    owner_tok: raw_ptr[Token] = 0
+                    match oe := owner_expr {
+                        Variable_Node => { owner_tok = b_var_token_of_checked(oe) },
+                        Binary_Node => {},
+                        Number_Node => {},
+                        Call_Node => {},
+                        String_Literal => {},
+                        Unary_Node => {},
+                        Struct_Init_Node => {},
+                        Array_Literal => {}
+                    }
+                    if owner_tok == 0 {
+                        compile_error(name_tok, "checked_ref owner must be a handle variable", #FILE, #LINE)
+                    }
+                    owner_type: raw_ptr[Type] = match_expression(s, owner_expr)
+                    if !is_safe_pointer_type(owner_type) {
+                        compile_error(name_tok, "checked_ref owner must be a safe handle (not a raw pointer)", #FILE, #LINE)
+                    }
+                    field_type: raw_ptr[Type] = match_expression(s, field_expr)
+                    field_ok: bool = false
+                    match fe := field_expr {
+                        Binary_Node => {
+                            if fe.op == OP_ACCESS {
+                                match fl := fe.lhs {
+                                    Variable_Node => {
+                                        ftok: raw_ptr[Token] = fl.symbol
+                                        if fl.resolved != 0 {
+                                            ftok = fl.resolved
+                                        }
+                                        if ftok == owner_tok || strcmp(ftok.tok, owner_tok.tok) {
+                                            field_ok = true
+                                        }
+                                    },
+                                    Binary_Node => {},
+                                    Number_Node => {},
+                                    Call_Node => {},
+                                    String_Literal => {},
+                                    Unary_Node => {},
+                                    Struct_Init_Node => {},
+                                    Array_Literal => {}
+                                }
+                            }
+                        },
+                        Unary_Node => {},
+                        Number_Node => {},
+                        Call_Node => {},
+                        String_Literal => {},
+                        Variable_Node => {},
+                        Struct_Init_Node => {},
+                        Array_Literal => {}
+                    }
+                    if !field_ok {
+                        compile_error(name_tok, "checked_ref field must be a direct field of the same owner variable", #FILE, #LINE)
+                    }
+                    if field_type == 0 {
+                        compile_error(name_tok, "could not determine checked_ref field type", #FILE, #LINE)
+                    }
+                    ret_view_type: raw_ptr[Type] = ensure_checked_ref_instance(s, field_type)
+                    e.intrinsic_type = ret_view_type
+                    e.intrinsic_kind = 10
+                    return ret_view_type
+                }
+                if strcmp(name, "slice") {
+                    argc: i32 = vec_size(e.args)
+                    if argc < 1 || argc > 3 {
+                        compile_error(name_tok, "slice expects a source and optional start/end bounds", #FILE, #LINE)
+                    }
+                    bt: raw_ptr[Type] = match_expression(s, &e.args[0])
+                    nt: raw_ptr[Type] = normalize_variadic_type(bt)
+                    inner: raw_ptr[Type] = 0
+                    if nt != 0 {
+                        match st := nt {
+                            Type_Array => {
+                                inner = st.array_type
+                                if st.is_slice {
+                                    e.intrinsic_kind = 3
+                                } else {
+                                    e.intrinsic_kind = 1
+                                }
+                            },
+                            Type_Dynamic_Array => {
+                                if st.is_variadic {
+                                    compile_error(name_tok, "cannot slice variadic argument storage", #FILE, #LINE)
+                                }
+                                inner = st.array_type
+                                e.intrinsic_kind = 2
+                            },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Proc => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                    if inner == 0 {
+                        compile_error(name_tok, "slice expects a fixed array, Vec, or slice", #FILE, #LINE)
+                    }
+                    e.vec_elem_type = inner
+                    for i: i32 = 1; i < argc; i = i + 1 {
+                        match_expression(s, &e.args[i])
+                    }
+                    return create_type_slice(inner)
+                }
+                if (strcmp(name, "array_new") || strcmp(name, "vec_new")) && e.vec_new_type != 0 {
+                    vec_inner: raw_ptr[Type] = calloc(1, sizeof(Type));
+                    memcpy(vec_inner, e.vec_new_type, sizeof(Type));
+                    dyn_t: Type_Dynamic_Array = Type_Dynamic_Array{ vec_inner, vec_new(Attribute), false };
+                    vec_t: raw_ptr[Type] = calloc(1, sizeof(Type));
+                    dyn_wrapped: Type = Type{ dyn_t };
+                    memcpy(vec_t, &dyn_wrapped, sizeof(Type));
+                    return vec_t;
+                }
+                if (strcmp(name, "array_append") || strcmp(name, "vec_append") || strcmp(name, "array_insert") || strcmp(name, "vec_insert")) && vec_size(e.args) >= 2 {
+                    bt: raw_ptr[Type] = match_expression(s, &e.args[0]);
+                    nt: raw_ptr[Type] = normalize_variadic_type(bt);
+                    if nt != 0 {
+                        match nt_ := nt {
+                            Type_Dynamic_Array => { e.vec_elem_type = nt_.array_type; },
+                            Type_Builtin => {},
+                            Type_Pointer => {},
+                            Type_Proc => {},
+                            Type_Array => {},
+                            Type_Choice => {},
+                            Type_Custom_Decl => {},
+                            Type_Custom => {},
+                            Type_Unknown => {}
+                        }
+                    }
+                }
                 // need to walkthrough all the args
-                for i: i32 = 0; i < array_size(e.args); i = i + 1 {
+                for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
                     expr: raw_ptr[Expression] = &e.args[i];
                     match_expression(s, expr);
                 }
                 return builtin;
             }
             if var_decl == 0 {
-                println(name);
-                panic("Could not find proc (lookup_name)\n", #FILE, #LINE);
+                msg: string = string_concat("unknown procedure '", string_concat(name, "' (check name spelling and module imports)"));
+                compile_error(name_tok, msg, #FILE, #LINE);
+            }
+            is_proc_decl: bool = false;
+            match vt_chk := var_decl.var_type {
+                Type_Proc => { is_proc_decl = true; },
+                Type_Builtin => {},
+                Type_Pointer => {},
+                Type_Array => {},
+                Type_Dynamic_Array => {},
+                Type_Choice => {},
+                Type_Custom_Decl => {},
+                Type_Custom => {},
+                Type_Unknown => {}
+            }
+            if !is_proc_decl {
+                not_proc_msg: string = string_concat("'", string_concat(name, "' is not a procedure and cannot be called"));
+                compile_error(name_tok, not_proc_msg, #FILE, #LINE);
             }
             proc_is_variadic: bool = false;
             match vt := var_decl.var_type {
@@ -2316,11 +2786,11 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
 
             // TODO: check if the default values are at the end because skipping is not allowed
             //       or should it be allowed?
-            proc_args: [+]Variable_Decl_Node = get_proc_args(var_decl);
-            proc_args_len: i32 = array_size(proc_args);
-            call_args_len: i32 = array_size(e.args);
-            default_vals: [+]Expression = get_proc_default_values(var_decl);
-            default_vals_len: i32 = array_size(default_vals);
+            proc_args: Vec[Variable_Decl_Node ]= get_proc_args(var_decl);
+            proc_args_len: i32 = vec_size(proc_args);
+            call_args_len: i32 = vec_size(e.args);
+            default_vals: Vec[Expression ]= get_proc_default_values(var_decl);
+            default_vals_len: i32 = vec_size(default_vals);
             provided_args: i32 = proc_args_len - call_args_len;
 
             if provided_args > 0 {
@@ -2329,7 +2799,7 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
                     compile_error(name_tok, "Too few arguments provided in this function call", #FILE, #LINE);
                 } else {
                     for i: i32 = 0; i < default_vals_len; i = i + 1 {
-                        array_append(e.args, default_vals[i]);
+                        vec_append(e.args, default_vals[i]);
                     }
                 }
             } else if provided_args < 0 {
@@ -2337,18 +2807,33 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
             }
 
             // need to insert the default values if required
-            for i: i32 = 0; i < array_size(default_vals); i = i + 1 {
+            for i: i32 = 0; i < vec_size(default_vals); i = i + 1 {
                 d: raw_ptr[Expression] = &default_vals[i];
             }
 
             // need to walkthrough all the args
-            e.arg_conv = array_new(int);
-            for i: i32 = 0; i < array_size(e.args); i = i + 1 {
+            e.arg_conv = vec_new(int);
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
                 expr: raw_ptr[Expression] = &e.args[i];
                 arg_t: raw_ptr[Type] = match_expression(s, expr);
                 conv: i32 = 0;
-                if i < array_size(proc_args) {
+                if i < vec_size(proc_args) {
                     param_t: raw_ptr[Type] = &proc_args[i].var_type;
+                    if sa_string_arg_mismatch(param_t, arg_t) {
+                        disp_callee: string = display_proc_name(name);
+                        msg_sb: String_Builder = sb_new();
+                        sb_push_str(msg_sb, "argument type mismatch in call to '");
+                        sb_push_str(msg_sb, disp_callee);
+                        sb_push_str(msg_sb, "': parameter ");
+                        sb_push_int(msg_sb, i + 1);
+                        sb_push_str(msg_sb, " expects '");
+                        sb_push_str(msg_sb, sa_builtin_kind_name(sa_builtin_kind(param_t)));
+                        sb_push_str(msg_sb, "', got '");
+                        sb_push_str(msg_sb, sa_builtin_kind_name(sa_builtin_kind(arg_t)));
+                        sb_push_str(msg_sb, "'");
+                        amsg: string = sb_to_string(msg_sb);
+                        compile_error(name_tok, amsg, #FILE, #LINE);
+                    }
                     if is_safe_pointer_type(param_t) {
                         if arg_t == 0 && is_zero_number_expr(expr) {
                             conv = 2;
@@ -2359,7 +2844,7 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
                         }
                     }
                 }
-                array_append(e.arg_conv, conv);
+                vec_append(e.arg_conv, conv);
             }
 
             return ret_type;
@@ -2399,7 +2884,7 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
                             Array_Literal => {}
                         }
                     }
-                    if !base_is_var && (is_raw_pointer_type(root_type) || is_safe_pointer_type(root_type) || is_dynamic_array_type(root_type)) {
+                    if !base_is_var && is_raw_pointer_type(root_type) {
                         compile_error(e.token, "borrowing through pointers or dynamic arrays requires unchecked", #FILE, #LINE);
                     }
                 }
@@ -2563,6 +3048,10 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
                     nbt: raw_ptr[Type] = normalize_variadic_type(base_type);
                     match bt := nbt {
                         Type_Array => {
+                            if bt.is_slice {
+                                e.index_check_kind = 5
+                                e.deref_pointee = bt.array_type
+                            } else {
                             e.index_check_kind = 1;
                             e.index_bound_expr = bt.size;
                             if e.expr != 0 && bt.size != 0 {
@@ -2609,11 +3098,18 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
                                     Array_Literal => {}
                                 }
                             }
+                            }
                         },
                         Type_Dynamic_Array => {
                             e.index_check_kind = 2;
+                            e.deref_pointee = bt.array_type;
                         },
-                        Type_Builtin => {},
+                        Type_Builtin => {
+                            if bt.kind == TYPE_STRING {
+                                e.index_check_kind = 4;
+                                return create_type_builtin(TYPE_U8);
+                            }
+                        },
                         Type_Pointer => {
                             require_unchecked(s, e.token, "pointer indexing");
                             e.index_check_kind = 3;
@@ -2636,6 +3132,12 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
             if type_def == 0 {
                 unknown_type_name_error(e.name);
             }
+            if (view_name_has(e.name.tok, "Checked_Ref") || view_name_has(e.name.tok, "Vec_View")) && s.unchecked_depth == 0 {
+                compile_error(e.name, "direct checked view construction is not allowed; use its checked constructor", #FILE, #LINE)
+            }
+            if strcmp(e.name.tok, "string") && s.unchecked_depth == 0 {
+                compile_error(e.name, "direct string construction requires unchecked", #FILE, #LINE);
+            }
             match t := type_def {
                 Type_Builtin => {},
                 Type_Pointer => {},
@@ -2657,7 +3159,7 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
                     // C zero-initializes omitted trailing fields, so partial
                     // struct initializers are allowed (they are used throughout
                     // the compiler for optional pointer fields).
-                    assert(array_size(e.exprs) <= array_size(t.fields), 
+                    compiler_bug_assert(vec_size(e.exprs) <= vec_size(t.fields), 
                         "too many expressions in struct initializer", 
                         #FILE, 
                         #LINE
@@ -2666,17 +3168,17 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
                 Type_Custom => {},
                 Type_Unknown => {},
             }
-            for i: i32 = 0; i < array_size(e.exprs); i = i + 1 {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
                 expr: raw_ptr[Expression] = &e.exprs[i];
                 match_expression(s, expr);
             }
             ret: raw_ptr[Type] = construct_type_custom(e.name); 
             return ret;
-            //todo("", #FILE, #LINE);
+            //compiler_bug("", #FILE, #LINE);
         },
         Array_Literal => { 
-            elements: [+]Expression = e.elements;
-            for i: i32 = 0; i < array_size(elements); i = i + 1 {
+            elements: Vec[Expression ]= e.elements;
+            for i: i32 = 0; i < vec_size(elements); i = i + 1 {
                 expr: raw_ptr[Expression] = &elements[i];
                 match_expression(s, expr);
             }
@@ -2686,39 +3188,351 @@ match_expression: @unchecked proc(s: raw_ptr[State], _expr: raw_ptr[Expression])
 
 sa_find_custom_type_def: @unchecked proc(s: raw_ptr[State], name: raw_ptr[Token]) -> raw_ptr[Type] {
     ast: raw_ptr[Ast] = s.ast;
-    types: [+]Type = ast.types;
+    types: Vec[Type ]= ast.types;
 
     // TODO:
-    for i: i32 = 0; i < array_size(types); i = i + 1 {
+    for i: i32 = 0; i < vec_size(types); i = i + 1 {
         t_: raw_ptr[Type] = &types[i];
         match t := t_ {
             Type_Builtin => {},
             Type_Pointer => {
-                todo("implement for pointers", #FILE, #LINE);
+                compiler_bug("implement for pointers", #FILE, #LINE);
             },
             Type_Proc => {
-                todo("implement for proc", #FILE, #LINE);
+                compiler_bug("implement for proc", #FILE, #LINE);
             },
             Type_Array => {
-                todo("implement for array", #FILE, #LINE);
+                compiler_bug("implement for array", #FILE, #LINE);
             },
             Type_Dynamic_Array => {
-                todo("implement for dynamic arrays", #FILE, #LINE);
+                compiler_bug("implement for dynamic arrays", #FILE, #LINE);
             },
             Type_Choice => {
-                todo("implement for choice", #FILE, #LINE);
+                compiler_bug("implement for choice", #FILE, #LINE);
             },
             Type_Custom_Decl => {
-                panic("unexpected Type_Custom_Decl", #FILE, #LINE);
+                compiler_bug("unexpected Type_Custom_Decl", #FILE, #LINE);
             },
             Type_Custom => {
-                todo("implement for custom", #FILE, #LINE);
+                compiler_bug("implement for custom", #FILE, #LINE);
             },
             Type_Unknown => {
-                panic("Unexpected Type_Unknown", #FILE, #LINE);
+                compiler_bug("Unexpected Type_Unknown", #FILE, #LINE);
             }
         }
     }
+}
+
+is_numeric_builtin_kind: proc(kind: u8) -> bool {
+    if kind == TYPE_U8 || kind == TYPE_U16 || kind == TYPE_U32 || kind == TYPE_U64 {
+        return true;
+    }
+    if kind == TYPE_I8 || kind == TYPE_I16 || kind == TYPE_I32 || kind == TYPE_I64 {
+        return true;
+    }
+    return false;
+}
+
+is_numeric_literal_expr: @unchecked proc(expr: raw_ptr[Expression]) -> bool {
+    if expr == 0 {
+        return false;
+    }
+    match e := expr[0] {
+        Number_Node => { return true; },
+        Unary_Node => {
+            if e.op == OP_NEG && e.base != 0 {
+                match b := e.base[0] {
+                    Number_Node => { return true; },
+                    Binary_Node => {},
+                    Variable_Node => {},
+                    Call_Node => {},
+                    String_Literal => {},
+                    Unary_Node => {},
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+            }
+        },
+        Binary_Node => {},
+        Variable_Node => {},
+        Call_Node => {},
+        String_Literal => {},
+        Struct_Init_Node => {},
+        Array_Literal => {}
+    }
+    return false;
+}
+
+demangle_type_name: proc(raw_name: string) -> string {
+    if raw_name.length <= 9 {
+        return raw_name;
+    }
+    is_module_name: bool = true;
+    prefix: string = "__lace_m_";
+    for i: i32 = 0; i < prefix.length; i = i + 1 {
+        if raw_name[i] != prefix[i] {
+            is_module_name = false;
+        }
+    }
+    if !is_module_name {
+        return raw_name;
+    }
+    cut: i32 = 0 - 1;
+    for i: i32 = 0; i + 2 < raw_name.length; i = i + 1 {
+        if raw_name[i] == '_' && raw_name[i + 1] == '_' {
+            cut = i + 2;
+        }
+    }
+    if cut > 0 && cut < raw_name.length {
+        return string_slice(raw_name, cut, raw_name.length);
+    }
+    return raw_name;
+}
+
+type_display_name: @unchecked proc(t: raw_ptr[Type]) -> string {
+    nt: raw_ptr[Type] = normalize_variadic_type(t);
+    if nt == 0 {
+        return "<unknown>";
+    }
+    sb: String_Builder = sb_new();
+    match tt := nt {
+        Type_Builtin => {
+            k: u8 = tt.kind;
+            if k == TYPE_U8 {
+                sb_push_str(sb, "u8");
+            } else if k == TYPE_U16 {
+                sb_push_str(sb, "u16");
+            } else if k == TYPE_U32 {
+                sb_push_str(sb, "u32");
+            } else if k == TYPE_U64 {
+                sb_push_str(sb, "u64");
+            } else if k == TYPE_I8 {
+                sb_push_str(sb, "i8");
+            } else if k == TYPE_I16 {
+                sb_push_str(sb, "i16");
+            } else if k == TYPE_I32 {
+                sb_push_str(sb, "i32");
+            } else if k == TYPE_I64 {
+                sb_push_str(sb, "i64");
+            } else if k == TYPE_BOOL {
+                sb_push_str(sb, "bool");
+            } else if k == TYPE_STRING {
+                sb_push_str(sb, "string");
+            } else if k == TYPE_VOID_PTR {
+                sb_push_str(sb, "void_ptr");
+            } else if k == TYPE_ARENA {
+                sb_push_str(sb, "Arena");
+            } else if k == TYPE_POOL_BINDING {
+                sb_push_str(sb, "Pool");
+            } else if k == TYPE_VOID {
+                sb_push_str(sb, "void");
+            } else if k == TYPE_UNKNOWN {
+                sb_push_str(sb, "unknown");
+            } else {
+                sb_push_str(sb, "builtin");
+            }
+        },
+        Type_Pointer => {
+            inner_name: string = type_display_name(tt.inner);
+            if tt.is_raw {
+                sb_push_str(sb, "raw_ptr[");
+                sb_push_str(sb, inner_name);
+                sb_push(sb, ']');
+            } else {
+                sb_push(sb, '*');
+                sb_push_str(sb, inner_name);
+            }
+        },
+        Type_Proc => { sb_push_str(sb, "proc"); },
+        Type_Array => {
+            inner_name: string = type_display_name(tt.array_type);
+            sb_push_str(sb, "[]");
+            sb_push_str(sb, inner_name);
+        },
+        Type_Dynamic_Array => {
+            inner_name: string = type_display_name(tt.array_type);
+            sb_push_str(sb, "[+]");
+            sb_push_str(sb, inner_name);
+        },
+        Type_Choice => { sb_push_str(sb, demangle_type_name(tt.name.tok)); },
+        Type_Custom_Decl => { sb_push_str(sb, demangle_type_name(tt.name.tok)); },
+        Type_Custom => { sb_push_str(sb, demangle_type_name(tt.name.tok)); },
+        Type_Unknown => { sb_push_str(sb, "unknown"); }
+    }
+    ret: string = sb_to_string(sb);
+    sb_free(sb);
+    return ret;
+}
+
+initializer_type_compatible: @unchecked proc(target: raw_ptr[Type], source: raw_ptr[Type], rhs: raw_ptr[Expression]) -> bool {
+    if target == 0 {
+        return true;
+    }
+    nt: raw_ptr[Type] = normalize_variadic_type(target);
+    if nt == 0 {
+        return true;
+    }
+    target_unknown: bool = false;
+    match tt := nt {
+        Type_Unknown => { target_unknown = true; },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {}
+    }
+    if target_unknown {
+        return true;
+    }
+    if is_numeric_literal_expr(rhs) {
+        match tt := nt {
+            Type_Builtin => {
+                k: u8 = tt.kind;
+                if is_numeric_builtin_kind(k) || k == TYPE_BOOL || k == TYPE_VOID_PTR || k == TYPE_ARENA || k == TYPE_POOL_BINDING {
+                    return true;
+                }
+                return false;
+            },
+            Type_Pointer => { return is_zero_number_expr(rhs); },
+            Type_Dynamic_Array => { return is_zero_number_expr(rhs); },
+            Type_Unknown => { return true; },
+            Type_Proc => { return false; },
+            Type_Array => { return false; },
+            Type_Choice => { return false; },
+            Type_Custom_Decl => { return false; },
+            Type_Custom => { return false; }
+        }
+    }
+    if rhs != 0 {
+        match re := rhs[0] {
+            Array_Literal => {
+                match tt := nt {
+                    Type_Array => { return true; },
+                    Type_Unknown => { return true; },
+                    Type_Builtin => {},
+                    Type_Pointer => {},
+                    Type_Proc => {},
+                    Type_Dynamic_Array => {},
+                    Type_Choice => {},
+                    Type_Custom_Decl => {},
+                    Type_Custom => {}
+                }
+                return false;
+            },
+            Binary_Node => {},
+            Number_Node => {},
+            Variable_Node => {},
+            Call_Node => {},
+            String_Literal => {},
+            Unary_Node => {},
+            Struct_Init_Node => {}
+        }
+    }
+    if source == 0 {
+        return false;
+    }
+    ns: raw_ptr[Type] = normalize_variadic_type(source);
+    if ns == 0 {
+        return false;
+    }
+    source_unknown: bool = false;
+    match st := ns {
+        Type_Unknown => { source_unknown = true; },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {}
+    }
+    if source_unknown {
+        return true;
+    }
+    if check_types(nt, ns) {
+        return true;
+    }
+    match tt := nt {
+        Type_Builtin => {
+            match ss := ns {
+                Type_Builtin => {
+                    if is_numeric_builtin_kind(tt.kind) && is_numeric_builtin_kind(ss.kind) {
+                        return true;
+                    }
+                    return false;
+                },
+                Type_Pointer => { return tt.kind == TYPE_VOID_PTR; },
+                Type_Dynamic_Array => { return tt.kind == TYPE_VOID_PTR; },
+                Type_Proc => { return false; },
+                Type_Array => { return false; },
+                Type_Choice => { return false; },
+                Type_Custom_Decl => { return false; },
+                Type_Custom => { return tt.kind == TYPE_STRING && strcmp(ss.name.tok, "string"); },
+                Type_Unknown => { return true; }
+            }
+        },
+        Type_Pointer => {
+            match ss := ns {
+                Type_Builtin => { return ss.kind == TYPE_VOID_PTR; },
+                Type_Pointer => { return false; },
+                Type_Proc => { return false; },
+                Type_Array => { return false; },
+                Type_Dynamic_Array => { return false; },
+                Type_Choice => { return false; },
+                Type_Custom_Decl => { return false; },
+                Type_Custom => { return false; },
+                Type_Unknown => { return true; }
+            }
+        },
+        Type_Dynamic_Array => {
+            match ss := ns {
+                Type_Builtin => { return ss.kind == TYPE_VOID_PTR; },
+                Type_Pointer => { return false; },
+                Type_Proc => { return false; },
+                Type_Array => { return false; },
+                Type_Dynamic_Array => { return false; },
+                Type_Choice => { return false; },
+                Type_Custom_Decl => { return false; },
+                Type_Custom => { return false; },
+                Type_Unknown => { return true; }
+            }
+        },
+        Type_Custom => {
+            match ss := ns {
+                Type_Choice => { return strcmp(tt.name.tok, ss.name.tok); },
+                Type_Builtin => { return false; },
+                Type_Pointer => { return false; },
+                Type_Proc => { return false; },
+                Type_Array => { return false; },
+                Type_Dynamic_Array => { return false; },
+                Type_Custom_Decl => { return false; },
+                Type_Custom => { return false; },
+                Type_Unknown => { return true; }
+            }
+        },
+        Type_Choice => {
+            match ss := ns {
+                Type_Custom => { return strcmp(tt.name.tok, ss.name.tok); },
+                Type_Builtin => { return false; },
+                Type_Pointer => { return false; },
+                Type_Proc => { return false; },
+                Type_Array => { return false; },
+                Type_Dynamic_Array => { return false; },
+                Type_Custom_Decl => { return false; },
+                Type_Choice => { return true; },
+                Type_Unknown => { return true; }
+            }
+        },
+        Type_Proc => { return false; },
+        Type_Array => { return false; },
+        Type_Custom_Decl => { return false; },
+        Type_Unknown => { return true; }
+    }
+    return false;
 }
 
 sa_walk_var_decl: @unchecked proc(s: raw_ptr[State], v: raw_ptr[Variable_Decl_Node]) {
@@ -2730,6 +3544,11 @@ sa_walk_var_decl: @unchecked proc(s: raw_ptr[State], v: raw_ptr[Variable_Decl_No
         Type_Builtin => {},
         Type_Pointer => {},
         Type_Proc => {
+            if compiler_forbid_unchecked && proc_has_attribute(t.attributes, ATTRIBUTE_UNCHECKED) {
+                if v.symbol == 0 || !v.symbol.is_core {
+                    compile_error(v.symbol, "'@unchecked' procedures are forbidden by --forbid-unchecked", #FILE, #LINE);
+                }
+            }
             // TODO: I guess need to check default values here?
             if t.block != 0 && !(t.is_generic) && !(t.is_variadic) {
                 prev_unchecked: i32 = s.unchecked_depth;
@@ -2742,14 +3561,14 @@ sa_walk_var_decl: @unchecked proc(s: raw_ptr[State], v: raw_ptr[Variable_Decl_No
         },
         Type_Array => {
             // TODO: need to check if the elements of the expression match up with the 
-            // todo("", #FILE, #LINE);
+            // compiler_bug("", #FILE, #LINE);
         },
         Type_Dynamic_Array => {
-            // todo("static analysis for dynamic arrays", #FILE, #LINE);
+            // compiler_bug("static analysis for dynamic arrays", #FILE, #LINE);
         },
         Type_Choice => {},
         Type_Custom_Decl => {
-            unreachable("Custom Type Declarations should not be found in variable declarations", #FILE, #LINE);
+            compiler_bug("Custom Type Declarations should not be found in variable declarations", #FILE, #LINE);
         },
         Type_Custom => {
             // have to check if the type actually exists
@@ -2810,7 +3629,47 @@ sa_walk_var_decl: @unchecked proc(s: raw_ptr[State], v: raw_ptr[Variable_Decl_No
         }
     }
     if v.rhs != 0 && !skip {
-        match_expression(s, v.rhs);
+        rhs_type: raw_ptr[Type] = match_expression(s, v.rhs);
+        if !initializer_type_compatible(var_type, rhs_type, v.rhs) {
+            target_name: string = type_display_name(var_type);
+            source_name: string = type_display_name(rhs_type);
+            var_name: string = v.symbol.tok;
+            msg_sb: String_Builder = sb_new();
+            sb_push_str(msg_sb, "cannot initialize variable '");
+            sb_push_str(msg_sb, var_name);
+            sb_push_str(msg_sb, "' of type '");
+            sb_push_str(msg_sb, target_name);
+            sb_push_str(msg_sb, "' with value of type '");
+            sb_push_str(msg_sb, source_name);
+            sb_push_str(msg_sb, "'");
+            if v.rhs != 0 {
+                match re := v.rhs[0] {
+                    Unary_Node => {
+                        if re.op == OP_NEW {
+                            sb_push_str(msg_sb, "; hint: declare '");
+                            sb_push_str(msg_sb, var_name);
+                            sb_push_str(msg_sb, "' as '*");
+                            sb_push_str(msg_sb, target_name);
+                            sb_push_str(msg_sb, "' or use '");
+                            sb_push_str(msg_sb, var_name);
+                            sb_push_str(msg_sb, " := new ");
+                            sb_push_str(msg_sb, target_name);
+                            sb_push_str(msg_sb, "'");
+                        }
+                    },
+                    Binary_Node => {},
+                    Number_Node => {},
+                    Variable_Node => {},
+                    Call_Node => {},
+                    String_Literal => {},
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+            }
+            msg: string = sb_to_string(msg_sb);
+            sb_free(msg_sb);
+            compile_error(v.symbol, msg, #FILE, #LINE);
+        }
     }
 }
 
@@ -2824,6 +3683,10 @@ sa_walk_decl: @unchecked proc(s: raw_ptr[State], _decl: raw_ptr[Decl_Node]) {
     }
 }
 
+match_subject_type_error: @unchecked proc(tok: raw_ptr[Token]) {
+    compile_error(tok, "match subject must be a choice type (or pointer to a choice type); cannot match on this type", #FILE, #LINE);
+}
+
 // this is specifically for the matchnodes btw (just avoiding duplications)
 sa_match_subject_inference: @unchecked proc(s: raw_ptr[State], v: raw_ptr[Variable_Decl_Node]) {
     // Putting this here because otherwise would sa_walk_expression_statement_with_block
@@ -2831,22 +3694,22 @@ sa_match_subject_inference: @unchecked proc(s: raw_ptr[State], v: raw_ptr[Variab
     subject_type_container: Type = v.var_type;
     match subject_type := subject_type_container {
         // TODO: better errors
-        Type_Builtin => { panic("unsupported here", #FILE, #LINE); },
-        Type_Pointer => { panic("unsupported here", #FILE, #LINE); },
-        Type_Proc => { panic("unsupported here", #FILE, #LINE); },
-        Type_Array => { panic("unsupported here", #FILE, #LINE); },
-        Type_Dynamic_Array => { panic("unsupported here", #FILE, #LINE); },
-        Type_Choice => { panic("unsupported here", #FILE, #LINE); },
-        Type_Custom_Decl => { panic("unsupported here", #FILE, #LINE); },
-        Type_Custom => { panic("unsupported here", #FILE, #LINE); },
+        Type_Builtin => { compiler_bug("unsupported here", #FILE, #LINE); },
+        Type_Pointer => { compiler_bug("unsupported here", #FILE, #LINE); },
+        Type_Proc => { compiler_bug("unsupported here", #FILE, #LINE); },
+        Type_Array => { compiler_bug("unsupported here", #FILE, #LINE); },
+        Type_Dynamic_Array => { compiler_bug("unsupported here", #FILE, #LINE); },
+        Type_Choice => { compiler_bug("unsupported here", #FILE, #LINE); },
+        Type_Custom_Decl => { compiler_bug("unsupported here", #FILE, #LINE); },
+        Type_Custom => { compiler_bug("unsupported here", #FILE, #LINE); },
         Type_Unknown => { 
             sa_walk_var_decl(s, v);
         },
     }
 }
 
-get_scope_from_id: @unchecked proc(scopes: [+]Scope, id: u32) -> raw_ptr[Scope] {
-    for i: i32 = 0; i < array_size(scopes); i = i + 1 {
+get_scope_from_id: @unchecked proc(scopes: Vec[Scope], id: u32) -> raw_ptr[Scope] {
+    for i: i32 = 0; i < vec_size(scopes); i = i + 1 {
         scope: raw_ptr[Scope] = &scopes[i];
         if scope.id == id {
             return scope;
@@ -2859,16 +3722,16 @@ get_scope_from_id: @unchecked proc(scopes: [+]Scope, id: u32) -> raw_ptr[Scope] 
 get_type_unknown_inner: @unchecked proc(type_unknown: raw_ptr[Type]) -> raw_ptr[Type] {
     match t := type_unknown {
         // TODO: better errors
-        Type_Builtin => { unreachable("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Builtin ", #FILE, #LINE); },
-        Type_Pointer => { unreachable("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Pointer ", #FILE, #LINE); },
-        Type_Proc => { unreachable("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Proc ", #FILE, #LINE); },
-        Type_Array => { unreachable("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Array ", #FILE, #LINE); },
-        Type_Dynamic_Array => { unreachable("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Dynamic_Array ", #FILE, #LINE); },
-        Type_Choice => { unreachable("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Choice ", #FILE, #LINE); },
-        Type_Custom_Decl => { unreachable("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Custom_Decl ", #FILE, #LINE); },
-        Type_Custom => { unreachable("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Custom ", #FILE, #LINE); },
+        Type_Builtin => { compiler_bug("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Builtin ", #FILE, #LINE); },
+        Type_Pointer => { compiler_bug("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Pointer ", #FILE, #LINE); },
+        Type_Proc => { compiler_bug("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Proc ", #FILE, #LINE); },
+        Type_Array => { compiler_bug("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Array ", #FILE, #LINE); },
+        Type_Dynamic_Array => { compiler_bug("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Dynamic_Array ", #FILE, #LINE); },
+        Type_Choice => { compiler_bug("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Choice ", #FILE, #LINE); },
+        Type_Custom_Decl => { compiler_bug("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Custom_Decl ", #FILE, #LINE); },
+        Type_Custom => { compiler_bug("FUNCTION 'get_type_unknown_inner' NOT MEANT TO BE USED WITH Type_Custom ", #FILE, #LINE); },
         Type_Unknown => { 
-            assert(t.resolved, "type in match subject has not been resolved successfully", #FILE, #LINE);
+            compiler_bug_assert(t.resolved, "type in match subject has not been resolved successfully", #FILE, #LINE);
             return t.type_;
         },
     }
@@ -2877,19 +3740,19 @@ get_type_unknown_inner: @unchecked proc(type_unknown: raw_ptr[Type]) -> raw_ptr[
 // assumption: provided type is known to be type_choice
 get_type_choice_inner: @unchecked proc(type_choice: raw_ptr[Type]) -> raw_ptr[Type_Choice] {
     match t := type_choice {
-        Type_Builtin => { panic("Cannot get Type_Builtin here", #FILE, #LINE); },
-        Type_Pointer => { panic("Cannot get Type_Pointer here", #FILE, #LINE); },
-        Type_Proc => { panic("Cannot get Type_Proc here", #FILE, #LINE); },
-        Type_Array => { panic("Cannot get Type_Array here", #FILE, #LINE); },
-        Type_Dynamic_Array => { panic("Cannot get Type_Dynamic_Array here", #FILE, #LINE); },
+        Type_Builtin => { compiler_bug("Cannot get Type_Builtin here", #FILE, #LINE); },
+        Type_Pointer => { compiler_bug("Cannot get Type_Pointer here", #FILE, #LINE); },
+        Type_Proc => { compiler_bug("Cannot get Type_Proc here", #FILE, #LINE); },
+        Type_Array => { compiler_bug("Cannot get Type_Array here", #FILE, #LINE); },
+        Type_Dynamic_Array => { compiler_bug("Cannot get Type_Dynamic_Array here", #FILE, #LINE); },
         Type_Choice => { 
             return t;
         },
         Type_Custom_Decl => { 
-            panic("Type must be a choice", #FILE, #LINE); 
+            compiler_bug("Type must be a choice", #FILE, #LINE); 
         },
-        Type_Custom => { unreachable("Cannot get Type_Unknown here", #FILE, #LINE); },
-        Type_Unknown => { unreachable("Cannot get Type_Unknown here", #FILE, #LINE); },
+        Type_Custom => { compiler_bug("Cannot get Type_Unknown here", #FILE, #LINE); },
+        Type_Unknown => { compiler_bug("Cannot get Type_Unknown here", #FILE, #LINE); },
     }
 }
 
@@ -2898,21 +3761,21 @@ get_custom_type_from_pointer_inner: @unchecked proc(type_pointer: raw_ptr[Type_P
     t_inner: raw_ptr[Type] = type_pointer.inner;
 
     match t := t_inner {
-        Type_Builtin => { panic("Cannot get Type_Builtin here", #FILE, #LINE); },
-        Type_Pointer => { panic("Cannot get Type_Pointer here", #FILE, #LINE); },
-        Type_Proc => { panic("Cannot get Type_Proc here", #FILE, #LINE); },
-        Type_Array => { panic("Cannot get Type_Array here", #FILE, #LINE); },
-        Type_Dynamic_Array => { panic("Cannot get Type_Dynamic_Array here", #FILE, #LINE); },
+        Type_Builtin => { compiler_bug("Cannot get Type_Builtin here", #FILE, #LINE); },
+        Type_Pointer => { compiler_bug("Cannot get Type_Pointer here", #FILE, #LINE); },
+        Type_Proc => { compiler_bug("Cannot get Type_Proc here", #FILE, #LINE); },
+        Type_Array => { compiler_bug("Cannot get Type_Array here", #FILE, #LINE); },
+        Type_Dynamic_Array => { compiler_bug("Cannot get Type_Dynamic_Array here", #FILE, #LINE); },
         Type_Choice => { 
-            panic("Type must be a custom type (not a type declaration)", #FILE, #LINE); 
+            compiler_bug("Type must be a custom type (not a type declaration)", #FILE, #LINE); 
         },
         Type_Custom_Decl => { 
-            panic("Type must be a custom type (not a type declaration)", #FILE, #LINE); 
+            compiler_bug("Type must be a custom type (not a type declaration)", #FILE, #LINE); 
         },
         Type_Custom => { 
             return t;
         },
-        Type_Unknown => { unreachable("Cannot get Type_Unknown here", #FILE, #LINE); },
+        Type_Unknown => { compiler_bug("Cannot get Type_Unknown here", #FILE, #LINE); },
     }
 
 }
@@ -2921,42 +3784,42 @@ get_choice_type_from_pointer_inner: @unchecked proc(type_pointer: raw_ptr[Type_P
     t_inner: raw_ptr[Type] = type_pointer.inner;
 
     match t := t_inner {
-        Type_Builtin => { panic("Cannot get Type_Builtin here", #FILE, #LINE); },
-        Type_Pointer => { panic("Cannot get Type_Pointer here", #FILE, #LINE); },
-        Type_Proc => { panic("Cannot get Type_Proc here", #FILE, #LINE); },
-        Type_Array => { panic("Cannot get Type_Array here", #FILE, #LINE); },
-        Type_Dynamic_Array => { panic("Cannot get Type_Dynamic_Array here", #FILE, #LINE); },
+        Type_Builtin => { compiler_bug("Cannot get Type_Builtin here", #FILE, #LINE); },
+        Type_Pointer => { compiler_bug("Cannot get Type_Pointer here", #FILE, #LINE); },
+        Type_Proc => { compiler_bug("Cannot get Type_Proc here", #FILE, #LINE); },
+        Type_Array => { compiler_bug("Cannot get Type_Array here", #FILE, #LINE); },
+        Type_Dynamic_Array => { compiler_bug("Cannot get Type_Dynamic_Array here", #FILE, #LINE); },
         Type_Choice => { 
             return t;
         },
         Type_Custom_Decl => { 
-            panic("Type must be a choice", #FILE, #LINE); 
+            compiler_bug("Type must be a choice", #FILE, #LINE); 
         },
-        Type_Custom => { unreachable("Cannot get Type_Custom here", #FILE, #LINE); },
-        Type_Unknown => { unreachable("Cannot get Type_Unknown here", #FILE, #LINE); },
+        Type_Custom => { compiler_bug("Cannot get Type_Custom here", #FILE, #LINE); },
+        Type_Unknown => { compiler_bug("Cannot get Type_Unknown here", #FILE, #LINE); },
     }
 
 }
 
 sa_check_custom_type_exists: @unchecked proc(ast: raw_ptr[Ast], type_name: raw_ptr[Token]) -> bool {
-    types: [+]Type = ast.types;
-    for i: i32 = 0; i < array_size(types); i = i + 1 {
+    types: Vec[Type ]= ast.types;
+    for i: i32 = 0; i < vec_size(types); i = i + 1 {
         type_declaration: raw_ptr[Type] = &types[i];
         match t_inner := type_declaration {
             Type_Builtin => {
-                panic("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
+                compiler_bug("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
             },
             Type_Pointer => {
-                panic("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
+                compiler_bug("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
             },
             Type_Proc => {
-                panic("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
+                compiler_bug("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
             },
             Type_Array => {
-                panic("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
+                compiler_bug("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
             },
             Type_Dynamic_Array => {
-                panic("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
+                compiler_bug("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
             },
             Type_Choice => {
                 type_name_str: string = type_name.tok;
@@ -2975,10 +3838,10 @@ sa_check_custom_type_exists: @unchecked proc(ast: raw_ptr[Ast], type_name: raw_p
                 }
             },
             Type_Custom => {
-                panic("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
+                compiler_bug("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
             },
             Type_Unknown => {
-                panic("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
+                compiler_bug("Type should not be stored in the ast.types array as its not a user defined type", #FILE, #LINE);
             }
         }
     }
@@ -3008,11 +3871,11 @@ sa_create_match_statement_rhs: @unchecked proc(var_decl: raw_ptr[Variable_Decl_N
     memcpy(lhs, &lhs_tmp, sizeof(Expression));
 
     // rhs
-    sb: String_Builder;
-    sb_push(&sb, '_');
-    sb_push_int(&sb, field.tag);
-    tag_name: string = sb_to_string(&sb);
-    sb_free(&sb);
+    sb: String_Builder = sb_new();
+    sb_push(sb, '_');
+    sb_push_int(sb, field.tag);
+    tag_name: string = sb_to_string(sb);
+    sb_free(sb);
     // we have to create the token for codegen purposes
     tag_token_tmp: Token = create_token(0-1, 0-1, tag_name, "__BUILTIN__");
     tag_token: raw_ptr[Token] = calloc(1, sizeof(Token));
@@ -3042,7 +3905,7 @@ sa_add_statement_to_match_blocks: @unchecked proc(s: raw_ptr[State], ast: raw_pt
     // assuming all the fields are custom declared types
     // we have to check if their valid and get their respective declarations
     subject: raw_ptr[Variable_Decl_Node] = m.subject;
-    for i: i32 = 0; i < array_size(m.fields); i = i + 1 {
+    for i: i32 = 0; i < vec_size(m.fields); i = i + 1 {
         field: Field = m.fields[i];
         current_block: raw_ptr[Block_Node] = &m.blocks[i]; // TODO/NOTE: not sure if this should be i or tag
         current_scope_id: u32 = current_block.scope; // TODO: add the variable to the scope
@@ -3052,7 +3915,7 @@ sa_add_statement_to_match_blocks: @unchecked proc(s: raw_ptr[State], ast: raw_pt
             by_value = true;
             field_name_tok: raw_ptr[Token] = field.name;
             payload_type: raw_ptr[Type] = 0;
-            for j: i32 = 0; j < array_size(choice_type.fields); j = j + 1 {
+            for j: i32 = 0; j < vec_size(choice_type.fields); j = j + 1 {
                 cf: raw_ptr[Field] = &choice_type.fields[j];
                 cf_name: raw_ptr[Token] = cf.name;
                 if strcmp(cf_name.tok, field_name_tok.tok) {
@@ -3076,7 +3939,7 @@ sa_add_statement_to_match_blocks: @unchecked proc(s: raw_ptr[State], ast: raw_pt
             inner: raw_ptr[Type] = calloc(1, sizeof(Type));
             inner_tmp: Type = Type{ var_type_custom };
             memcpy(inner, &inner_tmp, sizeof(Type));
-            var_type_pointer: Type_Pointer = Type_Pointer{ inner, array_new(Attribute), s.unchecked_depth > 0 };
+            var_type_pointer: Type_Pointer = Type_Pointer{ inner, vec_new(Attribute), s.unchecked_depth > 0 };
             tmp: Type = Type{ var_type_pointer };
             var_type = tmp;
         }
@@ -3091,7 +3954,14 @@ sa_add_statement_to_match_blocks: @unchecked proc(s: raw_ptr[State], ast: raw_pt
         // TODO: assert they are really there (?)
         current_block.statements[0] = stmt[0]; // THIS SHOULD BE WHERE THE RESERVE IS FOR MATCHES
         scope: raw_ptr[Scope] = get_scope_from_id(ast.scopes, current_scope_id);
-        array_append(scope.map, var_decl);
+        vec_append(scope.map, var_decl);
+    }
+}
+
+sa_check_with_arena: @unchecked proc(s: raw_ptr[State], st: raw_ptr[With_Arena_Node]) {
+    t: raw_ptr[Type] = match_expression(s, st.expression);
+    if !is_arena_type(t) {
+        compile_error(st.token, "with arena expects an Arena value", #FILE, #LINE);
     }
 }
 
@@ -3121,9 +3991,12 @@ sa_walk_statement: @unchecked proc(s: raw_ptr[State], statement_: raw_ptr[Statem
         Continue_Node => {},
         Break_Node => {},
         Reserve_Statement => { 
-            panic("Reserve_Statement should not be present in a for init", #FILE, #LINE);
+            compiler_bug("Reserve_Statement should not be present in a for init", #FILE, #LINE);
         },
         Unchecked_Block_Node => {
+            if compiler_forbid_unchecked && (st.token == 0 || !st.token.is_core) {
+                compile_error(st.token, "unchecked blocks are forbidden by --forbid-unchecked", #FILE, #LINE);
+            }
             save_scope_u: u32 = s.ast.current_scope;
             s.unchecked_depth = s.unchecked_depth + 1;
             sa_walk_block(s, &st.block);
@@ -3131,6 +4004,17 @@ sa_walk_statement: @unchecked proc(s: raw_ptr[State], statement_: raw_ptr[Statem
             s.ast.current_scope = save_scope_u;
         },
         Arena_Block_Node => {
+            save_scope_u: u32 = s.ast.current_scope;
+            sa_walk_block(s, &st.block);
+            s.ast.current_scope = save_scope_u;
+        },
+        Pool_Block_Node => {
+            save_scope_u: u32 = s.ast.current_scope;
+            sa_walk_block(s, &st.block);
+            s.ast.current_scope = save_scope_u;
+        },
+        With_Arena_Node => {
+            sa_check_with_arena(s, st);
             save_scope_u: u32 = s.ast.current_scope;
             sa_walk_block(s, &st.block);
             s.ast.current_scope = save_scope_u;
@@ -3153,7 +4037,7 @@ sa_walk_if_node: @unchecked proc(s: raw_ptr[State], if_node: raw_ptr[If_Node]) {
 
 sa_walk_expression_statement_with_block: @unchecked proc(s: raw_ptr[State], es: raw_ptr[Expression_Statement_With_Block]) {
     ast: raw_ptr[Ast] = s.ast;
-    scopes: [+]Scope = ast.scopes;
+    scopes: Vec[Scope ]= ast.scopes;
     match eswb := es {
         // // TODO:
         // If_Node => {},
@@ -3182,6 +4066,9 @@ sa_walk_expression_statement_with_block: @unchecked proc(s: raw_ptr[State], es: 
             // - We must compare each arm with the original choice type
             //     - Get it from the subject
             // - set tags?
+            if vec_size(eswb.blocks) == 0 {
+                compile_error(eswb.subject.symbol, "match statement must have at least one variant arm", #FILE, #LINE);
+            }
             local_block: raw_ptr[Block_Node] = &eswb.blocks[0];
             local_block_scope: raw_ptr[Scope] = get_scope_from_id(scopes, local_block.scope);
             // this is where the Match_Node was declared
@@ -3198,37 +4085,54 @@ sa_walk_expression_statement_with_block: @unchecked proc(s: raw_ptr[State], es: 
             //subject_type_container = lookup_type(s, symbol);
             // TODO: we need to potentially wrap the subject so its a pointer (?)
             // TODO: fix this duplication mental illness later
-            // TODO: also probably needs to be unreachable instead of panic(?) + add better error messages
+            // TODO: also probably needs to be unreachable instead of compiler_bug(?) + add better error messages
             match subject_type := subject_type_container {
-                Type_Builtin => { panic("Cannot put Type_Builtin in a match statement", #FILE, #LINE); },
+                Type_Builtin => { match_subject_type_error(subject.symbol); },
                 Type_Pointer => {
+                    p_inner: raw_ptr[Type] = subject_type.inner;
+                    is_custom_inner: bool = false;
+                    match pi := p_inner {
+                        Type_Custom => { is_custom_inner = true; },
+                        Type_Builtin => {}, Type_Pointer => {}, Type_Proc => {}, Type_Array => {},
+                        Type_Dynamic_Array => {}, Type_Choice => {}, Type_Custom_Decl => {}, Type_Unknown => {}
+                    }
+                    if !is_custom_inner {
+                        match_subject_type_error(subject.symbol);
+                    }
                     t: raw_ptr[Type_Custom] = get_custom_type_from_pointer_inner(subject_type);
                     subject_type_def = lookup_type(s, t.name);
+                    if subject_type_def == 0 || !type_is_choice(s, subject_type_def) {
+                        match_subject_type_error(subject.symbol);
+                    }
                     choice_type = get_type_choice_inner(subject_type_def);
                     eswb.needs_deref = true;
                 },
-                Type_Proc => { panic("Cannot put Type_Proc in a match statement", #FILE, #LINE); },
-                Type_Array => { panic("Cannot put Type_Array in a match statement", #FILE, #LINE); },
-                Type_Dynamic_Array => { panic("Cannot put Type_Dynamic_Array in a match statement", #FILE, #LINE); },
-                Type_Choice => { panic("Cannot put Type_Choice in a match statement", #FILE, #LINE); },
-                Type_Custom_Decl => { panic("Cannot put Type_Custom_Decl in a match statement", #FILE, #LINE); },
-                Type_Custom => { 
+                Type_Proc => { match_subject_type_error(subject.symbol); },
+                Type_Array => { match_subject_type_error(subject.symbol); },
+                Type_Dynamic_Array => { match_subject_type_error(subject.symbol); },
+                Type_Choice => { match_subject_type_error(subject.symbol); },
+                Type_Custom_Decl => { match_subject_type_error(subject.symbol); },
+                Type_Custom => {
                     subject_type_def = lookup_type(s, subject_type.name);
+                    if subject_type_def == 0 || !type_is_choice(s, subject_type_def) {
+                        match_subject_type_error(subject.symbol);
+                    }
                     choice_type = get_type_choice_inner(subject_type_def);
                 },
                 Type_Unknown => {
-                    unreachable("", #FILE, #LINE);
+                    compile_error(subject.symbol, "match subject type could not be determined; annotate subject with a choice type", #FILE, #LINE);
                 },
             }
 
-            // TODO: better error message probably (do we even need this?)
-            assert(choice_type != 0 && subject_type_def != 0, "", #FILE, #LINE);
+            if choice_type == 0 || subject_type_def == 0 {
+                match_subject_type_error(subject.symbol);
+            }
             if choice_type.is_variadic {
-                for i: i32 = 0; i < array_size(eswb.fields); i = i + 1 {
+                for i: i32 = 0; i < vec_size(eswb.fields); i = i + 1 {
                     arm_field: raw_ptr[Field] = &eswb.fields[i];
                     arm_name: raw_ptr[Token] = arm_field.name;
                     found_arm: bool = false;
-                    for j: i32 = 0; j < array_size(choice_type.fields); j = j + 1 {
+                    for j: i32 = 0; j < vec_size(choice_type.fields); j = j + 1 {
                         cf: raw_ptr[Field] = &choice_type.fields[j];
                         cf_name: raw_ptr[Token] = cf.name;
                         if strcmp(cf_name.tok, arm_name.tok) {
@@ -3240,13 +4144,13 @@ sa_walk_expression_statement_with_block: @unchecked proc(s: raw_ptr[State], es: 
                         if arm_type == 0 {
                             compile_error(arm_name, "Match arm does not name a supported variadic argument type", #FILE, #LINE);
                         }
-                        new_tag: i32 = array_size(choice_type.fields);
+                        new_tag: i32 = vec_size(choice_type.fields);
                         new_field: Field = Field{ arm_name, arm_type[0], new_tag };
-                        array_append(choice_type.fields, new_field);
+                        vec_append(choice_type.fields, new_field);
                     }
                 }
             }
-            if array_size(eswb.blocks) != array_size(choice_type.fields) {
+            if vec_size(eswb.blocks) != vec_size(choice_type.fields) {
                 if choice_type.is_variadic {
                     compile_error(eswb.token, "Match arms are not exhaustive for variadic arguments", #FILE, #LINE);
                 }
@@ -3254,15 +4158,15 @@ sa_walk_expression_statement_with_block: @unchecked proc(s: raw_ptr[State], es: 
             }
 
             // TODO: this needs to be changed once we introduce the "_" in match blocks
-            if array_size(eswb.fields) != array_size(choice_type.fields) {
+            if vec_size(eswb.fields) != vec_size(choice_type.fields) {
                 // TODO: better error message probably
                 compile_error(eswb.token, "Match arms are not exhaustive, needs to cover all arms of the underlying Choice Type", #FILE, #LINE);
             }
-            for i: i32 = 0; i < array_size(eswb.fields); i = i + 1 {
+            for i: i32 = 0; i < vec_size(eswb.fields); i = i + 1 {
                 field: raw_ptr[Field] = &eswb.fields[i];
                 field_name: raw_ptr[Token] = field.name;
                 found: bool = false;
-                for j: i32 = 0; j < array_size(choice_type.fields); j = j + 1 {
+                for j: i32 = 0; j < vec_size(choice_type.fields); j = j + 1 {
                     field_j: raw_ptr[Field] = &choice_type.fields[j];
                     field_j_name: raw_ptr[Token] = field_j.name;
                     if strcmp(field_j_name.tok, field_name.tok) {
@@ -3272,6 +4176,9 @@ sa_walk_expression_statement_with_block: @unchecked proc(s: raw_ptr[State], es: 
                 }
                 // TODO: needs a better error
                 if !found {
+                    if strcmp(field_name.tok, "_") {
+                        compile_error(field_name, "wildcard '_' match arms are not supported yet; list every choice variant type explicitly so match stays exhaustive", #FILE, #LINE);
+                    }
                     compile_error(field_name, "Could not find arm in choice definition", #FILE, #LINE);
                 }
             }
@@ -3280,37 +4187,167 @@ sa_walk_expression_statement_with_block: @unchecked proc(s: raw_ptr[State], es: 
             sa_add_statement_to_match_blocks(s, ast, eswb, choice_type);
 
             // the blocks still need to be analyzed
-            for i: i32 = 0; i < array_size(eswb.blocks); i = i + 1 {
+            for i: i32 = 0; i < vec_size(eswb.blocks); i = i + 1 {
                 sa_walk_block(s, &eswb.blocks[i]);
             }
         }
     }
 }
 
-sa_check_call_result_is_used: @unchecked proc(s: raw_ptr[State], expr: raw_ptr[Expression]) {
-    ast: raw_ptr[Ast] = s.ast;
+sa_unwrap_type: @unchecked proc(t: raw_ptr[Type]) -> raw_ptr[Type] {
+    if t == 0 {
+        return 0;
+    }
+    match tt := t {
+        Type_Unknown => {
+            if tt.resolved && tt.type_ != 0 {
+                return sa_unwrap_type(tt.type_);
+            }
+            return t;
+        },
+        Type_Builtin => {},
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {}
+    }
+    return t;
+}
+
+sa_builtin_kind: @unchecked proc(t: raw_ptr[Type]) -> i32 {
+    u: raw_ptr[Type] = sa_unwrap_type(t);
+    if u == 0 {
+        return 0 - 1;
+    }
+    match tt := u {
+        Type_Builtin => { return tt.kind; },
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {},
+        Type_Unknown => {}
+    }
+    return 0 - 1;
+}
+
+sa_is_numeric_or_bool_kind: proc(kind: i32) -> bool {
+    return kind >= TYPE_U8 && kind <= TYPE_BOOL;
+}
+
+// Narrow, false-positive-free static mismatch check: string vs numeric/bool
+// arguments. Implicit numeric conversions and pointer/FFI conversions are
+// intentionally left to existing rules.
+sa_string_arg_mismatch: @unchecked proc(param_t: raw_ptr[Type], arg_t: raw_ptr[Type]) -> bool {
+    pk: i32 = sa_builtin_kind(param_t);
+    ak: i32 = sa_builtin_kind(arg_t);
+    if pk == TYPE_STRING && sa_is_numeric_or_bool_kind(ak) {
+        return true;
+    }
+    if ak == TYPE_STRING && sa_is_numeric_or_bool_kind(pk) {
+        return true;
+    }
+    return false;
+}
+
+sa_builtin_kind_name: proc(kind: i32) -> string {
+    if kind == TYPE_U8 { return "u8"; }
+    if kind == TYPE_U16 { return "u16"; }
+    if kind == TYPE_U32 { return "u32"; }
+    if kind == TYPE_U64 { return "u64"; }
+    if kind == TYPE_I8 { return "i8"; }
+    if kind == TYPE_I16 { return "i16"; }
+    if kind == TYPE_I32 { return "i32"; }
+    if kind == TYPE_I64 { return "i64"; }
+    if kind == TYPE_BOOL { return "bool"; }
+    if kind == TYPE_STRING { return "string"; }
+    if kind == TYPE_VOID_PTR { return "void_ptr"; }
+    return "type";
+}
+
+sa_type_is_void: @unchecked proc(t: raw_ptr[Type]) -> bool {
+    if t == 0 {
+        return true;
+    }
+    match tt := t {
+        Type_Unknown => {
+            if tt.resolved && tt.type_ != 0 {
+                return sa_type_is_void(tt.type_);
+            }
+            return false;
+        },
+        Type_Builtin => { return tt.kind == TYPE_VOID; },
+        Type_Pointer => {},
+        Type_Proc => {},
+        Type_Array => {},
+        Type_Dynamic_Array => {},
+        Type_Choice => {},
+        Type_Custom_Decl => {},
+        Type_Custom => {}
+    }
+    return false;
+}
+
+display_proc_name: proc(name: string) -> string {
+    best_start: i32 = 0;
+    for i: i32 = 0; i < vec_size(module_mangle_prefixes); i = i + 1 {
+        p: string = module_mangle_prefixes[i];
+        if string_starts_with(name, p) {
+            if p.length > best_start {
+                best_start = p.length;
+            }
+        }
+    }
+    clean: string = name;
+    if best_start > 0 && best_start < name.length {
+        clean = string_slice(name, best_start, name.length);
+    }
+    if string_starts_with(clean, "core__") && clean.length > 6 {
+        return string_slice(clean, 6, clean.length);
+    }
+    return clean;
+}
+
+// Default rule for result-returning procedure calls used as bare statements:
+// either use the result or explicitly discard it with '_ = expr'. Warnings are
+// non-fatal and only come from user call sites outside unchecked code.
+sa_check_call_result_is_used: @unchecked proc(s: raw_ptr[State], expr: raw_ptr[Expression], ret_type: raw_ptr[Type]) {
+    if expr == 0 {
+        return;
+    }
     match e := expr {
-        Binary_Node => {},
-        Number_Node => {},
-        Variable_Node => {},
         Call_Node => {
+            if e.explicit_discard || s.unchecked_depth > 0 {
+                return;
+            }
+            if sa_type_is_void(ret_type) {
+                return;
+            }
             name_tok: raw_ptr[Token] = e.name;
+            if name_tok == 0 || name_tok.is_core {
+                return;
+            }
             name: string = name_tok.tok;
-            is_void: bool = false;
-            var_decl: raw_ptr[Variable_Decl_Node] = lookup_name(ast.scopes, ast.current_scope, name);
             builtin: raw_ptr[Type] = get_builtin_proc_type(name);
-            if var_decl == 0 && builtin == 0 {
-                println(name);
-                panic("Could not find proc (lookup_name)\n", #FILE, #LINE);
-            } else if var_decl == 0 && builtin != 0 {
-                match b := builtin {
-                    Type_Builtin => {
-                        if b.kind == TYPE_VOID {
-                            is_void = true;
+            if builtin != 0 {
+                return;
+            }
+            is_extern: bool = false;
+            var_decl: raw_ptr[Variable_Decl_Node] = lookup_name(s.ast.scopes, s.ast.current_scope, name);
+            if var_decl != 0 {
+                match vt := var_decl.var_type {
+                    Type_Proc => {
+                        if proc_has_attribute(vt.attributes, ATTRIBUTE_EXTERN) {
+                            is_extern = true;
                         }
                     },
+                    Type_Builtin => {},
                     Type_Pointer => {},
-                    Type_Proc => {},
                     Type_Array => {},
                     Type_Dynamic_Array => {},
                     Type_Choice => {},
@@ -3318,32 +4355,26 @@ sa_check_call_result_is_used: @unchecked proc(s: raw_ptr[State], expr: raw_ptr[E
                     Type_Custom => {},
                     Type_Unknown => {}
                 }
-            } else {
-                // TODO: pretty sure this assert is needed but perhaps this actually should be checked elsewhere
-                // assert(var_decl != 0 && builtin != 0, "TODO: need to handle case where user names the function with a builtin proc", #FILE, #LINE);
             }
-            ret_type: raw_ptr[Type];
-            if builtin != 0 {
-                ret_type = builtin;
-            } else {
-                ret_type = get_proc_return_type(var_decl);
+            if is_extern {
+                return;
             }
-
-            if ret_type != 0 && !is_void {
-                // TODO: need to add the line info etc
-                // Sample from Go: ./main.go:10:2: declared and not used: a
-                // TODO: need to change this to support the new compile format in @error
-                filename: string = name_tok.filename;
-                println("./", filename, ":", name_tok.y, ":", name_tok.x,
-                    ": WARNING: result for call '", name, "' is not used");
-                // NOTE: this is not correct actually
-            }
-
+            disp_name: string = display_proc_name(name);
+            sb: String_Builder = sb_new();
+            sb_push_str(sb, "result of call '");
+            sb_push_str(sb, disp_name);
+            sb_push_str(sb, "' is not used; use '_ = ...' to discard it explicitly");
+            msg: string = sb_to_string(sb);
+            sb_free(sb);
+            report_warning(name_tok, msg);
         },
+        Binary_Node => {},
+        Number_Node => {},
+        Variable_Node => {},
         String_Literal => {},
         Unary_Node => {},
         Struct_Init_Node => {},
-        Array_Literal => {},
+        Array_Literal => {}
     }
 }
 
@@ -3351,7 +4382,7 @@ sa_walk_block: @unchecked proc(s: raw_ptr[State], block: raw_ptr[Block_Node]) {
     isRoot: bool = block.scope == 0;
     ast: raw_ptr[Ast] = s.ast;
     ast.current_scope = block.scope; 
-    for i: i32 = 0; i < array_size(block.statements); i = i + 1 {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
         statement: raw_ptr[Statement] = &block.statements[i];
         // TODO: potentially too much nesting going on here, not sure
         match st := statement {
@@ -3359,8 +4390,8 @@ sa_walk_block: @unchecked proc(s: raw_ptr[State], block: raw_ptr[Block_Node]) {
                 stmt: raw_ptr[Expression_Statement] = st;
                 match es := stmt {
                     Expression => {
-                        sa_check_call_result_is_used(s, es);
-                        match_expression(s, es);
+                        ret_t: raw_ptr[Type] = match_expression(s, es);
+                        sa_check_call_result_is_used(s, es, ret_t);
                     },
                     Expression_Statement_With_Block => {
                         // Do nothing with if and for (for now)
@@ -3379,9 +4410,12 @@ sa_walk_block: @unchecked proc(s: raw_ptr[State], block: raw_ptr[Block_Node]) {
             Continue_Node => {},
             Break_Node => {},
             Reserve_Statement => {
-                panic("Reserve_Statement should not be present in the blocknode during static analysis", #FILE, #LINE);
+                compiler_bug("Reserve_Statement should not be present in the blocknode during static analysis", #FILE, #LINE);
             },
             Unchecked_Block_Node => {
+                if compiler_forbid_unchecked && (st.token == 0 || !st.token.is_core) {
+                    compile_error(st.token, "unchecked blocks are forbidden by --forbid-unchecked", #FILE, #LINE);
+                }
                 save_scope_u: u32 = ast.current_scope;
                 s.unchecked_depth = s.unchecked_depth + 1;
                 sa_walk_block(s, &st.block);
@@ -3392,10 +4426,21 @@ sa_walk_block: @unchecked proc(s: raw_ptr[State], block: raw_ptr[Block_Node]) {
                 save_scope_u: u32 = ast.current_scope;
                 sa_walk_block(s, &st.block);
                 ast.current_scope = save_scope_u;
+            },
+            Pool_Block_Node => {
+                save_scope_u: u32 = ast.current_scope;
+                sa_walk_block(s, &st.block);
+                ast.current_scope = save_scope_u;
+            },
+            With_Arena_Node => {
+                sa_check_with_arena(s, st);
+                save_scope_u: u32 = ast.current_scope;
+                sa_walk_block(s, &st.block);
+                ast.current_scope = save_scope_u;
             }
         }
     }
-    for i: i32 = 0; i < array_size(block.defers); i = i + 1 {
+    for i: i32 = 0; i < vec_size(block.defers); i = i + 1 {
         defer_expr: raw_ptr[Expression] = &block.defers[i];
         match_expression(s, defer_expr);
     }
@@ -3529,7 +4574,7 @@ get_or_add_variadic_variant: @unchecked proc(s: raw_ptr[State], ct: raw_ptr[Type
         compile_error(err_tok, "Unsupported variadic argument type", #FILE, #LINE);
         return 0 - 1;
     }
-    for i: i32 = 0; i < array_size(ct.fields); i = i + 1 {
+    for i: i32 = 0; i < vec_size(ct.fields); i = i + 1 {
         f: raw_ptr[Field] = &ct.fields[i];
         fname: raw_ptr[Token] = f.name;
         if strcmp(fname.tok, label) {
@@ -3539,10 +4584,10 @@ get_or_add_variadic_variant: @unchecked proc(s: raw_ptr[State], ct: raw_ptr[Type
     tok_tmp: Token = create_token(0 - 1, 0 - 1, label, "generated");
     label_tok: raw_ptr[Token] = calloc(1, sizeof(Token));
     memcpy(label_tok, &tok_tmp, sizeof(Token));
-    new_tag: i32 = array_size(ct.fields);
+    new_tag: i32 = vec_size(ct.fields);
     norm_type: raw_ptr[Type] = normalize_variadic_type(arg_type);
     new_field: Field = Field{ label_tok, norm_type[0], new_tag };
-    array_append(ct.fields, new_field);
+    vec_append(ct.fields, new_field);
     return new_tag;
 }
 
@@ -3560,23 +4605,23 @@ sa_handle_variadic_call: @unchecked proc(s: raw_ptr[State], e: raw_ptr[Call_Node
         Type_Unknown => {}
     }
     if proc_type == 0 {
-        panic("variadic proc type missing", #FILE, #LINE);
+        compiler_bug("variadic proc type missing", #FILE, #LINE);
     }
-    proc_args: [+]Variable_Decl_Node = proc_type.args;
-    fixed_count: i32 = array_size(proc_args);
-    call_count: i32 = array_size(e.args);
+    proc_args: Vec[Variable_Decl_Node ]= proc_type.args;
+    fixed_count: i32 = vec_size(proc_args);
+    call_count: i32 = vec_size(e.args);
     if call_count < fixed_count {
         compile_error(name_tok, "Too few arguments provided in this variadic function call", #FILE, #LINE);
     }
     choice_tok: raw_ptr[Token] = proc_type.variadic_choice_name;
     choice_def: raw_ptr[Type] = lookup_type(s, choice_tok);
     if choice_def == 0 {
-        panic("variadic generated choice type missing", #FILE, #LINE);
+        compiler_bug("variadic generated choice type missing", #FILE, #LINE);
     }
     ct: raw_ptr[Type_Choice] = get_type_choice_inner(choice_def);
     e.variadic_choice_name = choice_tok;
     e.variadic_fixed_count = fixed_count;
-    e.variadic_tags = array_new(int);
+    e.variadic_tags = vec_new(int);
     for i: i32 = 0; i < fixed_count; i = i + 1 {
         fixed_arg: raw_ptr[Expression] = &e.args[i];
         match_expression(s, fixed_arg);
@@ -3588,7 +4633,7 @@ sa_handle_variadic_call: @unchecked proc(s: raw_ptr[State], e: raw_ptr[Call_Node
             compile_error(name_tok, "Could not infer variadic argument type", #FILE, #LINE);
         }
         tag: i32 = get_or_add_variadic_variant(s, ct, arg_type, name_tok);
-        array_append(e.variadic_tags, tag);
+        vec_append(e.variadic_tags, tag);
     }
     return get_proc_return_type(proc_decl);
 }
@@ -3596,7 +4641,7 @@ sa_handle_variadic_call: @unchecked proc(s: raw_ptr[State], e: raw_ptr[Call_Node
 register_variadic_proc_types: @unchecked proc(s: raw_ptr[State]) {
     ast: raw_ptr[Ast] = s.ast;
     rb: raw_ptr[Block_Node] = &ast.root_block;
-    for i: i32 = 0; i < array_size(rb.statements); i = i + 1 {
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
         stmt: raw_ptr[Statement] = &rb.statements[i];
         match st := stmt {
             Decl_Node => {
@@ -3610,11 +4655,11 @@ register_variadic_proc_types: @unchecked proc(s: raw_ptr[State]) {
                                     choice_tok: raw_ptr[Token] = vt.variadic_choice_name;
                                     existing: raw_ptr[Type] = lookup_type(s, choice_tok);
                                     if existing == 0 {
-                                        fields: [+]Field = array_new(Field);
-                                        attrs: [+]Attribute = array_new(Attribute);
+                                        fields: Vec[Field ]= vec_new(Field);
+                                        attrs: Vec[Attribute ]= vec_new(Attribute);
                                         choice_decl: Type_Choice = Type_Choice{ choice_tok, fields, attrs, true };
                                         choice_wrapped: Type = Type{ choice_decl };
-                                        array_append(ast.types, choice_wrapped);
+                                        vec_append(ast.types, choice_wrapped);
                                     }
                                 }
                             },
@@ -3636,7 +4681,9 @@ register_variadic_proc_types: @unchecked proc(s: raw_ptr[State]) {
             Break_Node => {},
             Reserve_Statement => {},
             Unchecked_Block_Node => {},
-            Arena_Block_Node => {}
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
         }
     }
 }
@@ -3644,7 +4691,7 @@ register_variadic_proc_types: @unchecked proc(s: raw_ptr[State]) {
 walk_variadic_bodies: @unchecked proc(s: raw_ptr[State]) {
     ast: raw_ptr[Ast] = s.ast;
     rb: raw_ptr[Block_Node] = &ast.root_block;
-    for i: i32 = 0; i < array_size(rb.statements); i = i + 1 {
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
         stmt: raw_ptr[Statement] = &rb.statements[i];
         match st := stmt {
             Decl_Node => {
@@ -3681,7 +4728,9 @@ walk_variadic_bodies: @unchecked proc(s: raw_ptr[State]) {
             Break_Node => {},
             Reserve_Statement => {},
             Unchecked_Block_Node => {},
-            Arena_Block_Node => {}
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
         }
     }
 }
@@ -3689,8 +4738,8 @@ walk_variadic_bodies: @unchecked proc(s: raw_ptr[State]) {
 // --- Generic struct monomorphization ---
 
 find_generic_request: @unchecked proc(ast: raw_ptr[Ast], concrete: raw_ptr[Token]) -> raw_ptr[Generic_Type_Request] {
-    reqs: [+]Generic_Type_Request = ast.generic_requests;
-    for i: i32 = 0; i < array_size(reqs); i = i + 1 {
+    reqs: Vec[Generic_Type_Request ]= ast.generic_requests;
+    for i: i32 = 0; i < vec_size(reqs); i = i + 1 {
         r: raw_ptr[Generic_Type_Request] = &reqs[i];
         rn: raw_ptr[Token] = r.concrete_name;
         if strcmp(rn.tok, concrete.tok) {
@@ -3700,7 +4749,7 @@ find_generic_request: @unchecked proc(ast: raw_ptr[Ast], concrete: raw_ptr[Token
     return 0;
 }
 
-substitute_generic_field_type: @unchecked proc(ast: raw_ptr[Ast], t: raw_ptr[Type], symbols: [+]raw_ptr[Token], args: [+]Type) -> raw_ptr[Type] {
+substitute_generic_field_type: @unchecked proc(ast: raw_ptr[Ast], t: raw_ptr[Type], symbols: Vec[raw_ptr[Token]], args: Vec[Type]) -> raw_ptr[Type] {
     if t == 0 {
         return 0;
     }
@@ -3712,7 +4761,7 @@ substitute_generic_field_type: @unchecked proc(ast: raw_ptr[Ast], t: raw_ptr[Typ
         Type_Custom => {
             name_tok: raw_ptr[Token] = tt.name;
             is_symbol: bool = false;
-            for j: i32 = 0; j < array_size(symbols); j = j + 1 {
+            for j: i32 = 0; j < vec_size(symbols); j = j + 1 {
                 sym: raw_ptr[Token] = symbols[j];
                 if strcmp(name_tok.tok, sym.tok) {
                     is_symbol = true;
@@ -3725,20 +4774,20 @@ substitute_generic_field_type: @unchecked proc(ast: raw_ptr[Ast], t: raw_ptr[Typ
                 if req != 0 {
                     old_req: Generic_Type_Request = req[0];
                     base_tok: raw_ptr[Token] = old_req.base_name;
-                    old_args: [+]Type = old_req.args;
-                    new_args: [+]Type = array_new(Type);
-                    for k: i32 = 0; k < array_size(old_args); k = k + 1 {
+                    old_args: Vec[Type ]= old_req.args;
+                    new_args: Vec[Type ]= vec_new(Type);
+                    for k: i32 = 0; k < vec_size(old_args); k = k + 1 {
                         old_arg_t: raw_ptr[Type] = &old_args[k];
                         new_arg_t: raw_ptr[Type] = substitute_generic_field_type(ast, old_arg_t, symbols, args);
-                        array_append(new_args, new_arg_t[0]);
+                        vec_append(new_args, new_arg_t[0]);
                     }
                     new_concrete: raw_ptr[Token] = make_generic_type_name(base_tok, new_args);
                     if strcmp(new_concrete.tok, name_tok.tok) {
                         ret = deep_copy_type(t);
                     } else {
                         new_req: Generic_Type_Request = Generic_Type_Request{ base_tok, new_concrete, new_args, false };
-                        array_append(ast.generic_requests, new_req);
-                        inner: Type_Custom = Type_Custom{ new_concrete, array_new(Attribute) };
+                        vec_append(ast.generic_requests, new_req);
+                        inner: Type_Custom = Type_Custom{ new_concrete, vec_new(Attribute) };
                         wrapped: Type = Type{ inner };
                         ret_alloc: raw_ptr[Type] = calloc(1, sizeof(Type));
                         memcpy(ret_alloc, &wrapped, sizeof(Type));
@@ -3809,8 +4858,8 @@ substitute_generic_field_type: @unchecked proc(ast: raw_ptr[Ast], t: raw_ptr[Typ
 }
 
 generic_name_in_progress: @unchecked proc(s: raw_ptr[State], name: raw_ptr[Token]) -> bool {
-    names: [+]Token = s.generic_in_progress;
-    for i: i32 = 0; i < array_size(names); i = i + 1 {
+    names: Vec[Token ]= s.generic_in_progress;
+    for i: i32 = 0; i < vec_size(names); i = i + 1 {
         t: Token = names[i];
         if strcmp(t.tok, name.tok) {
             return true;
@@ -3842,34 +4891,34 @@ process_one_generic_request: @unchecked proc(s: raw_ptr[State], req: Generic_Typ
             if !(d.is_generic) {
                 compile_error(base_tok, "Type is not generic", #FILE, #LINE);
             }
-            syms: [+]raw_ptr[Token] = d.generic_type_symbols;
-            req_args: [+]Type = req.args;
-            if array_size(syms) != array_size(req_args) {
+            syms: Vec[raw_ptr[Token] ]= d.generic_type_symbols;
+            req_args: Vec[Type ]= req.args;
+            if vec_size(syms) != vec_size(req_args) {
                 compile_error(base_tok, "Wrong number of type arguments for generic type", #FILE, #LINE);
             }
             in_prog_tok: Token = concrete_tok[0];
-            array_append(s.generic_in_progress, in_prog_tok);
-            start_new: i32 = array_size(ast.generic_requests);
-            new_fields: [+]Field = array_new(Field);
-            orig_fields: [+]Field = d.fields;
-            for i: i32 = 0; i < array_size(orig_fields); i = i + 1 {
+            vec_append(s.generic_in_progress, in_prog_tok);
+            start_new: i32 = vec_size(ast.generic_requests);
+            new_fields: Vec[Field ]= vec_new(Field);
+            orig_fields: Vec[Field ]= d.fields;
+            for i: i32 = 0; i < vec_size(orig_fields); i = i + 1 {
                 f: raw_ptr[Field] = &orig_fields[i];
                 f_type: raw_ptr[Type] = &f.type_name;
                 sub_t: raw_ptr[Type] = substitute_generic_field_type(ast, f_type, syms, req_args);
                 f_name: raw_ptr[Token] = f.name;
                 nf: Field = Field{ f_name, sub_t[0], f.tag };
-                array_append(new_fields, nf);
+                vec_append(new_fields, nf);
             }
             ni: i32 = start_new;
-            for ni < array_size(ast.generic_requests) {
+            for ni < vec_size(ast.generic_requests) {
                 nested: Generic_Type_Request = ast.generic_requests[ni];
                 ni = ni + 1;
                 process_one_generic_request(s, nested);
             }
-            new_attrs: [+]Attribute = array_new(Attribute);
+            new_attrs: Vec[Attribute ]= vec_new(Attribute);
             concrete_decl: Type_Custom_Decl = Type_Custom_Decl{ concrete_tok, new_fields, new_attrs, false, 0, 0 };
             wrapped: Type = Type{ concrete_decl };
-            array_append(ast.types, wrapped);
+            vec_append(ast.types, wrapped);
         },
         Type_Builtin => { compile_error(base_tok, "Type is not generic", #FILE, #LINE); },
         Type_Pointer => { compile_error(base_tok, "Type is not generic", #FILE, #LINE); },
@@ -3885,7 +4934,7 @@ process_one_generic_request: @unchecked proc(s: raw_ptr[State], req: Generic_Typ
 process_generic_type_requests: @unchecked proc(s: raw_ptr[State]) {
     ast: raw_ptr[Ast] = s.ast;
     idx: i32 = 0;
-    for idx < array_size(ast.generic_requests) {
+    for idx < vec_size(ast.generic_requests) {
         req_copy: Generic_Type_Request = ast.generic_requests[idx];
         idx = idx + 1;
         process_one_generic_request(s, req_copy);
@@ -3893,9 +4942,13 @@ process_generic_type_requests: @unchecked proc(s: raw_ptr[State]) {
 }
 
 start_analysis: @unchecked proc(ast: raw_ptr[Ast]) {
-    s: State = State { 0, ast, array_new(Token), array_new(int), array_new(int), 0 };
+    s: State = State { 0, ast, vec_new(Token), vec_new(int), vec_new(int), 0 };
     process_generic_type_requests(&s);
     register_variadic_proc_types(&s);
     sa_walk_block(&s, &ast.root_block);
     walk_variadic_bodies(&s);
+    start_definite_init(ast);
+    start_proof_analysis(ast);
+    start_handle_analysis(ast);
+    start_borrow_analysis(ast);
 }

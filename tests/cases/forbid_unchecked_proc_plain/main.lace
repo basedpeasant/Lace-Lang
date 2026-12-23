@@ -1,0 +1,4 @@
+bad_p: @unchecked proc() -> i32 {
+    return 1
+}
+main: proc() {}

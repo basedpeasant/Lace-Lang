@@ -1,0 +1,7 @@
+main: proc() {
+    raw: raw_ptr[i32] = 0
+    unchecked {
+        r := checked_ref(raw, raw[0])
+        println(checked_ref_is_valid(r))
+    }
+}

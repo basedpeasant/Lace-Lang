@@ -1,0 +1,10 @@
+import process
+import math
+import builder
+main: proc() {
+    p := process.args()
+    t := builder.executable("x", "y.lace")
+    builder.set_verbose(&t, false)
+    builder.set_forbid_unchecked(&t, true)
+    println("std clean ", math.abs_i32(0 - 4), " argc>=1 ", vec_size(p) >= 1)
+}

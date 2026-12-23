@@ -1,0 +1,7 @@
+import process
+main: proc() {
+    args: Vec[string] = vec_new(string)
+    process.run("true", args)
+    _ = process.run("true", args)
+    println("ran")
+}

@@ -1,3 +1,4 @@
+module_mangle_prefixes: Vec[string];
 // Module/import loader for user programs.
 //
 // The compiler's own modules still use textual include. For user programs we
@@ -11,7 +12,7 @@ Import_Decl: type struct {
     raw_name: string,
     is_path: bool,
     has_selection: bool,
-    selected: [+]string,
+    selected: Vec[string],
     namespace: string,
     target_module: i32
 }
@@ -21,25 +22,25 @@ Module_Record: type struct {
     prefix: string,
     is_core: bool,
     status: i32,
-    tokens: [+]Token,
-    imports: [+]Import_Decl,
-    value_exports: [+]string,
-    type_exports: [+]string,
-    extern_values: [+]string
+    tokens: Vec[Token],
+    imports: Vec[Import_Decl],
+    value_exports: Vec[string],
+    type_exports: Vec[string],
+    extern_values: Vec[string]
 }
 
 Module_State: type struct {
-    modules: [+]Module_Record,
-    order: [+]i32,
-    visited: [+]i32,
+    modules: Vec[Module_Record],
+    order: Vec[i32],
+    visited: Vec[i32],
     core_index: i32,
     root_index: i32,
-    search_dirs: [+]string
+    search_dirs: Vec[string]
 }
 
 Stripped_Imports: type struct {
-    tokens: [+]Token,
-    imports: [+]Import_Decl
+    tokens: Vec[Token],
+    imports: Vec[Import_Decl]
 }
 
 Name_Mapping: type struct {
@@ -52,17 +53,17 @@ Rewrite_Context: type struct {
     prefix: string,
     is_core: bool,
     is_root: bool,
-    own_values: [+]string,
-    own_types: [+]string,
-    selected_values: [+]Name_Mapping,
-    selected_types: [+]Name_Mapping,
-    core_values: [+]string,
-    core_types: [+]string,
-    extern_values: [+]string,
-    core_extern_values: [+]string
+    own_values: Vec[string],
+    own_types: Vec[string],
+    selected_values: Vec[Name_Mapping],
+    selected_types: Vec[Name_Mapping],
+    core_values: Vec[string],
+    core_types: Vec[string],
+    extern_values: Vec[string],
+    core_extern_values: Vec[string]
 }
 
-is_ident_char: @unchecked proc(c: u8) -> bool {
+is_ident_char: proc(c: u8) -> bool {
     if c >= 'a' && c <= 'z' {
         return true;
     }
@@ -78,27 +79,27 @@ is_ident_char: @unchecked proc(c: u8) -> bool {
     return false;
 }
 
-module_prefix_from_path: @unchecked proc(path: string) -> string {
-    sb: String_Builder;
-    sb_push_str(&sb, "__lace_m_");
+module_prefix_from_path: proc(path: string) -> string {
+    sb: String_Builder = sb_new();
+    sb_push_str(sb, "__lace_m_");
     for i: i32 = 0; i < path.length; i = i + 1 {
-        c: u8 = path.ptr[i];
+        c: u8 = path[i];
         if is_ident_char(c) {
-            sb_push(&sb, c);
+            sb_push(sb, c);
         } else {
-            sb_push(&sb, '_');
+            sb_push(sb, '_');
         }
     }
-    sb_push_str(&sb, "__");
-    ret: string = sb_to_string(&sb);
-    sb_free(&sb);
+    sb_push_str(sb, "__");
+    ret: string = sb_to_string(sb);
+    sb_free(sb);
     return ret;
 }
 
-path_dirname: @unchecked proc(path: string) -> string {
+path_dirname: proc(path: string) -> string {
     last: i32 = 0 - 1;
     for i: i32 = 0; i < path.length; i = i + 1 {
-        if path.ptr[i] == '/' {
+        if path[i] == '/' {
             last = i;
         }
     }
@@ -108,112 +109,112 @@ path_dirname: @unchecked proc(path: string) -> string {
     if last == 0 {
         return "/";
     }
-    ret: string = string{ last, path.ptr };
+    ret: string = string_slice(path, 0, last);
     return ret;
 }
 
-path_basename: @unchecked proc(path: string) -> string {
+path_basename: proc(path: string) -> string {
     start: i32 = 0;
     for i: i32 = 0; i < path.length; i = i + 1 {
-        if path.ptr[i] == '/' {
+        if path[i] == '/' {
             start = i + 1;
         }
     }
-    ret: string = string{ path.length - start, path.ptr + start };
+    ret: string = string_slice(path, start, path.length);
     return ret;
 }
 
-path_stem: @unchecked proc(path: string) -> string {
+path_stem: proc(path: string) -> string {
     base: string = path_basename(path);
     dot: i32 = 0 - 1;
     for i: i32 = 0; i < base.length; i = i + 1 {
-        if base.ptr[i] == '.' {
+        if base[i] == '.' {
             dot = i;
         }
     }
     if dot > 0 {
-        ret: string = string{ dot, base.ptr };
+        ret: string = string_slice(base, 0, dot);
         return ret;
     }
     return base;
 }
 
-join_paths: @unchecked proc(dir: string, name: string) -> string {
-    if name.length > 0 && name.ptr[0] == '/' {
+join_paths: proc(dir: string, name: string) -> string {
+    if name.length > 0 && name[0] == '/' {
         return name;
     }
     if dir.length == 0 {
         return name;
     }
-    sb: String_Builder;
-    sb_push_str(&sb, dir);
-    if dir.ptr[dir.length - 1] != '/' {
-        sb_push(&sb, '/');
+    sb: String_Builder = sb_new();
+    sb_push_str(sb, dir);
+    if dir[dir.length - 1] != '/' {
+        sb_push(sb, '/');
     }
-    sb_push_str(&sb, name);
-    ret: string = sb_to_string(&sb);
-    sb_free(&sb);
+    sb_push_str(sb, name);
+    ret: string = sb_to_string(sb);
+    sb_free(sb);
     return ret;
 }
 
-normalize_module_path: @unchecked proc(path: string) -> string {
+normalize_module_path: proc(path: string) -> string {
     is_abs: bool = false;
-    if path.length > 0 && path.ptr[0] == '/' {
+    if path.length > 0 && path[0] == '/' {
         is_abs = true;
     }
-    parts: [+]string = array_new(string);
+    parts: Vec[string ]= vec_new(string);
     i: i32 = 0;
     for i < path.length {
-        for i < path.length && path.ptr[i] == '/' {
+        for i < path.length && path[i] == '/' {
             i = i + 1;
         }
         start: i32 = i;
-        for i < path.length && path.ptr[i] != '/' {
+        for i < path.length && path[i] != '/' {
             i = i + 1;
         }
         if i > start {
-            comp: string = string{ i - start, path.ptr + start };
+            comp: string = string_slice(path, start, i);
             if strcmp(comp, ".") {
                 // skip
             } else if strcmp(comp, "..") {
-                sz: i32 = array_size(parts);
+                sz: i32 = vec_size(parts);
                 if sz > 0 {
-                    array_resize(parts, sz - 1);
+                    vec_resize(parts, sz - 1);
                 }
             } else {
-                array_append(parts, comp);
+                vec_append(parts, comp);
             }
         }
     }
-    sb: String_Builder;
+    sb: String_Builder = sb_new();
     if is_abs {
-        sb_push(&sb, '/');
+        sb_push(sb, '/');
     }
-    for j: i32 = 0; j < array_size(parts); j = j + 1 {
+    for j: i32 = 0; j < vec_size(parts); j = j + 1 {
         if j > 0 {
-            sb_push(&sb, '/');
+            sb_push(sb, '/');
         }
         part: string = parts[j];
-        sb_push_str(&sb, part);
+        sb_push_str(sb, part);
     }
-    ret: string = sb_to_string(&sb);
-    array_free(parts);
-    sb_free(&sb);
+    ret: string = sb_to_string(sb);
+    vec_free(parts);
+    sb_free(sb);
     return ret;
 }
 
-file_exists: @unchecked proc(path: string) -> bool {
-    fd: i32 = open(path.ptr, O_RDONLY, 0);
+file_exists: proc(path: string) -> bool {
+    fd: i32 = open_file_or_negative(path, O_RDONLY, 0);
     if fd < 0 {
         return false;
     }
-    close(fd);
+    close_file_trusted(fd);
     return true;
 }
 
-resolve_bare_module_path: @unchecked proc(name: string, search_dirs: [+]string) -> string {
+resolve_bare_module_path: proc(name: string, search_dirs: Vec[string]) -> string {
     file_name: string = concat_name(name, ".lace");
-    for i: i32 = 0; i < array_size(search_dirs); i = i + 1 {
+    for i: i32 = 0; i < vec_size(search_dirs); i = i + 1 {
         dir: string = search_dirs[i];
         cand: string = join_paths(dir, file_name);
         if file_exists(cand) {
@@ -231,19 +232,19 @@ resolve_bare_module_path: @unchecked proc(name: string, search_dirs: [+]string) 
     return "";
 }
 
-close_brace: @unchecked proc() -> u8 {
+close_brace: proc() -> u8 {
     close_c: u8 = '}';
     return close_c;
 }
 
-strip_imports: @unchecked proc(tokens: [+]Token, filename: string) -> Stripped_Imports {
-    out_tokens: [+]Token = array_new(Token);
-    imports: [+]Import_Decl = array_new(Import_Decl);
+strip_imports: @unchecked proc(tokens: Vec[Token], filename: string) -> Stripped_Imports {
+    out_tokens: Vec[Token ]= vec_new(Token);
+    imports: Vec[Import_Decl ]= vec_new(Import_Decl);
     brace_depth: i32 = 0;
     paren_depth: i32 = 0;
     square_depth: i32 = 0;
     i: i32 = 0;
-    len: i32 = array_size(tokens);
+    len: i32 = vec_size(tokens);
     for i < len {
         tok: Token = tokens[i];
         if brace_depth == 0 && paren_depth == 0 && square_depth == 0 && tok.tt == TK_IMPORT {
@@ -252,7 +253,7 @@ strip_imports: @unchecked proc(tokens: [+]Token, filename: string) -> Stripped_I
             if i >= len {
                 compile_error(tok_ptr, "Unexpected end of file in import", #FILE, #LINE);
             }
-            decl: Import_Decl = Import_Decl{ tok_ptr, "", false, false, array_new(string), "", 0 - 1 };
+            decl: Import_Decl = Import_Decl{ tok_ptr, "", false, false, vec_new(string), "", 0 - 1 };
             current: Token = tokens[i];
             if current.tt == TK_DOUBLE_QUOTE {
                 decl.raw_name = current.tok;
@@ -303,7 +304,7 @@ strip_imports: @unchecked proc(tokens: [+]Token, filename: string) -> Stripped_I
                     if sel_tok.tt != TK_WORD {
                         compile_error(tok_ptr, "Expected a symbol name in selective import", #FILE, #LINE);
                     }
-                    array_append(decl.selected, sel_tok.tok);
+                    vec_append(decl.selected, sel_tok.tok);
                     i = i + 1;
                     if i >= len {
                         compile_error(tok_ptr, "Expected ';' after import", #FILE, #LINE);
@@ -323,7 +324,7 @@ strip_imports: @unchecked proc(tokens: [+]Token, filename: string) -> Stripped_I
             } else {
                 compile_error(tok_ptr, "Expected ';' or ':' after import module name", #FILE, #LINE);
             }
-            array_append(imports, decl);
+            vec_append(imports, decl);
         } else {
             if tok.tt == TK_OPEN_CURLY {
                 brace_depth = brace_depth + 1;
@@ -338,7 +339,7 @@ strip_imports: @unchecked proc(tokens: [+]Token, filename: string) -> Stripped_I
             } else if tok.tt == TK_CLOSE_SQUARE {
                 square_depth = square_depth - 1;
             }
-            array_append(out_tokens, tok);
+            vec_append(out_tokens, tok);
             i = i + 1;
         }
     }
@@ -347,7 +348,7 @@ strip_imports: @unchecked proc(tokens: [+]Token, filename: string) -> Stripped_I
 }
 
 find_module_by_path: @unchecked proc(state: raw_ptr[Module_State], path: string) -> i32 {
-    for i: i32 = 0; i < array_size(state.modules); i = i + 1 {
+    for i: i32 = 0; i < vec_size(state.modules); i = i + 1 {
         mod_path: string = state.modules[i].path;
         if strcmp(mod_path, path) {
             return i;
@@ -369,22 +370,54 @@ load_module: @unchecked proc(state: raw_ptr[Module_State], path_in: string, impo
     if !file_exists(path) {
         compile_error(import_tok, "Could not find module file", #FILE, #LINE);
     }
-    src: string = read_file_to_string(path);
-    register_source(path, src);
-    tokens: [+]Token = tokenize(&src, path);
-    stripped: Stripped_Imports = strip_imports(tokens, path);
     prefix: string = module_prefix_from_path(path);
     if is_core {
         prefix = "core__";
     }
+    module_tokens: Vec[Token ]= vec_new(Token);
+    module_imports: Vec[Import_Decl ]= vec_new(Import_Decl);
+    if is_core {
+        // The implicit core prelude is assembled from runtime.lace (small
+        // trusted kernel) plus prelude.lace (safe library and Vec runtime).
+        runtime_path: string = resolve_bare_module_path("runtime", state.search_dirs);
+        if runtime_path.length == 0 {
+            compile_error(import_tok, "Could not find runtime.lace", #FILE, #LINE);
+        }
+        runtime_src: string = read_file_to_string(runtime_path);
+        register_source(runtime_path, runtime_src);
+        runtime_tokens: Vec[Token ]= tokenize(runtime_src, runtime_path);
+        runtime_stripped: Stripped_Imports = strip_imports(runtime_tokens, runtime_path);
+        for i: i32 = 0; i < vec_size(runtime_stripped.tokens); i = i + 1 {
+            vec_append(module_tokens, runtime_stripped.tokens[i]);
+        }
+        for i: i32 = 0; i < vec_size(runtime_stripped.imports); i = i + 1 {
+            vec_append(module_imports, runtime_stripped.imports[i]);
+        }
+    }
+    src: string = read_file_to_string(path);
+    register_source(path, src);
+    tokens: Vec[Token ]= tokenize(src, path);
+    stripped: Stripped_Imports = strip_imports(tokens, path);
+    for i: i32 = 0; i < vec_size(stripped.tokens); i = i + 1 {
+        vec_append(module_tokens, stripped.tokens[i]);
+    }
+    for i: i32 = 0; i < vec_size(stripped.imports); i = i + 1 {
+        vec_append(module_imports, stripped.imports[i]);
+    }
+    if !is_core {
+        vec_append(module_mangle_prefixes, prefix);
+    }
+    for i: i32 = 0; i < vec_size(module_tokens); i = i + 1 {
+        module_tokens[i].is_core = is_core;
+    }
     rec: Module_Record = Module_Record{
-        path, prefix, is_core, 0, stripped.tokens, stripped.imports,
-        array_new(string), array_new(string), array_new(string)
+        path, prefix, is_core, 0, module_tokens, module_imports,
+        vec_new(string), vec_new(string), vec_new(string)
     };
-    idx: i32 = array_size(state.modules);
-    array_append(state.modules, rec);
+    idx: i32 = vec_size(state.modules);
+    vec_append(state.modules, rec);
 
-    imp_count: i32 = array_size(state.modules[idx].imports);
+    imp_count: i32 = vec_size(state.modules[idx].imports);
     for i: i32 = 0; i < imp_count; i = i + 1 {
         imp_tok: raw_ptr[Token] = state.modules[idx].imports[i].import_tok;
         raw_name: string = state.modules[idx].imports[i].raw_name;
@@ -395,7 +428,11 @@ load_module: @unchecked proc(state: raw_ptr[Module_State], path_in: string, impo
             joined: string = join_paths(dir, raw_name);
             target_path = normalize_module_path(joined);
         } else {
-            target_path = resolve_bare_module_path(raw_name, state.search_dirs);
+            lookup_name: string = raw_name;
+            if strcmp(raw_name, "core") {
+                lookup_name = "prelude";
+            }
+            target_path = resolve_bare_module_path(lookup_name, state.search_dirs);
             if target_path.length == 0 {
                 compile_error(imp_tok, "Could not find module", #FILE, #LINE);
             }
@@ -416,18 +453,18 @@ topo_visit: @unchecked proc(state: raw_ptr[Module_State], idx: i32) {
         return;
     }
     state.visited[idx] = 1;
-    count: i32 = array_size(state.modules[idx].imports);
+    count: i32 = vec_size(state.modules[idx].imports);
     for i: i32 = 0; i < count; i = i + 1 {
         target: i32 = state.modules[idx].imports[i].target_module;
         if target >= 0 {
             topo_visit(state, target);
         }
     }
-    array_append(state.order, idx);
+    vec_append(state.order, idx);
 }
 
-list_contains: @unchecked proc(items: [+]string, name: string) -> bool {
-    for i: i32 = 0; i < array_size(items); i = i + 1 {
+list_contains: proc(items: Vec[string], name: string) -> bool {
+    for i: i32 = 0; i < vec_size(items); i = i + 1 {
         item: string = items[i];
         if strcmp(item, name) {
             return true;
@@ -436,17 +473,17 @@ list_contains: @unchecked proc(items: [+]string, name: string) -> bool {
     return false;
 }
 
-concat_name: @unchecked proc(prefix: string, name: string) -> string {
-    sb: String_Builder;
-    sb_push_str(&sb, prefix);
-    sb_push_str(&sb, name);
-    ret: string = sb_to_string(&sb);
-    sb_free(&sb);
+concat_name: proc(prefix: string, name: string) -> string {
+    sb: String_Builder = sb_new();
+    sb_push_str(sb, prefix);
+    sb_push_str(sb, name);
+    ret: string = sb_to_string(sb);
+    sb_free(sb);
     return ret;
 }
 
-mapping_find: @unchecked proc(mappings: [+]Name_Mapping, name: string) -> string {
-    for i: i32 = 0; i < array_size(mappings); i = i + 1 {
+mapping_find: proc(mappings: Vec[Name_Mapping], name: string) -> string {
+    for i: i32 = 0; i < vec_size(mappings); i = i + 1 {
         m: Name_Mapping = mappings[i];
         if strcmp(m.old_name, name) {
             return m.new_name;
@@ -456,10 +493,10 @@ mapping_find: @unchecked proc(mappings: [+]Name_Mapping, name: string) -> string
 }
 
 collect_exports: @unchecked proc(state: raw_ptr[Module_State], idx: i32, ast: raw_ptr[Ast]) {
-    val_exports: [+]string = array_new(string);
-    ext_exports: [+]string = array_new(string);
+    val_exports: Vec[string ]= vec_new(string);
+    ext_exports: Vec[string ]= vec_new(string);
     rb: raw_ptr[Block_Node] = &ast.root_block;
-    for i: i32 = 0; i < array_size(rb.statements); i = i + 1 {
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
         stmt: raw_ptr[Statement] = &rb.statements[i];
         match st := stmt {
             Decl_Node => {
@@ -468,20 +505,20 @@ collect_exports: @unchecked proc(state: raw_ptr[Module_State], idx: i32, ast: ra
                     Variable_Decl_Node => {
                         sym: raw_ptr[Token] = d.symbol;
                         sym_name: string = sym.tok;
-                        array_append(val_exports, sym_name);
+                        vec_append(val_exports, sym_name);
                         vt: raw_ptr[Type] = &d.var_type;
                         match td := vt {
                             Type_Proc => {
-                                attrs: [+]Attribute = td.attributes;
+                                attrs: Vec[Attribute ]= td.attributes;
                                 is_ext: bool = false;
-                                for ai: i32 = 0; ai < array_size(attrs); ai = ai + 1 {
+                                for ai: i32 = 0; ai < vec_size(attrs); ai = ai + 1 {
                                     attr: Attribute = attrs[ai];
                                     if attr.kind == ATTRIBUTE_EXTERN {
                                         is_ext = true;
                                     }
                                 }
                                 if is_ext {
-                                    array_append(ext_exports, sym_name);
+                                    vec_append(ext_exports, sym_name);
                                 }
                             },
                             Type_Builtin => {},
@@ -502,20 +539,22 @@ collect_exports: @unchecked proc(state: raw_ptr[Module_State], idx: i32, ast: ra
             Break_Node => {},
             Reserve_Statement => {},
             Unchecked_Block_Node => {},
-            Arena_Block_Node => {}
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
         }
     }
-    type_exports: [+]string = array_new(string);
-    for i: i32 = 0; i < array_size(ast.types); i = i + 1 {
+    type_exports: Vec[string ]= vec_new(string);
+    for i: i32 = 0; i < vec_size(ast.types); i = i + 1 {
         tp: raw_ptr[Type] = &ast.types[i];
         match t := tp {
             Type_Custom_Decl => {
                 name_tok: raw_ptr[Token] = t.name;
-                array_append(type_exports, name_tok.tok);
+                vec_append(type_exports, name_tok.tok);
             },
             Type_Choice => {
                 name_tok: raw_ptr[Token] = t.name;
-                array_append(type_exports, name_tok.tok);
+                vec_append(type_exports, name_tok.tok);
             },
             Type_Builtin => {},
             Type_Pointer => {},
@@ -531,11 +570,11 @@ collect_exports: @unchecked proc(state: raw_ptr[Module_State], idx: i32, ast: ra
     state.modules[idx].extern_values = ext_exports;
 }
 
-rewrite_qualified_tokens: @unchecked proc(state: raw_ptr[Module_State], idx: i32) -> [+]Token {
-    tokens: [+]Token = state.modules[idx].tokens;
-    out: [+]Token = array_new(Token);
+rewrite_qualified_tokens: @unchecked proc(state: raw_ptr[Module_State], idx: i32) -> Vec[Token ]{
+    tokens: Vec[Token ]= state.modules[idx].tokens;
+    out: Vec[Token ]= vec_new(Token);
     i: i32 = 0;
-    len: i32 = array_size(tokens);
+    len: i32 = vec_size(tokens);
     for i < len {
         tok: Token = tokens[i];
         replaced: bool = false;
@@ -544,8 +583,8 @@ rewrite_qualified_tokens: @unchecked proc(state: raw_ptr[Module_State], idx: i32
             member_tok: Token = tokens[i + 2];
             if dot_tok.tt == TK_DOT && member_tok.tt == TK_WORD {
                 target_mod_i: i32 = 0 - 1;
-                imports: [+]Import_Decl = state.modules[idx].imports;
-                for j: i32 = 0; j < array_size(imports); j = j + 1 {
+                imports: Vec[Import_Decl ]= state.modules[idx].imports;
+                for j: i32 = 0; j < vec_size(imports); j = j + 1 {
                     imp: Import_Decl = imports[j];
                     if !(imp.has_selection) {
                         ns: string = imp.namespace;
@@ -567,15 +606,15 @@ rewrite_qualified_tokens: @unchecked proc(state: raw_ptr[Module_State], idx: i32
                     if !list_contains(state.modules[target_mod_i].extern_values, member_name) {
                         new_name = concat_name(target_prefix, member_name);
                     }
-                    new_tok: Token = Token{ tok.x, tok.y, new_name, TK_WORD, tok.filename };
-                    array_append(out, new_tok);
+                    new_tok: Token = Token{ tok.x, tok.y, new_name, TK_WORD, tok.filename, tok.is_core };
+                    vec_append(out, new_tok);
                     i = i + 3;
                     replaced = true;
                 }
             }
         }
         if !replaced {
-            array_append(out, tok);
+            vec_append(out, tok);
             i = i + 1;
         }
     }
@@ -583,14 +622,14 @@ rewrite_qualified_tokens: @unchecked proc(state: raw_ptr[Module_State], idx: i32
 }
 
 validate_imports: @unchecked proc(state: raw_ptr[Module_State], idx: i32) {
-    imports: [+]Import_Decl = state.modules[idx].imports;
-    for i: i32 = 0; i < array_size(imports); i = i + 1 {
+    imports: Vec[Import_Decl ]= state.modules[idx].imports;
+    for i: i32 = 0; i < vec_size(imports); i = i + 1 {
         imp: Import_Decl = imports[i];
         if imp.has_selection {
             target: i32 = imp.target_module;
-            val_exports: [+]string = state.modules[target].value_exports;
-            type_exports: [+]string = state.modules[target].type_exports;
-            for j: i32 = 0; j < array_size(imp.selected); j = j + 1 {
+            val_exports: Vec[string ]= state.modules[target].value_exports;
+            type_exports: Vec[string ]= state.modules[target].type_exports;
+            for j: i32 = 0; j < vec_size(imp.selected); j = j + 1 {
                 sel_name: string = imp.selected[j];
                 in_val: bool = list_contains(val_exports, sel_name);
                 in_type: bool = list_contains(type_exports, sel_name);
@@ -602,12 +641,12 @@ validate_imports: @unchecked proc(state: raw_ptr[Module_State], idx: i32) {
     }
 }
 
-rw_lookup_scope: @unchecked proc(scopes: [+]Scope, start_scope: u32, name: string) -> i32 {
+rw_lookup_scope: @unchecked proc(scopes: Vec[Scope], start_scope: u32, name: string) -> i32 {
     cur: u32 = start_scope;
     for true {
         scope: Scope = scopes[cur];
-        map: [+]Variable_Decl_Node = scope.map;
-        for i: i32 = 0; i < array_size(map); i = i + 1 {
+        map: Vec[Variable_Decl_Node ]= scope.map;
+        for i: i32 = 0; i < vec_size(map); i = i + 1 {
             vd: raw_ptr[Variable_Decl_Node] = &map[i];
             sym: raw_ptr[Token] = vd.symbol;
             if strcmp(sym.tok, name) {
@@ -699,8 +738,8 @@ rw_type: @unchecked proc(ctx: raw_ptr[Rewrite_Context], t: raw_ptr[Type]) {
             rw_type(ctx, tt.array_type);
         },
         Type_Proc => {
-            args: [+]Variable_Decl_Node = tt.args;
-            for i: i32 = 0; i < array_size(args); i = i + 1 {
+            args: Vec[Variable_Decl_Node ]= tt.args;
+            for i: i32 = 0; i < vec_size(args); i = i + 1 {
                 arg: raw_ptr[Variable_Decl_Node] = &args[i];
                 arg_type: raw_ptr[Type] = &arg.var_type;
                 rw_type(ctx, arg_type);
@@ -732,7 +771,24 @@ rw_expr: @unchecked proc(ctx: raw_ptr[Rewrite_Context], expr: raw_ptr[Expression
         },
         Call_Node => {
             rw_value_token(ctx, e.name, scope);
-            for i: i32 = 0; i < array_size(e.args); i = i + 1 {
+            if e.vec_new_type != 0 {
+                rw_type(ctx, e.vec_new_type);
+            }
+            if strcmp(e.name.tok, "sizeof") && vec_size(e.args) == 1 {
+                match sized := e.args[0] {
+                    Variable_Node => {
+                        rw_type_name_token(ctx, sized.symbol);
+                    },
+                    Binary_Node => {},
+                    Number_Node => {},
+                    Call_Node => {},
+                    String_Literal => {},
+                    Unary_Node => {},
+                    Struct_Init_Node => {},
+                    Array_Literal => {}
+                }
+            }
+            for i: i32 = 0; i < vec_size(e.args); i = i + 1 {
                 arg: raw_ptr[Expression] = &e.args[i];
                 rw_expr(ctx, arg, scope);
             }
@@ -751,13 +807,13 @@ rw_expr: @unchecked proc(ctx: raw_ptr[Rewrite_Context], expr: raw_ptr[Expression
         },
         Struct_Init_Node => {
             rw_type_name_token(ctx, e.name);
-            for i: i32 = 0; i < array_size(e.exprs); i = i + 1 {
+            for i: i32 = 0; i < vec_size(e.exprs); i = i + 1 {
                 arg: raw_ptr[Expression] = &e.exprs[i];
                 rw_expr(ctx, arg, scope);
             }
         },
         Array_Literal => {
-            for i: i32 = 0; i < array_size(e.elements); i = i + 1 {
+            for i: i32 = 0; i < vec_size(e.elements); i = i + 1 {
                 arg: raw_ptr[Expression] = &e.elements[i];
                 rw_expr(ctx, arg, scope);
             }
@@ -766,8 +822,8 @@ rw_expr: @unchecked proc(ctx: raw_ptr[Rewrite_Context], expr: raw_ptr[Expression
 }
 
 rw_type_proc_args: @unchecked proc(ctx: raw_ptr[Rewrite_Context], pt: raw_ptr[Type_Proc]) {
-    args: [+]Variable_Decl_Node = pt.args;
-    for i: i32 = 0; i < array_size(args); i = i + 1 {
+    args: Vec[Variable_Decl_Node ]= pt.args;
+    for i: i32 = 0; i < vec_size(args); i = i + 1 {
         arg: raw_ptr[Variable_Decl_Node] = &args[i];
         arg_type: raw_ptr[Type] = &arg.var_type;
         rw_type(ctx, arg_type);
@@ -788,18 +844,18 @@ rw_if_node: @unchecked proc(ctx: raw_ptr[Rewrite_Context], node: raw_ptr[If_Node
 }
 
 rw_block: @unchecked proc(ctx: raw_ptr[Rewrite_Context], block: raw_ptr[Block_Node]) {
-    for i: i32 = 0; i < array_size(block.statements); i = i + 1 {
+    for i: i32 = 0; i < vec_size(block.statements); i = i + 1 {
         stmt: raw_ptr[Statement] = &block.statements[i];
         rw_statement(ctx, stmt, block.scope);
     }
-    for i: i32 = 0; i < array_size(block.defers); i = i + 1 {
+    for i: i32 = 0; i < vec_size(block.defers); i = i + 1 {
         defer_expr: raw_ptr[Expression] = &block.defers[i];
         rw_expr(ctx, defer_expr, block.scope);
     }
 }
 
 rw_match_node: @unchecked proc(ctx: raw_ptr[Rewrite_Context], node: raw_ptr[Match_Node], scope: u32) {
-    for i: i32 = 0; i < array_size(node.fields); i = i + 1 {
+    for i: i32 = 0; i < vec_size(node.fields); i = i + 1 {
         field: raw_ptr[Field] = &node.fields[i];
         arm_tok: raw_ptr[Token] = field.name;
         if arm_tok != 0 {
@@ -810,7 +866,7 @@ rw_match_node: @unchecked proc(ctx: raw_ptr[Rewrite_Context], node: raw_ptr[Matc
     if subj.rhs != 0 {
         rw_expr(ctx, subj.rhs, scope);
     }
-    for i: i32 = 0; i < array_size(node.blocks); i = i + 1 {
+    for i: i32 = 0; i < vec_size(node.blocks); i = i + 1 {
         blk: raw_ptr[Block_Node] = &node.blocks[i];
         rw_block(ctx, blk);
     }
@@ -929,13 +985,23 @@ rw_statement: @unchecked proc(ctx: raw_ptr[Rewrite_Context], stmt: raw_ptr[State
         },
         Arena_Block_Node => {
             rw_block(ctx, &st.block);
+        },
+        Pool_Block_Node => {
+            rw_type(ctx, &st.element_type);
+            rw_block(ctx, &st.block);
+        },
+        With_Arena_Node => {
+            if st.expression != 0 {
+                rw_expr(ctx, st.expression, scope);
+            }
+            rw_block(ctx, &st.block);
         }
     }
 }
 
 rw_finish_names: @unchecked proc(ctx: raw_ptr[Rewrite_Context], ast: raw_ptr[Ast]) {
     rb: raw_ptr[Block_Node] = &ast.root_block;
-    for i: i32 = 0; i < array_size(rb.statements); i = i + 1 {
+    for i: i32 = 0; i < vec_size(rb.statements); i = i + 1 {
         stmt: raw_ptr[Statement] = &rb.statements[i];
         match st := stmt {
             Decl_Node => {
@@ -960,10 +1026,12 @@ rw_finish_names: @unchecked proc(ctx: raw_ptr[Rewrite_Context], ast: raw_ptr[Ast
             Break_Node => {},
             Reserve_Statement => {},
             Unchecked_Block_Node => {},
-            Arena_Block_Node => {}
+            Arena_Block_Node => {},
+            Pool_Block_Node => {},
+            With_Arena_Node => {}
         }
     }
-    for i: i32 = 0; i < array_size(ast.types); i = i + 1 {
+    for i: i32 = 0; i < vec_size(ast.types); i = i + 1 {
         tp: raw_ptr[Type] = &ast.types[i];
         match t := tp {
             Type_Custom_Decl => {
@@ -999,21 +1067,21 @@ rewrite_module: @unchecked proc(state: raw_ptr[Module_State], idx: i32, ast: raw
     ctx.is_root = idx == state.root_index;
     ctx.own_values = state.modules[idx].value_exports;
     ctx.own_types = state.modules[idx].type_exports;
-    ctx.selected_values = array_new(Name_Mapping);
-    ctx.selected_types = array_new(Name_Mapping);
+    ctx.selected_values = vec_new(Name_Mapping);
+    ctx.selected_types = vec_new(Name_Mapping);
     core_idx: i32 = state.core_index;
     ctx.core_values = state.modules[core_idx].value_exports;
     ctx.core_types = state.modules[core_idx].type_exports;
     ctx.extern_values = state.modules[idx].extern_values;
     ctx.core_extern_values = state.modules[core_idx].extern_values;
 
-    imports: [+]Import_Decl = state.modules[idx].imports;
-    for i: i32 = 0; i < array_size(imports); i = i + 1 {
+    imports: Vec[Import_Decl ]= state.modules[idx].imports;
+    for i: i32 = 0; i < vec_size(imports); i = i + 1 {
         imp: Import_Decl = imports[i];
         if imp.has_selection {
             target: i32 = imp.target_module;
             target_prefix: string = state.modules[target].prefix;
-            for j: i32 = 0; j < array_size(imp.selected); j = j + 1 {
+            for j: i32 = 0; j < vec_size(imp.selected); j = j + 1 {
                 sel_name: string = imp.selected[j];
                 new_name: string = concat_name(target_prefix, sel_name);
                 if list_contains(state.modules[target].extern_values, sel_name) {
@@ -1021,11 +1089,11 @@ rewrite_module: @unchecked proc(state: raw_ptr[Module_State], idx: i32, ast: raw
                 }
                 if list_contains(state.modules[target].value_exports, sel_name) {
                     mapping: Name_Mapping = Name_Mapping{ sel_name, new_name };
-                    array_append(ctx.selected_values, mapping);
+                    vec_append(ctx.selected_values, mapping);
                 }
                 if list_contains(state.modules[target].type_exports, sel_name) {
                     mapping: Name_Mapping = Name_Mapping{ sel_name, new_name };
-                    array_append(ctx.selected_types, mapping);
+                    vec_append(ctx.selected_types, mapping);
                 }
             }
         }
@@ -1033,20 +1101,20 @@ rewrite_module: @unchecked proc(state: raw_ptr[Module_State], idx: i32, ast: raw
 
     rw_block(&ctx, &ast.root_block);
 
-    for i: i32 = 0; i < array_size(ast.types); i = i + 1 {
+    for i: i32 = 0; i < vec_size(ast.types); i = i + 1 {
         tp: raw_ptr[Type] = &ast.types[i];
         match t := tp {
             Type_Custom_Decl => {
-                fields: [+]Field = t.fields;
-                for j: i32 = 0; j < array_size(fields); j = j + 1 {
+                fields: Vec[Field ]= t.fields;
+                for j: i32 = 0; j < vec_size(fields); j = j + 1 {
                     f: raw_ptr[Field] = &fields[j];
                     ft: raw_ptr[Type] = &f.type_name;
                     rw_type(&ctx, ft);
                 }
             },
             Type_Choice => {
-                fields: [+]Field = t.fields;
-                for j: i32 = 0; j < array_size(fields); j = j + 1 {
+                fields: Vec[Field ]= t.fields;
+                for j: i32 = 0; j < vec_size(fields); j = j + 1 {
                     f: raw_ptr[Field] = &fields[j];
                     ft: raw_ptr[Type] = &f.type_name;
                     rw_type(&ctx, ft);
@@ -1062,12 +1130,12 @@ rewrite_module: @unchecked proc(state: raw_ptr[Module_State], idx: i32, ast: raw
         }
     }
 
-    for i: i32 = 0; i < array_size(ast.generic_requests); i = i + 1 {
+    for i: i32 = 0; i < vec_size(ast.generic_requests); i = i + 1 {
         req: raw_ptr[Generic_Type_Request] = &ast.generic_requests[i];
         base_tok: raw_ptr[Token] = req.base_name;
         rw_type_name_token(&ctx, base_tok);
-        req_args: [+]Type = req.args;
-        for j: i32 = 0; j < array_size(req_args); j = j + 1 {
+        req_args: Vec[Type ]= req.args;
+        for j: i32 = 0; j < vec_size(req_args); j = j + 1 {
             arg_t: raw_ptr[Type] = &req_args[j];
             rw_type(&ctx, arg_t);
         }
@@ -1076,8 +1144,8 @@ rewrite_module: @unchecked proc(state: raw_ptr[Module_State], idx: i32, ast: raw
     rw_finish_names(&ctx, ast);
 }
 
-tokens_have_include: @unchecked proc(tokens: [+]Token) -> bool {
-    for i: i32 = 0; i < array_size(tokens); i = i + 1 {
+tokens_have_include: proc(tokens: Vec[Token]) -> bool {
+    for i: i32 = 0; i < vec_size(tokens); i = i + 1 {
         tok: Token = tokens[i];
         if tok.tt == TK_INCLUDE {
             return true;
@@ -1086,21 +1154,21 @@ tokens_have_include: @unchecked proc(tokens: [+]Token) -> bool {
     return false;
 }
 
-load_program_tokens: @unchecked proc(filename: string, search_dirs: [+]string) -> [+]Token {
+load_program_tokens: @unchecked proc(filename: string, search_dirs: Vec[string]) -> Vec[Token ]{
     // Legacy textual-include mode is used by the compiler's own source and by
     // old-style files: no module rewriting or implicit core prelude.
     probe_src: string = read_file_to_string(filename);
     register_source(filename, probe_src);
-    probe_tokens: [+]Token = tokenize(&probe_src, filename);
+    probe_tokens: Vec[Token ]= tokenize(probe_src, filename);
     if tokens_have_include(probe_tokens) {
-        expanded_legacy: [+]Token = expand_includes(probe_tokens, filename);
+        expanded_legacy: Vec[Token ]= expand_includes(probe_tokens, filename);
         return expanded_legacy;
     }
 
     state: Module_State;
-    state.modules = array_new(Module_Record);
-    state.order = array_new(int);
-    state.visited = array_new(int);
+    state.modules = vec_new(Module_Record);
+    state.order = vec_new(int);
+    state.visited = vec_new(int);
     state.core_index = 0 - 1;
     state.root_index = 0 - 1;
     state.search_dirs = search_dirs;
@@ -1108,9 +1176,9 @@ load_program_tokens: @unchecked proc(filename: string, search_dirs: [+]string) -
     core_tok_tmp: Token = create_token(0, 0, "core", "generated");
     core_tok: raw_ptr[Token] = calloc(1, sizeof(Token));
     memcpy(core_tok, &core_tok_tmp, sizeof(Token));
-    core_path: string = resolve_bare_module_path("core", search_dirs);
+    core_path: string = resolve_bare_module_path("prelude", search_dirs);
     if core_path.length == 0 {
-        compile_error(core_tok, "Could not find core.lace", #FILE, #LINE);
+        compile_error(core_tok, "Could not find prelude.lace", #FILE, #LINE);
     }
     core_idx: i32 = load_module(&state, core_path, core_tok, true);
     state.core_index = core_idx;
@@ -1122,28 +1190,28 @@ load_program_tokens: @unchecked proc(filename: string, search_dirs: [+]string) -
     }
     state.root_index = root_idx;
 
-    mod_count: i32 = array_size(state.modules);
+    mod_count: i32 = vec_size(state.modules);
     for i: i32 = 0; i < mod_count; i = i + 1 {
-        array_append(state.visited, 0);
+        vec_append(state.visited, 0);
     }
     topo_visit(&state, core_idx);
     if root_idx != core_idx {
         topo_visit(&state, root_idx);
     }
 
-    module_asts: [+]Ast = array_new(Ast);
-    module_ast_pos: [+]i32 = array_new(int);
+    module_asts: Vec[Ast ]= vec_new(Ast);
+    module_ast_pos: Vec[i32 ]= vec_new(int);
     for i: i32 = 0; i < mod_count; i = i + 1 {
-        array_append(module_ast_pos, 0 - 1);
+        vec_append(module_ast_pos, 0 - 1);
     }
-    for oi: i32 = 0; oi < array_size(state.order); oi = oi + 1 {
+    for oi: i32 = 0; oi < vec_size(state.order); oi = oi + 1 {
         idx: i32 = state.order[oi];
-        processed: [+]Token = rewrite_qualified_tokens(&state, idx);
+        processed: Vec[Token ]= rewrite_qualified_tokens(&state, idx);
         state.modules[idx].tokens = processed;
         ast_m: Ast = ast_start(processed);
         collect_exports(&state, idx, &ast_m);
-        pos: i32 = array_size(module_asts);
-        array_append(module_asts, ast_m);
+        pos: i32 = vec_size(module_asts);
+        vec_append(module_asts, ast_m);
         module_ast_pos[idx] = pos;
     }
 
@@ -1154,13 +1222,13 @@ load_program_tokens: @unchecked proc(filename: string, search_dirs: [+]string) -
         rewrite_module(&state, idx, &ast_for_rewrite);
     }
 
-    result: [+]Token = array_new(Token);
-    for oi: i32 = 0; oi < array_size(state.order); oi = oi + 1 {
+    result: Vec[Token ]= vec_new(Token);
+    for oi: i32 = 0; oi < vec_size(state.order); oi = oi + 1 {
         idx: i32 = state.order[oi];
         pos: i32 = module_ast_pos[idx];
-        toks: [+]Token = module_asts[pos].tokens;
-        for j: i32 = 0; j < array_size(toks); j = j + 1 {
-            array_append(result, toks[j]);
+        toks: Vec[Token ]= module_asts[pos].tokens;
+        for j: i32 = 0; j < vec_size(toks); j = j + 1 {
+            vec_append(result, toks[j]);
         }
     }
     return result;

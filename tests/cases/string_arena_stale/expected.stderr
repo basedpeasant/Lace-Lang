@@ -1,0 +1,7 @@
+
+main.lace:9:
+Runtime error: cannot access string: it has already been released or is stale
+ 7 |         keep = s;
+ 8 |     }
+ 9 |     println(keep[0]);
+10 | }

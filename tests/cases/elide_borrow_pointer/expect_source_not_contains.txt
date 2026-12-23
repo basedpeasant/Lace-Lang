@@ -1,0 +1,3 @@
+__lace_access_deref(borrowed_handle_xyz
+__lace_make_borrow((void*)&(
+__lace_scope_enter()

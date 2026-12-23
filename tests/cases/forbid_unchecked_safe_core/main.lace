@@ -1,0 +1,14 @@
+main: proc() {
+    v: Vec[i32] = vec_new(i32)
+    vec_append(v, 10)
+    arr: [3]i32 = [1, 2, 3]
+    s: []i32 = arr[0:2]
+    write_string_to_file("file-ok", "t.txt")
+    txt := read_file_to_string("t.txt")
+    arena a {
+        hp: *i32 = new i32
+        hp.* = 5
+        println("v0=", v[0], " slice0=", s[0], " h=", hp.*, " txt=", txt, " len=", txt.length)
+    }
+    vec_free(v)
+}

@@ -1,0 +1,8 @@
+readv_mixed_xyz: proc(param_mixed_xyz: *i32) -> i32 { return param_mixed_xyz.*; }
+main: proc() {
+    x: i32 = 5;
+    h: *i32 = new i32;
+    h.* = 7;
+    println(readv_mixed_xyz(&x), " ", readv_mixed_xyz(h));
+    release(h);
+}

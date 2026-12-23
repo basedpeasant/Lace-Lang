@@ -1,0 +1,10 @@
+Node: type struct { value: i32 }
+main: proc() {
+    cond: bool = true;
+    p: *Node = new Node;
+    q: *i32 = &p.value;
+    if cond {
+        release(p);
+    }
+    println(q.*);
+}

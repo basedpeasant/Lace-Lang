@@ -1,1 +1,7 @@
-runtime panic: integer overflow at main.lace:4
+
+main.lace:4:
+Runtime error: integer subtraction overflowed
+2 |     a: i32 = -2147483648;
+3 |     b: i32 = 1;
+4 |     println(a - b);
+5 | }

@@ -1,1 +1,8 @@
-runtime panic: integer cast out of range at main.lace:5
+
+main.lace:5:
+Runtime error: integer cast is out of range for the target type
+3 |     x = x * 10;
+4 |     x = x + 8;
+5 |     y: i64 = cast(i64)x;
+6 |     println(y);
+7 | }
